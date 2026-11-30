@@ -57,7 +57,7 @@ uvicorn server.main:app --port 8000
 | `HELPER_HINTS` | `1`이면 현재 큐 + 다음 3큐 + 지나간 2큐를 음성인식에 힌트로 줌 (1차 실험에서 정확도가 가장 크게 오른 방법. 지나간 줄은 배우가 되돌아가 말한 대사를 알아듣게, `HELPER_ALIGN=hint_back=0`이면 예전처럼 앞쪽만) |
 | `HELPER_VAD` | `1`이면 조용하고 말소리도 없는 조각은 음성인식에 보내지 않음 (조각 방식 엔진만. API 비용 절약 · 무음에서 힌트를 지어내는 것 줄이기) |
 | `HELPER_ALIGN` | 위치 추적기 설정 덮어쓰기 (보통은 비워 둠). 쉼표로 여러 개, 예: `ahead=10,lost_window=20`. 이름은 `engine/aligner.py`의 `Aligner` 참고, 틀린 이름이면 회차가 시작되지 않고 서버 로그에 "회차 시작 실패" |
-| `DEVIATE_AFTER_SEC` | 말소리가 이 시간 동안 대본과 안 맞으면 이탈 알림 |
+| `DEVIATE_AFTER_SEC` | 말소리가 이 시간 동안 대본과 안 맞으면 이탈 알림 (기본 2초. 11/30 대본 삭제 시험으로 3 → 2초, 잘못된 알림은 늘지 않고 알림이 약 1초 빨라짐) |
 | `HELPER_INPUTS` / `HELPER_ACCESS_CODE` / `HELPER_MAX_SESSION_SEC` / `HELPER_MAX_SESSIONS` | 인터넷 서버용. 받을 소리 입력, 접속 코드, 회차 1번 최대 시간(초), 동시에 열 수 있는 회차 수. 비우면 제한 없음 ([DEPLOY.md](DEPLOY.md)) |
 | `HELPER_OUTPUT` | 송출 신호 채널 (`engine/output.py`). 비우면 `log`: 서버 로그와 회차 기록(`signal`)에만 남김. `off`면 신호를 안 만듦. 실제 오롯플래닛 채널은 전달 방식이 정해지면 추가 |
 | `HELPER_LOG_DIR` | 회차 기록 폴더. 비우면 `Src/logs`, `off`면 안 남김. 회차마다 `날짜_시각_공연ID.jsonl` 한 파일에 인식 글자 · 추적 위치 · 이탈 알림이 쌓인다 (형식은 `engine/session_log.py`). `eval/run_eval.py --results`에 그대로 넣어 다시 돌려 볼 수 있다 |
@@ -154,6 +154,12 @@ python -m eval.deviation_eval ... --set deviate_after_sec=3 --aset heard_score=5
 ```bash
 python -m eval.script_deletion --cues <큐.csv> --labels <라벨.txt> --run <원래 대본으로 잰 인식결과.jsonl>
 python -m eval.script_deletion ... --set near_score=55 --set keep_on_quiet=0 --set overrun_rate=0   # 11/30 전 감지기
+```
+
+누락은 반대로 대본에 줄을 끼워 넣어 잰다 (`eval/script_insertion.py`). 이어지는 두 대사 A, B 사이에 다른 공연 대본의 대사를 끼우면, 배우가 그 줄을 말하지 않고 B로 간 것이 된다. 끼우는 줄은 7음절쯤 넘는 대사만 쓴다 (짧은 줄은 인식이 빈 사이에 말했을 수도 있어서 추적기가 누락 근거로 세지 않음).
+
+```bash
+python -m eval.script_insertion --cues <큐.csv> --labels <라벨.txt> --run <인식결과.jsonl> --pool <다른 공연 큐.csv> --lines 2
 ```
 
 ## 테스트

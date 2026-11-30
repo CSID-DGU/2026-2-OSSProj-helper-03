@@ -9,7 +9,7 @@
 - no_input  말소리 · 소리가 없음. 이 동안은 알림을 보내지 않고, 쌓인 의심도 지운다
 
 알림
-- 대본과 안 맞는 말이 deviate_after 초 이어지면 시작 알림, 다시 맞으면 복귀 알림.
+- 대본과 안 맞는 말이 deviate_after 초(기본 2초, 11/30 3 → 2초) 이어지면 시작 알림, 다시 맞으면 복귀 알림.
   유형은 돌아온 위치로 정한다: 안 들린 대사를 skip_min 개 넘게 지나쳐 앞으로 → skip,
   이탈 전보다 뒤로 → repeat, 같은 자리 · 바로 다음 → adlib
 - 이탈 없이 바로 건너뜀 (안 들린 대사 skip_min ~ skip_max 개를 지나쳐 이동) → skip 알림 하나 (복귀 큐 포함)
@@ -55,7 +55,7 @@ class Alert:
 
 
 class DeviationDetector:
-    def __init__(self, deviate_after_sec: float = 3.0, min_misses: int = 2, skip_min: int = 2, skip_max: int = 6,
+    def __init__(self, deviate_after_sec: float = 2.0, min_misses: int = 2, skip_min: int = 2, skip_max: int = 6,
                  skip_recent_sec: float = 10.0, repeat: bool = True, silence_sec: float = 4.0,
                  quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 70.0,
                  bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,

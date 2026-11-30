@@ -28,11 +28,13 @@ interface Props {
   hold: HoldReason
   cueById: Map<number, Cue>
   now: number
+  /** 이탈 중 참고: 마지막으로 맞은 줄 다음의 대사 · 가사 (애드리브 뒤 보통 여기로 돌아옴) */
+  nextCue?: Cue
 }
 
 const seconds = (ms: number) => `${Math.max(0, Math.floor(ms / 1000))}초`
 
-export function DeviationCard({ deviation, deviationAt, hold, cueById, now }: Props) {
+export function DeviationCard({ deviation, deviationAt, hold, cueById, now, nextCue }: Props) {
   // 연결이 끊겼거나 응답이 없으면 지난 알림보다 그 사실을 먼저 알린다
   if (hold === 'disconnected' || hold === 'stale') return <HoldCard reason={hold} />
 
@@ -43,6 +45,7 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now }: Pr
         <p className="card-meta">확인 필요 · 경과 {seconds(now - deviation.since)}</p>
         <h2 className="card-title">대본에 없는 말 같음</h2>
         <p className="card-body">지금 대사를 말할 시간보다 오래 말이 이어지고 있습니다. 애드리브인지 확인하세요.</p>
+        <NextLine cue={nextCue} />
       </section>
     )
   }
@@ -54,6 +57,7 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now }: Pr
           대본 이탈 알림 · {DEVIATION_LABEL[deviation.deviation_type]} · 경과 {seconds(now - deviation.since)}
         </p>
         <h2 className="card-title">{HEADLINE[deviation.deviation_type].during}</h2>
+        <NextLine cue={nextCue} />
       </section>
     )
   }
@@ -88,6 +92,17 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now }: Pr
       <h2 className="card-title">대본대로 진행 중</h2>
       {recent && <p className="card-recent">{recent}</p>}
     </section>
+  )
+}
+
+/** 이탈 중: 돌아오면 보통 나올 다음 줄을 미리 보여 줘서 송출을 준비하게 한다 (복귀 큐가 오면 그 줄이 정답) */
+function NextLine({ cue }: { cue?: Cue }) {
+  if (!cue) return null
+  return (
+    <div className="card-next">
+      <p className="card-next-label">돌아오면 보통 다음 줄 · #{cue.id}</p>
+      <p className="card-cue-text">{cue.text}</p>
+    </div>
   )
 }
 

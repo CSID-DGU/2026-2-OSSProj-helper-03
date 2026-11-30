@@ -348,6 +348,23 @@ button:disabled {
   font-size: 14px;
 }
 
+.card-next {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.18);
+}
+
+.card-next-label {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.card-next .card-cue-text {
+  margin-top: 4px;
+}
+
 .card-recent {
   margin: 10px 0 0;
   font-size: 12px;

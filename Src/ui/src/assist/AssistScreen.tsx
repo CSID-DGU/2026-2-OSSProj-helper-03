@@ -128,6 +128,12 @@ export function AssistScreen(props: Props) {
   // 그다음 줄들: 다음 줄(↓) 뒤로 몇 줄을 미리 보여 준다 (손 송출할 때 앞으로 올 줄을 보며 준비)
   const afterLines = cues.slice(lastIndex + 2, lastIndex + 2 + NEXT_LINES_SHOWN)
 
+  // 이탈 중 참고: 추적기가 마지막으로 맞은 줄 다음의 대사 · 가사 (애드리브가 끝나면 보통 이 줄로 돌아옴)
+  const devNextCue = useMemo(() => {
+    const at = deviating && position ? indexById.get(position.cue_id) : undefined
+    return at === undefined ? undefined : cues.slice(at + 1).find((c) => c.type === 'dialogue' || c.type === 'lyric')
+  }, [deviating, position, indexById, cues])
+
   const clearScreen = () => {
     onClearScreen()
     setClearedAt(Date.now())
@@ -160,7 +166,7 @@ export function AssistScreen(props: Props) {
     if (uncertain) return { hold: '위치 불확실' }
     if (at - lastIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출' }
     return { cue: cueById.get(target), hold: null }
-  }, [mode, hold, deviating, position?.cue_id, indexById, lastIndex, sentIds, uncertain, cueById])
+  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, sentIds, uncertain, cueById])
   const latestSend = useRef(sendCue)
   useEffect(() => {
     latestSend.current = sendCue
@@ -249,7 +255,14 @@ export function AssistScreen(props: Props) {
 
         {/* 오른쪽: 위에서부터 알림 → 자막 송출 → 애드리브 임시 자막 → 휴대폰 미리보기 → 이탈 기록. 순서 고정 */}
         <div className="side">
-          <DeviationCard deviation={deviation} deviationAt={deviationAt} hold={hold} cueById={cueById} now={now} />
+          <DeviationCard
+            deviation={deviation}
+            deviationAt={deviationAt}
+            hold={hold}
+            cueById={cueById}
+            now={now}
+            nextCue={devNextCue}
+          />
           <SendPanel
             cue={suggestId !== null ? cueById.get(suggestId) : undefined}
             followers={suggestFollowers}
