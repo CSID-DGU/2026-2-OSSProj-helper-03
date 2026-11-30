@@ -8,12 +8,15 @@ import { AUDIENCE_URL } from '../useEngine'
 import './audience.css'
 
 const SIZE_KEY = 'helper.audience.size'
-const SIZES = [0.8, 1, 1.25, 1.5] as const
+/** 글자 크기 단계 (기본 1배). 객석에서 휴대폰을 멀리 들거나 시력이 약한 관객도 볼 수 있게 0.5 ~ 3배 */
+const SIZES = [0.5, 0.6, 0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3] as const
 
 function loadSize(): number {
   try {
     const saved = Number(localStorage.getItem(SIZE_KEY))
-    return (SIZES as readonly number[]).includes(saved) ? saved : 1
+    if (!Number.isFinite(saved) || saved <= 0) return 1
+    // 예전 단계(1.25 등)로 기억된 값은 가장 가까운 단계로
+    return SIZES.reduce((best, s) => (Math.abs(s - saved) < Math.abs(best - saved) ? s : best), SIZES[0])
   } catch {
     return 1
   }
@@ -113,6 +116,9 @@ export function AudienceView() {
           <button onClick={() => step(-1)} aria-label="글자 작게" disabled={size === SIZES[0]}>
             가-
           </button>
+          <span className="audience-size-now" aria-live="polite">
+            {Math.round(size * 100)}%
+          </span>
           <button onClick={() => step(1)} aria-label="글자 크게" disabled={size === SIZES[SIZES.length - 1]}>
             가+
           </button>
