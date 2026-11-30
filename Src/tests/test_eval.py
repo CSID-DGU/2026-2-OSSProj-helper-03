@@ -149,3 +149,26 @@ def test_script_deletion_variants(sample_cues):
             assert kinds[d["return_cue_id"]] in ("dialogue", "lyric")
         assert not deleted & seen          # 한 대사는 한 벌에서만 지움
         seen |= deleted
+
+
+def test_script_insertion_variants(sample_cues):
+    """대본 끼워 넣기 시험: A, B 사이에 다른 대본의 긴 대사를 끼우고, 정답은 A 시작 ~ B 시작, 복귀 큐 B, 유형 누락."""
+    from dataclasses import replace
+    from eval.script_insertion import make_variants
+    labels = [(i * 3.0, c.id) for i, c in enumerate(sample_cues)]
+    start = {cid: t for t, cid in labels}
+    pool = [replace(c, id=900 + k) for k, c in enumerate(sample_cues) if c.type == "dialogue"]
+    variants = make_variants(sample_cues, labels, lines=2, gap=5.0, pool=pool, min_len=1)
+    assert variants
+    orig = {c.id for c in sample_cues}
+    for new, truth in variants:
+        ids = [c.id for c in new]
+        assert len(set(ids)) == len(ids) and orig <= set(ids)
+        assert [c.order for c in new] == list(range(1, len(new) + 1))
+        for d in truth:
+            a = int(d["id"][1:].split("+")[0])
+            k = ids.index(a)
+            assert all(i not in orig for i in ids[k + 1:k + 3])      # A 바로 뒤에 끼운 줄 2개
+            nxt = next(c.id for c in new[k + 3:] if c.type in ("dialogue", "lyric") and c.jamo)
+            assert nxt == d["return_cue_id"]                         # 그다음 추적하는 줄이 B
+            assert d["type"] == "skip" and d["start_sec"] == start[a] and d["end_sec"] == start[d["return_cue_id"]]

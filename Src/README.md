@@ -156,6 +156,12 @@ python -m eval.script_deletion --cues <큐.csv> --labels <라벨.txt> --run <원
 python -m eval.script_deletion ... --set near_score=55 --set keep_on_quiet=0 --set overrun_rate=0   # 11/30 전 감지기
 ```
 
+누락은 반대로 대본에 줄을 끼워 넣어 잰다 (`eval/script_insertion.py`). 이어지는 두 대사 A, B 사이에 다른 공연 대본의 대사를 끼우면, 배우가 그 줄을 말하지 않고 B로 간 것이 된다. 끼우는 줄은 7음절쯤 넘는 대사만 쓴다 (짧은 줄은 인식이 빈 사이에 말했을 수도 있어서 추적기가 누락 근거로 세지 않음).
+
+```bash
+python -m eval.script_insertion --cues <큐.csv> --labels <라벨.txt> --run <인식결과.jsonl> --pool <다른 공연 큐.csv> --lines 2
+```
+
 ## 테스트
 
 ```powershell
