@@ -14,6 +14,8 @@
   이탈 전보다 뒤로 → repeat, 같은 자리 · 바로 다음 → adlib
 - 이탈 없이 바로 건너뜀 (안 들린 대사 skip_min ~ skip_max 개를 지나쳐 이동) → skip 알림 하나 (복귀 큐 포함)
   그보다 크게 건너뛰거나, 마지막으로 맞은 지 skip_recent 초가 넘었으면 (인식이 놓친 것일 수 있음) 알림 없이 로그만
+  skip_confirm: 다음에 맞은 위치가 그 자리거나 앞이면 그때 알림, 뒤(앞줄)로 돌아오면 취소. 추적기가 앞줄 끝무렵 다음
+  줄들로 미리 뛰었다 돌아오는 것을 누락으로 알리지 않음 (11/30 대본 끼워 넣기 시험 정답 밖 알림 13 → 8건, 알림 약 1초 늦어짐)
 - 이미 들었던 앞 대사로 되돌아감 (위치 추적기가 두 번 확인한 뒤로 이동) → repeat 알림 하나
   단, 추적기가 2큐 넘게 앞으로 간 뒤 bounce_sec 초 안에 돌아왔고, 돌아온 곳이 원래 줄의 중간(bounce_head 자모 넘게 뒤)이거나
   그 사이 줄이면 추적기가 짧은 말에 잘못 뛰었다가 바로잡은 것으로 보고 반복 알림을 내지 않는다.
@@ -64,7 +66,7 @@ class DeviationDetector:
                  quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 70.0,
                  bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,
                  overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0, song_after_sec: float = 3.0,
-                 song_misses: int = 2):
+                 song_misses: int = 2, skip_confirm: bool = True):
         self.after_ms = int(deviate_after_sec * 1000)
         self.min_misses = min_misses
         self.skip_min = skip_min                 # 안 들린 대사를 이만큼 지나치면 누락 (0 = 누락 바로 알림 안 함)
@@ -82,6 +84,7 @@ class DeviationDetector:
         self.overrun_margin_ms = int(overrun_margin_sec * 1000)
         self.song_after_ms = int(song_after_sec * 1000)   # 노래 구간: 가사와 안 비슷한 말이 이만큼 이어지면 약한 알림 (0 = 안 씀)
         self.song_misses = song_misses
+        self.skip_confirm = skip_confirm         # 누락 알림을 다음에 맞은 위치로 확인한 뒤 냄 (미리 뛰었다 돌아오면 취소)
         self.state = "normal"
         self.since: int | None = None            # 처음 안 맞기 시작한 시각
         self.misses = 0
@@ -96,6 +99,7 @@ class DeviationDetector:
         self.prev_ms: int | None = None
         self.overrun_dev = False                  # 지금 이탈이 줄 길이 초과로 시작됨
         self.song_dev = False                     # 지금 이탈이 노래 구간에서 시작됨 (약한 알림)
+        self.pending_skip: tuple[Alert, int] | None = None   # 확인을 기다리는 누락 알림 (알림, 그때 위치)
 
     @property
     def deviating(self) -> bool:
@@ -106,6 +110,7 @@ class DeviationDetector:
         self.since, self.misses, self.last_idx, self.last_match, self.last_lyric = None, 0, idx, None, False
         self.jump = None
         self.line_idx, self.line_heard_ms, self.overrun_dev, self.song_dev = idx, 0, False, False
+        self.pending_skip = None
 
     def _set(self, state: str):
         if state != self.state:
@@ -157,6 +162,7 @@ class DeviationDetector:
 
     def _start(self, hold: bool) -> Alert:
         self._set("deviating")
+        self.pending_skip = None                # 확인 못 한 누락은 이탈 알림으로 대신함
         self.song_dev = hold                    # 노래 구간에서 시작한 이탈은 약한 알림 (복귀도 약한 알림)
         if hold:
             log.info("노래 구간에서 가사와 다른 말이 이어짐 (약한 이탈 알림)")
@@ -195,6 +201,14 @@ class DeviationDetector:
         if self.deviating and self.overrun_dev and idx == self.last_idx:
             self.last_match = self.last_heard = now_ms   # 줄 길이 초과 이탈은 같은 줄을 다시 맞춰도 안 끝남 (다음 줄로 가야 복귀)
             return None
+        pend = None
+        if self.pending_skip:                   # 누락으로 본 이동 뒤 처음 맞은 위치: 그 자리거나 앞이면 알림, 뒤면 취소
+            p_alert, p_idx = self.pending_skip
+            self.pending_skip = None
+            if idx >= p_idx:
+                pend = p_alert
+            else:
+                log.info("누락으로 본 이동 뒤 앞줄로 돌아옴 (추적기가 미리 뛰었음): 누락 알림 취소")
         d = idx - self.last_idx
         skipped = self.skip_min and len(step.skipped) >= self.skip_min
         alert = None
@@ -214,7 +228,10 @@ class DeviationDetector:
             since = next(t for t in (self.since, self.last_match, now_ms) if t is not None)
             recent = self.last_match is not None and now_ms - self.last_match <= self.skip_recent_ms
             if skipped and recent and len(step.skipped) <= self.skip_max:
-                alert = Alert("skip", since, step.cue.id)
+                if self.skip_confirm:
+                    self.pending_skip = (Alert("skip", since, step.cue.id), idx)
+                else:
+                    alert = Alert("skip", since, step.cue.id)
             elif skipped:
                 log.info("큰 이동 %d큐 (안 들린 대사 %d개): 알림 없음", d, len(step.skipped))
             elif self.repeat and d <= 0 and step.again and not hold:   # 같은 줄에 머물러도 반복이 확인되면 (repeat_confirm)
@@ -226,6 +243,11 @@ class DeviationDetector:
             self.jump = None
         elif self.bounce_ms and not self.deviating and d >= 2 and jump is None and self.last_match is not None:
             self.jump = (now_ms, self.last_idx)
+        if pend:
+            if alert:
+                log.info("확인된 누락 #%s 와 새 알림이 겹침: 새 알림만 보냄", pend.return_cue_id)
+            else:
+                alert = pend
         if alert:
             log.info("이탈 %s: 복귀 #%s (%d큐 이동)", alert.deviation_type, alert.return_cue_id, d)
         self.since, self.misses, self.last_idx = None, 0, idx
