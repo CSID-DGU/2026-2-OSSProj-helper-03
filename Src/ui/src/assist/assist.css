@@ -1199,3 +1199,19 @@ button.phone-clear {
 button.phone-clear:disabled {
   opacity: 0.5;
 }
+
+/* 관객 휴대폰 자막 화면 주소 (휴대폰 미리보기 아래) */
+.phone-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.phone-link a {
+  color: #c9c3ff;
+  word-break: break-all;
+}

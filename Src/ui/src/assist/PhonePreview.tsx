@@ -3,6 +3,7 @@
 // 암전 줄을 송출하면 화면을 끈다(blackout 신호). '관객 화면 비우기'도 같은 신호로 화면을 끈다
 // (잘못 보낸 줄을 바로 내리거나 비상일 때. 다음 송출부터 다시 보임).
 
+import { useState } from 'react'
 import type { Cue } from '../cues'
 import { subtitleText, subtitleTone } from '../subtitleText'
 
@@ -18,8 +19,21 @@ interface Props {
 
 const tone = (cue: Cue) => (subtitleTone(cue) === 'desc' ? 'phone-desc' : undefined)
 
+/** 관객 휴대폰 자막 화면 주소 (이 화면 주소에 ?view=audience. 접속 코드는 붙이지 않음) */
+const audienceUrl = () => `${window.location.origin}${window.location.pathname}?view=audience`
+
 export function PhonePreview({ cue, temp, cleared = false, onClear }: Props) {
   const off = cleared || (!temp && cue?.type === 'blackout')
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(audienceUrl())
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // 복사가 막혀 있으면 주소를 보고 직접 옮김
+    }
+  }
   return (
     <section className="phone-wrap" aria-label="관객 휴대폰 자막 미리보기">
       <div className="phone-head">
@@ -48,6 +62,15 @@ export function PhonePreview({ cue, temp, cleared = false, onClear }: Props) {
       </div>
       {temp && !off && <p className="phone-temp">지금 보이는 것: 애드리브 임시 자막 (오퍼레이터 송출)</p>}
       {off && <p className="phone-temp">지금 보이는 것: 꺼진 화면 ({cleared ? '관객 화면 비우기' : '암전'})</p>}
+      <p className="phone-link">
+        관객 휴대폰 주소{' '}
+        <a href={audienceUrl()} target="_blank" rel="noreferrer">
+          {audienceUrl().replace(/^https?:\/\//, '')}
+        </a>{' '}
+        <button className="ghost small" onClick={copy}>
+          {copied ? '복사됨' : '복사'}
+        </button>
+      </p>
     </section>
   )
 }
