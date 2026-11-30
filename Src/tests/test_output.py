@@ -34,7 +34,8 @@ def test_make_channel(monkeypatch):
 
 
 def test_operator_sends_become_signals(sample_cues, monkeypatch, tmp_path):
-    """대사 입력 회차에서 큐 송출 · 임시 자막 송출을 누르면 신호가 나가고 회차 기록에도 남는다."""
+    """대사 입력 회차에서 큐 송출 · 임시 자막 송출 · 관객 화면 비우기를 누르면 신호가 나가고 회차 기록에도 남는다.
+    자동 송출(auto)은 회차 기록에 따로 표시된다."""
     channel = LogChannel()
     monkeypatch.setattr(srv, "make_channel", lambda: channel)
     monkeypatch.setenv("HELPER_LOG_DIR", str(tmp_path))
@@ -43,25 +44,29 @@ def test_operator_sends_become_signals(sample_cues, monkeypatch, tmp_path):
 
     with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "session.start", "show_id": "송출", "cue_file": "sample_cues.csv", "input": "text"})
-        ws.send_json({"type": "cue.send", "cue_id": line.id})
+        ws.send_json({"type": "cue.send", "cue_id": line.id, "auto": True})
         ws.send_json({"type": "cue.send", "cue_id": blackout.id})
         ws.send_json({"type": "subtitle.send", "text": "잠깐만요", "source": "manual"})
+        ws.send_json({"type": "screen.clear"})
         ws.send_json({"type": "subtitle.send", "text": "  ", "source": "manual"})      # 빈 글자는 안 보냄
         ws.send_json({"type": "cue.send", "cue_id": "다음"})                           # 번호가 아니면 무시
         deadline = time.time() + 5
-        while time.time() < deadline and len(channel.sent) < 3:
+        while time.time() < deadline and len(channel.sent) < 4:
             time.sleep(0.02)
         ws.send_json({"type": "session.end", "show_id": "송출"})
 
     assert channel.sent == [Signal("index", subtitle_idx=line.id), Signal("blackout"),
-                            Signal("emergence", rendered_text="잠깐만요")]
+                            Signal("emergence", rendered_text="잠깐만요"), Signal("blackout")]
     [path] = list(tmp_path.glob("*_송출.jsonl"))
     deadline = time.time() + 3
     while time.time() < deadline and '"kind": "end"' not in path.read_text(encoding="utf-8"):
         time.sleep(0.05)
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
     assert [(r["signal"], r["subtitle_idx"], r["rendered_text"]) for r in rows if r["kind"] == "signal"] == [
-        ("index", line.id, None), ("blackout", None, None), ("emergence", None, "잠깐만요")]
+        ("index", line.id, None), ("blackout", None, None), ("emergence", None, "잠깐만요"), ("blackout", None, None)]
+    sends = [(r["cue"], r["auto"]) for r in rows if r["kind"] == "send"]
+    assert sends == [(line.id, True), (blackout.id, False), ("다음", False)]   # 번호가 아닌 것도 기록에는 남음
+    assert sum(r["kind"] == "clear" for r in rows) == 1
 
 
 def test_channel_failure_does_not_stop_session(sample_cues, monkeypatch):
