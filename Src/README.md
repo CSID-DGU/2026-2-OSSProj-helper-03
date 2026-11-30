@@ -147,6 +147,15 @@ python -m eval.deviation_eval ... --set deviate_after_sec=3 --aset heard_score=5
 | 복귀 표시 시간 | 배우가 대본으로 돌아온 시각 → 복귀 알림 (복귀 큐가 정답 ±1큐면 '복귀 큐 맞음') |
 | 잘못된 알림 / 10분 | 정답 구간 밖 알림 (같은 since의 시작 · 복귀 알림은 한 건) |
 
+### 대본 삭제 시험 (eval/script_deletion.py)
+
+진짜 녹음 · 진짜 목소리로 애드리브 감지를 잰다. 녹음은 그대로 두고 큐 목록에서 대사를 지우면, 배우가 그 줄을 말하는 동안이 대본에 없는 말이 된다. 지울 대사를 서로 떨어지게 여러 벌로 나눠 지우고 저장된 인식 기록으로 다시 돌려, 대사 장면 / 노래 옆으로 나눠 찾는 비율과 잘못된 알림(강한 / 약한)을 낸다. 인식 기록은 지운 줄이 대본 힌트에 있던 것이라 실제보다 조금 유리해서 설정 비교에 쓰고, 최종 값은 지운 큐 파일로 실시간 측정해 확인한다. 예전 이탈 녹음(원본을 자르고 합성 음성 애드리브를 넣은 것)은 실제 목소리와 달라 11/30부터 쓰지 않는다.
+
+```bash
+python -m eval.script_deletion --cues <큐.csv> --labels <라벨.txt> --run <원래 대본으로 잰 인식결과.jsonl>
+python -m eval.script_deletion ... --set near_score=55 --set keep_on_quiet=0 --set overrun_rate=0   # 11/30 전 감지기
+```
+
 ## 테스트
 
 ```powershell
