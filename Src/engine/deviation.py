@@ -39,6 +39,7 @@ from .cue_loader import syllables
 log = logging.getLogger("helper.deviation")
 
 START_TYPE = "adlib"
+OVERRUN_STEP_MS = 2000   # 줄 길이 초과: 갱신 한 번에 세는 말소리 시간의 최대
 STATES = ("normal", "suspect", "searching", "deviating", "song", "no_input")
 
 # 1차(개선 전) 감지기와 거의 같게 동작하는 설정. 평가(eval/deviation_eval.py --baseline)에서 비교용
@@ -56,9 +57,9 @@ class Alert:
 class DeviationDetector:
     def __init__(self, deviate_after_sec: float = 3.0, min_misses: int = 2, skip_min: int = 2, skip_max: int = 6,
                  skip_recent_sec: float = 10.0, repeat: bool = True, silence_sec: float = 4.0,
-                 quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 55.0,
-                 bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = False,
-                 overrun_rate: float = 0.0, overrun_margin_sec: float = 4.0):
+                 quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 70.0,
+                 bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,
+                 overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0):
         self.after_ms = int(deviate_after_sec * 1000)
         self.min_misses = min_misses
         self.skip_min = skip_min                 # 안 들린 대사를 이만큼 지나치면 누락 (0 = 누락 바로 알림 안 함)
@@ -144,7 +145,8 @@ class DeviationDetector:
 
     def _overrun(self, step: Step, idx: int, now_ms: int, hold: bool) -> Alert | None:
         """줄 길이 초과: 같은 줄에서 말소리가 그 줄을 말하는 시간 + 여유보다 오래 이어지면 약한 이탈 알림."""
-        dt = 0 if self.prev_ms is None else max(0, now_ms - self.prev_ms)
+        # 갱신 사이가 벌어진 시간은 OVERRUN_STEP_MS 까지만 말한 시간으로 셈 (인식 결과는 1 ~ 1.5초마다 옴)
+        dt = 0 if self.prev_ms is None else min(OVERRUN_STEP_MS, max(0, now_ms - self.prev_ms))
         self.prev_ms = now_ms
         if idx != self.line_idx:
             self.line_idx, self.line_heard_ms = idx, 0

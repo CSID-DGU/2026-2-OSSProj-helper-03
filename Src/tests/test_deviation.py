@@ -75,8 +75,9 @@ def test_states():
 
 
 def test_silence_clears_suspicion():
-    """말이 끊긴 사이는 이탈 시간에 넣지 않는다: 의심 → 4초 넘게 조용 → 입력 없음 → 다시 처음부터."""
-    d = DeviationDetector(deviate_after_sec=3, silence_sec=4)
+    """말이 끊긴 사이는 이탈 시간에 넣지 않는다: 의심 → 4초 넘게 조용 → 입력 없음 → 다시 처음부터.
+    (keep_on_quiet 를 끈 예전 동작. 켜면 안 맞는 말 두 번 뒤 3초가 지났을 때 이탈: test_keep_on_quiet_counts_through_empty_results)"""
+    d = DeviationDetector(deviate_after_sec=3, silence_sec=4, keep_on_quiet=False)
     d.update(miss(), 0, 0)
     d.update(miss(), 0, 1000)
     for t in range(2000, 7000, 1000):
@@ -191,11 +192,19 @@ def test_passing_unheard_lines_after_long_gap_is_not_a_skip():
 
 
 def test_near_miss_on_current_line_is_not_evidence():
-    """인식이 조금 틀려 점수가 기준보다 약간 낮아도, 가리킨 곳이 현재 · 다음 큐면 이탈로 세지 않는다."""
+    """인식이 조금 틀려 점수가 기준(65)보다 약간 낮아도, 가리킨 곳이 현재 · 다음 큐면 이탈로 세지 않는다 (near_score 70 넘을 때).
+    11/30 진짜 목소리 애드리브가 앞뒤 줄과 낱말이 겹쳐 55 ~ 65점으로 빠져서 기준을 55 → 70 으로 올림."""
     d = DeviationDetector(deviate_after_sec=1)
     nxt = Cue(2, 2, "dialogue", "", "x")
     for t in (0, 1500, 3000):
-        assert d.update(Step("miss", CUE, 62, nxt), 0, t) is None
+        assert d.update(Step("miss", CUE, 72, nxt), 0, t) is None
+    assert d.state == "normal"
+    loose = DeviationDetector(deviate_after_sec=1)
+    loose.update(Step("miss", CUE, 62, nxt), 0, 0)
+    assert loose.update(Step("miss", CUE, 62, nxt), 0, 1500).deviation_type == "adlib"   # 62점은 이제 이탈 근거
+    d = DeviationDetector(deviate_after_sec=1)
+    for t in (0, 1500, 3000):
+        assert d.update(Step("miss", CUE, 72, nxt), 0, t) is None
     assert d.state == "normal"
     far = Cue(9, 9, "dialogue", "", "x")
     d.update(Step("miss", CUE, 62, far), 0, 4500)
