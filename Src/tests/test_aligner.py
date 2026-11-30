@@ -490,3 +490,17 @@ def test_short_text_skipping_unheard_lines_waits_for_confirmation():
     now.update("오늘은 날씨가 참 맑구나")
     assert now.update("미치겠네 정말 너무 덥다").status == "move" and now.current.id == 4
 
+
+def test_short_interjections_are_not_counted_as_off_script_speech():
+    """대본에 없는 짧은 감탄사(서로 다른 글자가 filler_syl 개보다 적음)는 안 맞는 말로 세지 않음 (11/30 배포본 확인에서
+    "뭐? 응. 뭐?", "응? 응?" 두 번으로 애드리브 알림이 났던 것). 글자가 더 다양하면 예전처럼 안 맞는 말."""
+    cues = scene("오늘은 날씨가 참 맑구나", "시장에 가서 사과를 사 와", "버스는 몇 시에 오니")
+    al = Aligner(cues)
+    al.update("오늘은 날씨가 참 맑구나")
+    assert al.update("뭐? 응. 뭐?").status == "skip"
+    assert al.update("응? 응?").status == "skip"
+    assert al.update("아니 그게 무슨 소리야").status == "miss"
+    off = Aligner(cues, filler_syl=0)
+    off.update("오늘은 날씨가 참 맑구나")
+    assert off.update("뭐? 응. 뭐?").status == "miss"
+
