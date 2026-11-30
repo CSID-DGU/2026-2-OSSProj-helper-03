@@ -95,6 +95,21 @@ export interface ScreenClear {
   type: 'screen.clear'
 }
 
+/**
+ * (추가) 엔진 → 관객 휴대폰 자막 화면 (/audience, 보기 전용). 오퍼레이터가 송출할 때마다 한 번, 붙자마자 지금 상태를 한 번.
+ * kind: none(회차 시작, 자막 전) / line(자막 한 줄) / blank(화면 끔: 암전 줄, 관객 화면 비우기) / end(회차 끝)
+ * tone: line(대사 · 가사 · 안내 · 임시 자막, 흰색) / desc(음향 같은 상황 설명, 주황색)
+ */
+export interface AudienceSubtitle {
+  type: 'audience.subtitle'
+  show_id: string | null
+  kind: 'none' | 'line' | 'blank' | 'end'
+  text: string
+  tone: 'line' | 'desc'
+  /** 엔진이 보낸 시각 (epoch ms) */
+  at: number
+}
+
 export type ClientMessage =
   | SessionStart
   | SessionEnd

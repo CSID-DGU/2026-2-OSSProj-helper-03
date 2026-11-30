@@ -51,6 +51,7 @@ ui/
     ├── StartPanel.tsx     임시 시작 패널: 공연 이름, 큐 파일, 소리 입력 (준비 화면으로 교체 예정)
     ├── time.ts            경과 시간 표시 형식
     ├── transcripts.ts     겹쳐 보낸 인식 조각 이어 붙이기
+    ├── audience/          관객 휴대폰 자막 화면 (?view=audience, 자막만)
     └── assist/            보조 화면 (수행계획서 그림 4)
         ├── AssistScreen.tsx   화면 배치, 경과 시간, ④ 입력 상태
         ├── ScriptList.tsx     ③ 대본 목록, ① 현재 위치·신뢰도
@@ -129,6 +130,15 @@ ui/
 
 대본 목록을 손으로 스크롤하면 5초 동안 따라가기를 멈추고, "현재 위치로" 버튼이 나옵니다. 기준값은 `src/settings.ts`에 있습니다.
 
+## 관객 휴대폰 자막 화면
+
+보조 화면 주소에 `?view=audience`를 붙여 휴대폰으로 열면 (예: `https://helper-ui-six.vercel.app/?view=audience`) 오퍼레이터가 송출한 자막만 크게 보입니다. 접속 코드 없이 보기만 합니다. 엔진의 `/audience`에 붙어 `audience.subtitle`을 받을 때마다 바꾸고, 끊기면 1 ~ 5초 간격으로 다시 붙습니다.
+
+- 검은 바탕에 흰 글자, 음향 같은 상황 설명은 주황 (휴대폰 미리보기와 같은 글자 형식, `subtitleText.ts`)
+- 회차 전에는 "자막이 여기에 나옵니다", 암전 줄과 관객 화면 비우기는 빈 화면, 회차를 끝내면 "공연이 끝났습니다"
+- 아래 **가- / 가+** 로 글자 크기를 0.8 ~ 1.5배로 바꾸고 휴대폰에 기억합니다. 보는 동안 화면이 꺼지지 않게 Wake Lock을 겁니다 (되는 브라우저만)
+- 오롯플래닛 관객 화면을 붙이기 전, 시연과 시험용입니다
+
 ## 메시지
 
 수행계획서 (5) 엔진과 화면 사이 인터페이스를 그대로 따릅니다. 필드가 확정되거나 바뀌면 `src/protocol.ts`만 고치면 됩니다.
@@ -146,6 +156,7 @@ ui/
 | `deviation.alert` | 엔진 → 화면 | `deviation_type`, `since`, `return_cue_id` |
 | `input.status` | 엔진 → 화면 | `audio_level`, `segment`, `audio_sec`(추가, 녹음 재생 회차만) |
 | `engine.error` (추가) | 엔진 → 화면 | `message`, `during` |
+| `audience.subtitle` (추가) | 엔진 → 관객 화면 (`/audience`) | `show_id`, `kind`(none/line/blank/end), `text`, `tone`(line/desc), `at` |
 | `cue.onair` (2단계) | 송출 프로그램 → 엔진 → 화면 | `cue_id`, `sent_at` |
 
 모든 메시지는 `{"type": "position.update", "cue_id": 845, ...}`처럼 `type`에 메시지 이름을 넣은 JSON 하나입니다.

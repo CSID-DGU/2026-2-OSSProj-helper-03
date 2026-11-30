@@ -14,6 +14,9 @@ import {
 /** 엔진 주소. 실서버와 모의 서버 모두 기본값을 쓴다. .env.local의 VITE_ENGINE_URL로 바꿀 수 있다. */
 export const ENGINE_URL: string = import.meta.env.VITE_ENGINE_URL ?? 'ws://localhost:8000/ws'
 
+/** 관객 휴대폰 자막 화면이 붙는 주소 (엔진의 /ws 옆 /audience, 접속 코드 없음) */
+export const AUDIENCE_URL: string = ENGINE_URL.replace(/\/ws(?=$|[?#])/, '/audience')
+
 /** 인터넷 서버가 접속 코드를 받는지 (VITE_NEED_CODE=1 로 빌드) */
 export const NEED_CODE: boolean = import.meta.env.VITE_NEED_CODE === '1'
 
