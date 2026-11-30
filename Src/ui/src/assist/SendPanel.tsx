@@ -11,7 +11,7 @@
 
 import { useEffect, useRef } from 'react'
 import type { Cue } from '../cues'
-import { shortcutEvent } from '../shortcuts'
+import { SHORTCUT_HELP, shortcutEvent } from '../shortcuts'
 
 export type SendMode = 'manual' | 'auto'
 
@@ -164,6 +164,13 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
           </button>
         </div>
       )}
+      <p className="send-keys" aria-label="단축키">
+        {SHORTCUT_HELP.map(([key, what]) => (
+          <span key={key}>
+            <kbd>{key}</kbd> {what}
+          </span>
+        ))}
+      </p>
     </section>
   )
 }

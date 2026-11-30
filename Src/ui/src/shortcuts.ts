@@ -8,3 +8,13 @@ export const typing = (el: EventTarget | null) =>
 /** 단축키로 처리할 키 누름인가 (꾹 누름 반복, 조합키, 글자 칸 입력은 뺌) */
 export const shortcutEvent = (e: KeyboardEvent) =>
   !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey && !typing(e.target)
+
+/** 화면에 보여 주는 단축키 안내 */
+export const SHORTCUT_HELP = [
+  ['Space', '추천 큐 송출'],
+  ['↓', '다음 줄 송출'],
+  ['↑', '앞 줄 송출'],
+  ['A', '자동 켜기/끄기'],
+  ['Esc', '자동 끄기'],
+  ['G', '큐 번호로 가기'],
+] as const

@@ -1168,3 +1168,24 @@ input.cue-jump.cue-jump-miss {
 .send-after-id {
   font-variant-numeric: tabular-nums;
 }
+
+/* 단축키 안내 한 줄 */
+.send-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid #383b46;
+}
+
+.send-keys kbd {
+  padding: 0 5px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--text);
+  border: 1px solid #4a4e5c;
+  border-radius: 4px;
+}
