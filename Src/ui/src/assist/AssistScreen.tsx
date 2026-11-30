@@ -166,7 +166,7 @@ export function AssistScreen(props: Props) {
     if (uncertain) return { hold: '위치 불확실' }
     if (at - lastIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출' }
     return { cue: cueById.get(target), hold: null }
-  }, [mode, hold, deviating, position?.cue_id, indexById, lastIndex, sentIds, uncertain, cueById])
+  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, sentIds, uncertain, cueById])
   const latestSend = useRef(sendCue)
   useEffect(() => {
     latestSend.current = sendCue
