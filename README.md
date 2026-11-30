@@ -6,7 +6,7 @@
 
 배우가 대본을 벗어났다 돌아오면, 돌아온 자막 큐 번호를 오퍼레이터에게 바로 알려 줍니다.
 
-[수행계획서](Doc/1_1_OSSProj_03_Helper_수행계획서.pdf) · [중간보고서](Doc/2_1_OSSProj_03_Helper_중간보고서.pdf) · [회의록](Doc/4_1_OSSProj_03_Helper_회의록.pdf) · [배포 운영 안내](Src/DEPLOY.md) · [테스트 페이지](https://helper-ui-six.vercel.app)
+[수행계획서](Doc/1_1_OSSProj_03_Helper_수행계획서.pdf) · [중간보고서](Doc/2_1_OSSProj_03_Helper_중간보고서.pdf) · [회의록](Doc/4_1_OSSProj_03_Helper_회의록.pdf) · [제품 구성, 배포, 운영 자료](Doc/3_4_OSSProj_03_Helper_제품구성배포운영자료.pdf) · [배포 운영 안내](Src/DEPLOY.md) · [테스트 페이지](https://helper-ui-six.vercel.app)
 
 <img src="images/aux_screen_wireframe.png" width="780" alt="보조 화면 와이어프레임">
 
