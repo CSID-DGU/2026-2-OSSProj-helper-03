@@ -504,3 +504,17 @@ def test_short_interjections_are_not_counted_as_off_script_speech():
     off.update("오늘은 날씨가 참 맑구나")
     assert off.update("뭐? 응. 뭐?").status == "miss"
 
+
+def test_short_skip_check_only_when_lines_could_not_be_said_yet():
+    """짧은 조각으로 안 들린 줄을 건너뛰는 이동도, 마지막 확인 뒤 그 줄들을 short_pace(음절/초)로 말할 시간이 지났으면
+    바로 옮김. whisper 처럼 결과가 3초마다 오면 짧은 줄 몇 개를 한 조각에 지나가는 게 보통이라 (11/30 whisper 1차
+    53.4 → 42.0% 로 떨어졌던 것)."""
+    cues = scene("오늘은 날씨가 참 맑구나", "시장에 가서 사과를 사 와", "버스는 몇 시에 오니", "미치겠네 정말 너무 덥다")
+    fast = Aligner(cues)
+    fast.update("오늘은 날씨가 참 맑구나", end=1.0)
+    assert fast.update("미치겠네", end=2.0).status == "pending"       # 1초 만에 두 줄(17음절): 확인
+    slow = Aligner(cues)
+    slow.update("오늘은 날씨가 참 맑구나", end=1.0)
+    step = slow.update("미치겠네", end=5.0)                            # 4초 지남: 두 줄을 말할 수 있었음
+    assert step.status == "move" and slow.current.id == 4
+
