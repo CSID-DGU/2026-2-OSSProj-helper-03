@@ -17,4 +17,5 @@ export const SHORTCUT_HELP = [
   ['A', '자동 켜기/끄기'],
   ['Esc', '자동 끄기'],
   ['G', '큐 번호로 가기'],
+  ['X', '이탈 알림 닫기'],
 ] as const

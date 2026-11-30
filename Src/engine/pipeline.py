@@ -137,6 +137,17 @@ class Pipeline:
         log.info("위치 맞추기: #%s", cue.id)
         return True
 
+    def dismiss(self, since: int) -> bool:
+        """오퍼레이터가 이탈 알림을 잘못된 알림으로 닫음: 그 이탈이 아직 이어지는 중이면 이탈 판단을 지금 위치에서
+        다시 시작한다 (복귀 알림은 안 보냄. 화면은 그 알림을 숨김). 회차 기록에 남겨서 실제 공연의 잘못된 알림을 셀 수 있게 함."""
+        with self.lock:
+            active = self.detector.deviating and self.detector.since == since
+            if active:
+                self.detector.reset(self.aligner.pos)
+        self.record("dismiss", t=round(self.source.now_audio(), 3), since=since, active=active)
+        log.info("오퍼레이터가 이탈 알림을 닫음%s", "" if active else " (이미 끝난 알림)")
+        return active
+
     def join(self, timeout: float | None = None):
         for th in self.threads:
             th.join(timeout)

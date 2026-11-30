@@ -30,11 +30,13 @@ interface Props {
   now: number
   /** 이탈 중 참고: 마지막으로 맞은 줄 다음의 대사 · 가사 (애드리브 뒤 보통 여기로 돌아옴) */
   nextCue?: Cue
+  /** 잘못된 알림으로 닫기 (단축키 X) */
+  onDismiss?: () => void
 }
 
 const seconds = (ms: number) => `${Math.max(0, Math.floor(ms / 1000))}초`
 
-export function DeviationCard({ deviation, deviationAt, hold, cueById, now, nextCue }: Props) {
+export function DeviationCard({ deviation, deviationAt, hold, cueById, now, nextCue, onDismiss }: Props) {
   // 연결이 끊겼거나 응답이 없으면 지난 알림보다 그 사실을 먼저 알린다
   if (hold === 'disconnected' || hold === 'stale') return <HoldCard reason={hold} />
 
@@ -46,6 +48,7 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now, next
         <h2 className="card-title">대본에 없는 말 같음</h2>
         <p className="card-body">대사가 길게 이어지거나, 노래 중에 가사와 다른 말이 들립니다. 애드리브인지 확인하세요.</p>
         <NextLine cue={nextCue} />
+        <DismissButton onDismiss={onDismiss} />
       </section>
     )
   }
@@ -58,6 +61,7 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now, next
         </p>
         <h2 className="card-title">{HEADLINE[deviation.deviation_type].during}</h2>
         <NextLine cue={nextCue} />
+        <DismissButton onDismiss={onDismiss} />
       </section>
     )
   }
@@ -103,6 +107,16 @@ function NextLine({ cue }: { cue?: Cue }) {
       <p className="card-next-label">돌아오면 보통 다음 줄 · #{cue.id}</p>
       <p className="card-cue-text">{cue.text}</p>
     </div>
+  )
+}
+
+/** 배우가 대본대로 하고 있는데 알림이 떴으면 닫는다 (자동 송출도 다시 이어짐). 엔진은 이탈 판단을 다시 시작하고 기록에 남김 */
+function DismissButton({ onDismiss }: { onDismiss?: () => void }) {
+  if (!onDismiss) return null
+  return (
+    <button className="card-dismiss" onClick={onDismiss} title="배우가 대본대로 하고 있으면 닫기 (단축키 X)">
+      잘못된 알림이면 닫기 <kbd>X</kbd>
+    </button>
   )
 }
 

@@ -365,6 +365,27 @@ button:disabled {
   margin-top: 4px;
 }
 
+.card-dismiss {
+  margin: 12px 0 0;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+.card-dismiss:hover {
+  opacity: 1;
+}
+
+.card-dismiss kbd {
+  margin-left: 4px;
+  font-size: 11px;
+}
+
 .card-recent {
   margin: 10px 0 0;
   font-size: 12px;

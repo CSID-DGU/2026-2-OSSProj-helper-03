@@ -326,3 +326,25 @@ def test_is_loud():
     assert is_loud((0.3 * np.sin(2 * np.pi * 220 * t)).astype("float32"))       # 약 -13dBFS
     assert not is_loud((0.005 * np.sin(2 * np.pi * 220 * t)).astype("float32"))  # 약 -49dBFS
     assert not is_loud(np.zeros(100, dtype="float32"))
+
+
+def test_operator_dismiss_restarts_deviation_check(sample_cues, silence):
+    """오퍼레이터가 이탈 알림을 닫으면 이탈 판단을 다시 시작하고, 이미 끝난 알림이면 아무것도 안 함. 둘 다 회차 기록에 남음."""
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    off = ["아 오늘 비 진짜 많이 오네 여러분", "근데 이 차 너무 뜨거운데 정말로", "잠깐만 내가 무슨 말 하려고 했지"]
+    msgs = []
+    pipe = Pipeline(sample_cues, silence, FakeSTT([lines[0].text, lines[1].text] + off), msgs.append, speed=30,
+                    deviate_after=0.1)
+    rows = []
+    pipe.record = lambda kind, **kw: rows.append((kind, kw))
+    pipe.start()
+    pipe.source.done.wait(timeout=10)
+    time.sleep(0.3)
+    [start] = of(msgs, "deviation.alert")
+    assert pipe.detector.deviating
+    assert pipe.dismiss(start["since"]) is True
+    assert not pipe.detector.deviating
+    assert pipe.dismiss(start["since"]) is False
+    pipe.stop()
+    pipe.join(timeout=5)
+    assert [kw["active"] for kind, kw in rows if kind == "dismiss"] == [True, False]

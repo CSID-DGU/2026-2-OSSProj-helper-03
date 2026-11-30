@@ -6,6 +6,8 @@ import { DEVIATION_LABEL } from './labels'
 interface Props {
   log: DeviationLogEntry[]
   now: number
+  /** 오퍼레이터가 잘못된 알림으로 닫은 이탈 (since) */
+  dismissed?: number[]
 }
 
 const clock = (ms: number) =>
@@ -16,7 +18,7 @@ const seconds = (ms: number) => `${Math.max(0, Math.round(ms / 1000))}초`
 /** 누락·반복은 시작 알림 없이 복귀 알림 하나로 오므로 걸린 시간이 거의 0 → '즉시' */
 const duration = (ms: number) => (ms < 1000 ? '즉시' : seconds(ms))
 
-export function DeviationTimeline({ log, now }: Props) {
+export function DeviationTimeline({ log, now, dismissed = [] }: Props) {
   return (
     <section className="panel timeline">
       <header className="panel-head">
@@ -28,7 +30,8 @@ export function DeviationTimeline({ log, now }: Props) {
       ) : (
         <ol className="timeline-list">
           {[...log].reverse().map((entry) => {
-            const during = entry.returnCueId === null
+            const closed = dismissed.includes(entry.since)
+            const during = entry.returnCueId === null && !closed
             return (
               <li key={entry.since} className={during ? 'timeline-during' : undefined}>
                 <time>{clock(entry.since)}</time>
@@ -37,9 +40,13 @@ export function DeviationTimeline({ log, now }: Props) {
                   {entry.soft ? ' (확인)' : ''}
                 </span>
                 <span className="timeline-duration">
-                  {during ? `진행 중 ${seconds(now - entry.since)}` : duration((entry.returnedAt ?? now) - entry.since)}
+                  {closed
+                    ? '닫음'
+                    : during
+                      ? `진행 중 ${seconds(now - entry.since)}`
+                      : duration((entry.returnedAt ?? now) - entry.since)}
                 </span>
-                <span className="timeline-return">{during ? '' : `→ #${entry.returnCueId}`}</span>
+                <span className="timeline-return">{during || closed ? '' : `→ #${entry.returnCueId}`}</span>
               </li>
             )
           })}

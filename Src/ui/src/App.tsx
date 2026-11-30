@@ -118,6 +118,7 @@ export default function App() {
       onJump={(cueId) => send({ type: 'position.set', cue_id: cueId })}
       onSendCue={(cueId, auto) => send({ type: 'cue.send', cue_id: cueId, auto })}
       onClearScreen={() => send({ type: 'screen.clear' })}
+      onDismissDeviation={(since) => send({ type: 'deviation.dismiss', since })}
     />
   )
 }

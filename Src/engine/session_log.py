@@ -7,7 +7,9 @@
 - start : 회차 정보 (큐 파일 · 소리 원천 · 음성인식 · 설정)
 - stt   : 인식 요청 하나 (chunk_start · chunk_end · text · proc_sec · hints, late · error)
 - step  : 추적기 판단 (status · cue · cand · score · text)
-- alert : 이탈 알림 (deviation_type · since · return_cue_id)
+- alert : 이탈 알림 (deviation_type · since · return_cue_id, 약한 알림이면 soft)
+- send : 대본 큐 송출 (cue · auto) / subtitle : 임시 자막 송출 / clear : 관객 화면 비우기 / signal : 오롯플래닛 신호
+- jump : 오퍼레이터 위치 맞추기 / dismiss : 오퍼레이터가 이탈 알림을 잘못된 알림으로 닫음 (since · active)
 - settings : 화면에서 바꾼 설정 / error : 스트리밍 끊김
 - end   : 회차 끝 (요청 수 · 건너뜀 · 늦어서 버림 · 실패)
 모든 줄에 wall (기록 시각, epoch ms). 대본 · 인식 글자가 들어 있으므로 저장소에 올리지 않는다 (logs/ 는 .gitignore)

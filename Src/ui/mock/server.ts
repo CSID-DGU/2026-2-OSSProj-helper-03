@@ -426,6 +426,9 @@ wss.on('connection', (ws) => {
         if (session?.jump) session.jump(msg.cue_id)
         else console.log('[mock] 위치 맞추기는 대사 입력 모드에서만 흉내냄:', msg.cue_id)
         break
+      case 'deviation.dismiss':
+        console.log('[mock] 오퍼레이터가 이탈 알림을 닫음:', msg.since)
+        break
       case 'test.say':
         if (session?.say) session.say(msg.text)
         else console.warn('[mock] test.say 는 대사 입력 모드에서만 받음')
