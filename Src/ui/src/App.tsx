@@ -116,7 +116,8 @@ export default function App() {
       onSay={(text) => send({ type: 'test.say', text })}
       onSendSubtitle={(text, source) => send({ type: 'subtitle.send', text, source })}
       onJump={(cueId) => send({ type: 'position.set', cue_id: cueId })}
-      onSendCue={(cueId) => send({ type: 'cue.send', cue_id: cueId })}
+      onSendCue={(cueId, auto) => send({ type: 'cue.send', cue_id: cueId, auto })}
+      onClearScreen={() => send({ type: 'screen.clear' })}
     />
   )
 }

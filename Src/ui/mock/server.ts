@@ -9,10 +9,12 @@
 // - 'text': 화면에서 보낸 test.say 글자를 대본과 비교해 위치·이탈을 보낸다 (간단한 글자 유사도. 실제 엔진과 판단은 다름)
 
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { parseCueCsv } from '../src/cues.ts'
+import { parseCueCsv, parseCueFile } from '../src/cues.ts'
 import type { Cue } from '../src/cues.ts'
-import type { ClientMessage, DeviationType, ServerMessage } from '../src/protocol.ts'
+import type { AudienceSubtitle, ClientMessage, DeviationType, ServerMessage } from '../src/protocol.ts'
+import { subtitleText, subtitleTone } from '../src/subtitleText.ts'
 
 const PORT = Number(process.env.MOCK_PORT ?? 8000)
 const TICK_MS = Number(process.env.MOCK_TICK_MS ?? 1500)
@@ -319,11 +321,40 @@ class TextSession implements MockSession {
 
 // ── 서버 ─────────────────────────────────────────────────
 
-const wss = new WebSocketServer({ port: PORT, path: '/ws' })
+// /ws = 오퍼레이터 보조 화면, /audience = 관객 휴대폰 자막 화면 (보기만)
+const http = createServer((_, res) => {
+  res.writeHead(404)
+  res.end()
+})
+const wss = new WebSocketServer({ noServer: true })
+const audienceWss = new WebSocketServer({ noServer: true })
+http.on('upgrade', (req, socket, head) => {
+  const path = new URL(req.url ?? '/', 'http://localhost').pathname
+  const target = path === '/ws' ? wss : path === '/audience' ? audienceWss : null
+  if (!target) {
+    socket.destroy()
+    return
+  }
+  target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req))
+})
+http.listen(PORT)
+
+// 관객 화면: 지금 상태를 기억해 두고 붙자마자 한 번, 송출할 때마다 모두에게
+let audienceNow: AudienceSubtitle = { type: 'audience.subtitle', show_id: null, kind: 'none', text: '', tone: 'line', at: Date.now() }
+function publish(kind: AudienceSubtitle['kind'], showId: string | null, text = '', tone: AudienceSubtitle['tone'] = 'line') {
+  audienceNow = { type: 'audience.subtitle', show_id: showId, kind, text, tone, at: Date.now() }
+  for (const client of audienceWss.clients) if (client.readyState === client.OPEN) client.send(JSON.stringify(audienceNow))
+}
+audienceWss.on('connection', (ws) => {
+  console.log(`[mock] 관객 화면 연결 (${audienceWss.clients.size}대)`)
+  ws.send(JSON.stringify(audienceNow))
+})
 
 wss.on('connection', (ws) => {
   console.log('[mock] 화면 연결됨')
   let session: MockSession | null = null
+  let showId: string | null = null
+  let showCues: Cue[] = cues   // 관객 화면 글자용 (화면이 보낸 큐 파일, 없으면 샘플)
 
   ws.on('message', (data, isBinary) => {
     if (isBinary) return // 브라우저 소리: 모의 서버는 시나리오만 재생하므로 버림
@@ -339,6 +370,13 @@ wss.on('connection', (ws) => {
     switch (msg.type) {
       case 'session.start': {
         session?.stop()
+        showId = msg.show_id
+        try {
+          showCues = msg.cue_csv ? parseCueFile(msg.cue_csv) : cues
+        } catch {
+          showCues = cues
+        }
+        publish('none', showId)
         if (msg.input === 'text') {
           const text = new TextSession(ws, msg.show_id)
           text.start()
@@ -354,17 +392,28 @@ wss.on('connection', (ws) => {
       case 'session.end':
         session?.stop()
         session = null
+        publish('end', showId)
         break
       case 'settings.update':
         // 모의 서버는 기록만 한다. 실제 알림 보류는 엔진(⑤ 이탈 감지)이 처리.
         break
       case 'cue.send':
         // 실제로는 송출 프로그램으로 가야 함 (아직 연동 없음). 모의 서버는 기록만
-        console.log(`[mock] 대본 큐 송출: #${msg.cue_id}`)
+        console.log(`[mock] 대본 큐 송출: #${msg.cue_id}${msg.auto ? ' (자동)' : ''}`)
+        {
+          const cue = showCues.find((c) => c.id === msg.cue_id)
+          if (cue?.type === 'blackout') publish('blank', showId)
+          else if (cue) publish('line', showId, subtitleText(cue), subtitleTone(cue))
+        }
+        break
+      case 'screen.clear':
+        console.log('[mock] 관객 화면 비우기')
+        publish('blank', showId)
         break
       case 'subtitle.send':
         // 실제로는 송출 프로그램으로 가야 함 (아직 연동 없음). 모의 서버는 기록만
         console.log(`[mock] 임시 자막 송출 (${msg.source}): ${msg.text}`)
+        if (msg.text.trim()) publish('line', showId, msg.text.trim())
         break
       case 'position.set':
         if (session?.jump) session.jump(msg.cue_id)
@@ -385,4 +434,4 @@ wss.on('connection', (ws) => {
   })
 })
 
-console.log(`[mock] ws://localhost:${PORT}/ws 대기 중 (틱 ${TICK_MS}ms)`)
+console.log(`[mock] ws://localhost:${PORT}/ws, /audience 대기 중 (틱 ${TICK_MS}ms)`)

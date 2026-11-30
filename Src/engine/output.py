@@ -4,7 +4,8 @@
 - index        : N번째 줄 표시. subtitle_idx = 자막 파일의 idx = 우리 큐 번호   ← 큐 송출 (cue.send, 한 번에 한 줄)
 - emergence    : 긴급 문구 표시. rendered_text 에 글자                        ← 애드리브 임시 자막 (subtitle.send)
 - advertisement: 광고 표시. rendered_text 에 이미지 주소                       ← 아직 화면에 버튼 없음
-- blackout     : 화면 끄기(암전)                                              ← 유형이 암전인 큐를 송출할 때
+- blackout     : 화면 끄기(암전)                                              ← 유형이 암전인 큐를 송출할 때,
+                                                                                 화면의 '관객 화면 비우기' (screen.clear)
 관객 화면은 미리 받은 자막 파일에서 그 번호 줄을 찾아 관객이 고른 언어로 띄우므로, 언어와 상관없이 번호만 보낸다.
 
 채널 (HELPER_OUTPUT)
@@ -44,6 +45,11 @@ def cue_signal(cue_id: int, cue_type: str | None = None) -> Signal:
     if cue_type == "blackout":
         return Signal("blackout")
     return Signal("index", subtitle_idx=cue_id)
+
+
+def clear_signal() -> Signal:
+    """오퍼레이터가 '관객 화면 비우기'를 누름 → 화면 끄기 (잘못 보낸 줄을 바로 내리거나 비상일 때)."""
+    return Signal("blackout")
 
 
 def text_signal(text: str) -> Signal:

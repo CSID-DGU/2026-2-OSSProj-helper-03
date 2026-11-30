@@ -79,13 +79,35 @@ export interface PositionSet {
 }
 
 /**
- * (추가) 대본 큐 송출. 엔진이 추천한 큐를 오퍼레이터가 확인하고 직접 내보낸다 (자동 송출 없음, 마지막 판단은 사람).
+ * (추가) 대본 큐 송출. 기본은 엔진이 추천한 큐를 오퍼레이터가 확인하고 직접 내보낸다 (마지막 판단은 사람).
+ * auto = 화면의 '자막 넘기기 자동'이 보낸 것 (엔진은 회차 기록에 같이 남긴다).
  * 오롯플래닛 관객 화면은 신호 하나에 한 줄만 띄워서 한 번에 한 줄씩 보낸다. 실서버는 index 신호(암전 줄은 blackout)로
  * 바꿔 송출 채널로 보낸다 (engine/output.py).
  */
 export interface CueSend {
   type: 'cue.send'
   cue_id: number
+  auto?: boolean
+}
+
+/** (추가) 관객 화면 비우기. 잘못 보낸 줄을 바로 내리거나 비상일 때. 실서버는 blackout(화면 끄기) 신호로 보낸다. */
+export interface ScreenClear {
+  type: 'screen.clear'
+}
+
+/**
+ * (추가) 엔진 → 관객 휴대폰 자막 화면 (/audience, 보기 전용). 오퍼레이터가 송출할 때마다 한 번, 붙자마자 지금 상태를 한 번.
+ * kind: none(회차 시작, 자막 전) / line(자막 한 줄) / blank(화면 끔: 암전 줄, 관객 화면 비우기) / end(회차 끝)
+ * tone: line(대사 · 가사 · 안내 · 임시 자막, 흰색) / desc(음향 같은 상황 설명, 주황색)
+ */
+export interface AudienceSubtitle {
+  type: 'audience.subtitle'
+  show_id: string | null
+  kind: 'none' | 'line' | 'blank' | 'end'
+  text: string
+  tone: 'line' | 'desc'
+  /** 엔진이 보낸 시각 (epoch ms) */
+  at: number
 }
 
 export type ClientMessage =
@@ -96,6 +118,7 @@ export type ClientMessage =
   | SubtitleSend
   | PositionSet
   | CueSend
+  | ScreenClear
 
 // ── 엔진 → 화면 ──────────────────────────────────────────
 

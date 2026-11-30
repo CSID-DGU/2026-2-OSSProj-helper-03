@@ -1118,3 +1118,100 @@ button.send-next-button {
   background: transparent;
   border: 1px solid var(--accent);
 }
+
+/* 자막 넘기기 자동이 켜져 있음: 화면 테두리를 보라로 (이탈 알림의 빨강 · 파랑 테두리와 구분) */
+.assist.auto-on {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+/* 큐 번호로 위치 맞추기 (대본 목록 위, 단축키 G) */
+input.cue-jump {
+  width: 104px;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid #4a4e5c;
+  border-radius: 6px;
+}
+
+input.cue-jump:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+input.cue-jump.cue-jump-miss {
+  border-color: #c0504d;
+}
+
+/* 그다음 줄 미리 보기 (송출하지 않고 보기만) */
+.send-after {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid #383b46;
+}
+
+.send-after ol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.send-after-id {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 단축키 안내 한 줄 */
+.send-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid #383b46;
+}
+
+.send-keys kbd {
+  padding: 0 5px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--text);
+  border: 1px solid #4a4e5c;
+  border-radius: 4px;
+}
+
+/* 관객 화면 비우기 (휴대폰 미리보기 위) */
+button.phone-clear {
+  color: #ffd2d0;
+  border-color: #7a3533;
+}
+
+button.phone-clear:disabled {
+  opacity: 0.5;
+}
+
+/* 관객 휴대폰 자막 화면 주소 (휴대폰 미리보기 아래) */
+.phone-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.phone-link a {
+  color: #c9c3ff;
+  word-break: break-all;
+}

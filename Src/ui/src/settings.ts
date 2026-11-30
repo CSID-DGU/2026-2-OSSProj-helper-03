@@ -47,3 +47,6 @@ export const BRIGHTNESS_STEP = 0.05
  * 오퍼레이터를 기다린다 (대본 목록 순서, 상황 설명 줄 포함). 처음 한 줄도 이 범위 밖이면 오퍼레이터가 보낸다.
  */
 export const AUTO_SEND_MAX_STEP = 3
+
+/** 송출 칸에 다음 줄(↓) 뒤로 미리 보여 주는 줄 수 (손 송출할 때 앞으로 올 줄을 보며 준비) */
+export const NEXT_LINES_SHOWN = 2

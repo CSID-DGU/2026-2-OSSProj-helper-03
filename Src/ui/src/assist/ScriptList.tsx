@@ -1,10 +1,12 @@
 // ③ 대본 목록 + ① 현재 위치와 신뢰도.
 // 전체 큐를 그리고 엔진이 추정한 줄을 가운데로 따라간다. 손으로 스크롤하면 잠시 따라가기를 멈춘다.
-// 위치 맞추기: 줄을 누르거나 이전/다음 버튼으로 추정 위치를 고친다 (엔진에 position.set, 송출 아님).
+// 위치 맞추기: 줄을 누르거나 이전/다음 버튼, 큐 번호 칸(단축키 G)으로 추정 위치를 고친다 (엔진에 position.set, 송출 아님).
+// 실제 공연은 큐가 1,000개쯤이라 위치를 잃으면 스크롤로 찾기 어려워서 번호로 바로 간다.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CUE_TYPE_LABEL, type Cue } from '../cues'
 import { MANUAL_SCROLL_PAUSE_MS } from '../settings'
+import { shortcutEvent } from '../shortcuts'
 
 interface Props {
   cues: Cue[]
@@ -29,6 +31,20 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
   const rowRefs = useRef(new Map<number, HTMLLIElement>())
   const [manualUntil, setManualUntil] = useState(0)
   const following = manualUntil === 0
+  const jumpRef = useRef<HTMLInputElement>(null)
+  const [jumpText, setJumpText] = useState('')
+  const [jumpMiss, setJumpMiss] = useState(false)
+
+  // G (또는 /) = 큐 번호 칸으로
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.code !== 'KeyG' && e.key !== '/') || !shortcutEvent(e)) return
+      e.preventDefault()
+      jumpRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // 손으로 스크롤한 뒤 일정 시간이 지나면 다시 따라간다
   useEffect(() => {
@@ -61,11 +77,45 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
 
   const uncertain = confidence !== null && confidence < threshold
 
+  // 큐 번호 칸: Enter 로 그 번호로 위치 맞추기. 없는 번호면 칸을 빨갛게. 끝나면 초점을 빼서 ↓ ↑ Space 가 바로 쓰이게
+  const submitJump = () => {
+    const id = Number(jumpText.replace(/[^0-9]/g, ''))
+    if (!jumpText.trim() || !cues.some((c) => c.id === id)) {
+      setJumpMiss(true)
+      return
+    }
+    jump(id)
+    setJumpText('')
+    setJumpMiss(false)
+    jumpRef.current?.blur()
+  }
+
   return (
     <section className="panel script">
       <header className="panel-head">
         <h2>대본 목록</h2>
         <div className="script-nav">
+          <input
+            ref={jumpRef}
+            className={`cue-jump${jumpMiss ? ' cue-jump-miss' : ''}`}
+            inputMode="numeric"
+            placeholder="큐 번호 (G)"
+            aria-label="큐 번호로 위치 맞추기"
+            title="큐 번호를 치고 Enter: 추정 위치를 그 줄로 맞춤 (송출은 아님). 단축키 G"
+            value={jumpText}
+            onChange={(e) => {
+              setJumpText(e.target.value)
+              setJumpMiss(false)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') submitJump()
+              else if (e.key === 'Escape') {
+                setJumpText('')
+                setJumpMiss(false)
+                e.currentTarget.blur()
+              }
+            }}
+          />
           {!following && (
             <button className="ghost small" onClick={resumeFollowing}>
               현재 위치로

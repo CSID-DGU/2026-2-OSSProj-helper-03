@@ -11,6 +11,7 @@
 
 import { useEffect, useRef } from 'react'
 import type { Cue } from '../cues'
+import { SHORTCUT_HELP, shortcutEvent } from '../shortcuts'
 
 export type SendMode = 'manual' | 'auto'
 
@@ -29,6 +30,8 @@ interface Props {
   deviating: boolean
   /** ↓: 마지막으로 송출한 줄의 다음 줄 (아직 안 보냈으면 첫 줄) */
   next: Cue | undefined
+  /** 다음 줄 뒤로 미리 보여 주는 줄들 (송출하지 않고 보기만) */
+  after: Cue[]
   /** ↑: 마지막으로 송출한 줄의 앞 줄 */
   prev: Cue | undefined
   /** 자막 넘기기 수동 / 자동 */
@@ -39,14 +42,9 @@ interface Props {
   onSend: (cue: Cue) => void
 }
 
-// 글자를 쓰는 칸에서는 Space 가 띄어쓰기, ↑ ↓ 가 커서 이동 (밝기 막대는 글자 칸이 아니라 단축키를 그대로 씀)
-const typing = (el: EventTarget | null) =>
-  el instanceof HTMLElement &&
-  ((el instanceof HTMLInputElement && el.type !== 'range') || el.tagName === 'TEXTAREA' || el.isContentEditable)
-
 const KEY_TARGET = { Space: 'cue', ArrowDown: 'next', ArrowUp: 'prev' } as const
 
-export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, next, prev, mode, autoHold, onSend }: Props) {
+export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, next, after, prev, mode, autoHold, onSend }: Props) {
   // 단축키 처리는 최신 값으로 (매번 리스너를 다시 달지 않게)
   const latest = useRef({ cue, next, prev, onSend })
   useEffect(() => {
@@ -56,7 +54,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = KEY_TARGET[e.code as keyof typeof KEY_TARGET]
-      if (!target || e.repeat || e.altKey || e.ctrlKey || e.metaKey || typing(e.target)) return
+      if (!target || !shortcutEvent(e)) return
       const { onSend: send, ...lines } = latest.current
       const c = lines[target]
       if (!c) return
@@ -139,6 +137,19 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
         </div>
       ))}
 
+      {next && after.length > 0 && (
+        <div className="send-after">
+          <span className="send-desc-label">그다음 (미리 보기, ↓ 를 누를 때마다 한 줄씩)</span>
+          <ol>
+            {after.map((c) => (
+              <li key={c.id}>
+                <span className="send-after-id">#{c.id}</span> {c.text}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
       {desc && (
         <div className="send-row send-desc">
           <div className="send-cue">
@@ -153,6 +164,13 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
           </button>
         </div>
       )}
+      <p className="send-keys" aria-label="단축키">
+        {SHORTCUT_HELP.map(([key, what]) => (
+          <span key={key}>
+            <kbd>{key}</kbd> {what}
+          </span>
+        ))}
+      </p>
     </section>
   )
 }
