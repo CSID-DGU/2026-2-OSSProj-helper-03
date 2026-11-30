@@ -11,6 +11,7 @@
 
 import { useEffect, useRef } from 'react'
 import type { Cue } from '../cues'
+import { shortcutEvent } from '../shortcuts'
 
 export type SendMode = 'manual' | 'auto'
 
@@ -39,11 +40,6 @@ interface Props {
   onSend: (cue: Cue) => void
 }
 
-// 글자를 쓰는 칸에서는 Space 가 띄어쓰기, ↑ ↓ 가 커서 이동 (밝기 막대는 글자 칸이 아니라 단축키를 그대로 씀)
-const typing = (el: EventTarget | null) =>
-  el instanceof HTMLElement &&
-  ((el instanceof HTMLInputElement && el.type !== 'range') || el.tagName === 'TEXTAREA' || el.isContentEditable)
-
 const KEY_TARGET = { Space: 'cue', ArrowDown: 'next', ArrowUp: 'prev' } as const
 
 export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, next, prev, mode, autoHold, onSend }: Props) {
@@ -56,7 +52,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = KEY_TARGET[e.code as keyof typeof KEY_TARGET]
-      if (!target || e.repeat || e.altKey || e.ctrlKey || e.metaKey || typing(e.target)) return
+      if (!target || !shortcutEvent(e)) return
       const { onSend: send, ...lines } = latest.current
       const c = lines[target]
       if (!c) return

@@ -9,6 +9,7 @@ import type { Cue } from '../cues'
 import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
 import { AUTO_SEND_MAX_STEP, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
+import { shortcutEvent } from '../shortcuts'
 import type { EngineState } from '../useEngine'
 import { useBrightness } from '../useBrightness'
 import { useNow } from '../useNow'
@@ -121,6 +122,19 @@ export function AssistScreen(props: Props) {
   const nextLine = cues[lastIndex + 1]
   const prevLine = lastIndex > 0 ? cues[lastIndex - 1] : undefined
 
+  // A = 자막 넘기기 자동 켜기/끄기, Esc = 자동 끄기 (자동이 잘못 갈 때 바로 멈춤)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!shortcutEvent(e)) return
+      if (e.code === 'KeyA') setMode((m) => (m === 'auto' ? 'manual' : 'auto'))
+      else if (e.code === 'Escape') setMode('manual')
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   // 자동: 추정 위치가 마지막 송출 줄보다 앞(AUTO_SEND_MAX_STEP 줄 안)으로 오면 보낸다. 못 보내면 까닭을 송출 칸에 보여 준다.
   // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 추적이 앞으로 가면 자동은 추정 위치를 따라간다
   // (복귀하면 엔진 위치도 복귀 큐로 오므로 복귀 큐는 그대로 보내진다)
@@ -160,7 +174,7 @@ export function AssistScreen(props: Props) {
   const showTemp = lastTemp && (!sentCue || lastTemp.at > sentCue.at)
 
   return (
-    <div className="assist">
+    <div className={`assist${mode === 'auto' ? ' auto-on' : ''}`}>
       <EdgeFlash deviation={deviation} />
       <DimLayer level={brightness.level} />
       <header className="assist-head">
@@ -180,7 +194,7 @@ export function AssistScreen(props: Props) {
             className={`ghost small mode-toggle${mode === 'auto' ? ' mode-auto' : ''}`}
             aria-pressed={mode === 'auto'}
             onClick={() => setMode((m) => (m === 'auto' ? 'manual' : 'auto'))}
-            title="자막 넘기기. 수동: 오퍼레이터가 Space(추천 큐) · ↓(다음 줄)로 송출. 자동: 추천 큐가 앞으로 바뀌면 바로 송출 (이탈 중 · 불확실 · 큰 이동이면 멈춤)"
+            title="자막 넘기기 (단축키 A, 끄기 Esc). 수동: 오퍼레이터가 Space(추천 큐) · ↓(다음 줄)로 송출. 자동: 추천 큐가 앞으로 바뀌면 바로 송출 (이탈 중 · 불확실 · 큰 이동이면 멈춤)"
           >
             자막 넘기기 {mode === 'auto' ? '자동' : '수동'}
           </button>

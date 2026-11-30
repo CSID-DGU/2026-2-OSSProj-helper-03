@@ -1,0 +1,10 @@
+// 보조 화면 단축키 공통. 글자를 쓰는 칸(입력칸, 애드리브 글 칸)에서는 단축키를 쓰지 않는다.
+// 밝기 막대(range)는 글자 칸이 아니라서 단축키가 그대로 쓰인다.
+
+export const typing = (el: EventTarget | null) =>
+  el instanceof HTMLElement &&
+  ((el instanceof HTMLInputElement && el.type !== 'range') || el.tagName === 'TEXTAREA' || el.isContentEditable)
+
+/** 단축키로 처리할 키 누름인가 (꾹 누름 반복, 조합키, 글자 칸 입력은 뺌) */
+export const shortcutEvent = (e: KeyboardEvent) =>
+  !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey && !typing(e.target)

@@ -1118,3 +1118,9 @@ button.send-next-button {
   background: transparent;
   border: 1px solid var(--accent);
 }
+
+/* 자막 넘기기 자동이 켜져 있음: 화면 테두리를 보라로 (이탈 알림의 빨강 · 파랑 테두리와 구분) */
+.assist.auto-on {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
