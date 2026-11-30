@@ -1,6 +1,6 @@
 // ③ 대본 목록 + ① 현재 위치와 신뢰도.
-// 전체 큐를 그리고 AI가 추정한 줄을 가운데로 따라간다. 손으로 스크롤하면 잠시 따라가기를 멈춘다.
-// 위치 맞추기: 줄을 누르거나 이전/다음 버튼으로 AI 추정 위치를 고친다 (엔진에 position.set, 송출 아님).
+// 전체 큐를 그리고 엔진이 추정한 줄을 가운데로 따라간다. 손으로 스크롤하면 잠시 따라가기를 멈춘다.
+// 위치 맞추기: 줄을 누르거나 이전/다음 버튼으로 추정 위치를 고친다 (엔진에 position.set, 송출 아님).
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CUE_TYPE_LABEL, type Cue } from '../cues'
@@ -20,7 +20,7 @@ interface Props {
   followerIds: number[]
   /** 이번 회차에 송출한 대본 큐 */
   sentIds: number[]
-  /** 위치 맞추기: 이 큐로 AI 추정 위치를 옮긴다 */
+  /** 위치 맞추기: 이 큐로 추정 위치를 옮긴다 */
   onJump: (cueId: number) => void
 }
 
@@ -75,7 +75,7 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
             className="ghost small"
             disabled={!prev}
             onClick={() => prev && jump(prev.id)}
-            title="AI 추정 위치를 한 줄 위로 맞추기"
+            title="추정 위치를 한 줄 위로 맞추기"
           >
             ◀ 이전
           </button>
@@ -83,7 +83,7 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
             className="ghost small"
             disabled={!next}
             onClick={() => next && jump(next.id)}
-            title="AI 추정 위치를 한 줄 아래로 맞추기"
+            title="추정 위치를 한 줄 아래로 맞추기"
           >
             다음 ▶
           </button>
@@ -139,7 +139,7 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
                 {isFollower && <span className="cue-tag">곧 나옴</span>}
                 {isCurrent && confidence !== null && (
                   <span className="cue-tag">
-                    {uncertain ? '불확실' : 'AI 추정 위치'} · 신뢰도 {confidence.toFixed(2)}
+                    {uncertain ? '불확실' : '추정 위치'} · 신뢰도 {confidence.toFixed(2)}
                   </span>
                 )}
               </span>

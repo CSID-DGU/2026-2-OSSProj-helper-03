@@ -1,13 +1,13 @@
-// 자막 송출. 기본(수동)은 AI가 추천한 큐를 오퍼레이터가 확인하고 직접 내보낸다 (마지막 판단은 사람).
-// '자동'을 켜면 AI 추천 큐가 앞으로 바뀔 때 화면이 바로 보낸다 (AssistScreen. 이탈 중 · 불확실 · 큰 이동이면 멈춤).
+// 자막 송출. 기본(수동)은 엔진이 추천한 큐를 오퍼레이터가 확인하고 직접 내보낸다 (마지막 판단은 사람).
+// '자동'을 켜면 추천 큐가 앞으로 바뀔 때 화면이 바로 보낸다 (AssistScreen. 이탈 중 · 불확실 · 큰 이동이면 멈춤).
 // 복귀 직후에는 복귀 큐를 추천한다. 위치가 틀리면 대본 목록에서 줄을 눌러 고친 뒤 송출한다.
-// 단축키 (입력칸에 쓰는 중이 아닐 때): Space = AI 추천 큐, ↓ = 마지막으로 송출한 줄의 다음 줄, ↑ = 그 앞 줄.
-// ↓ ↑ 는 AI 추정과 상관없이 대본 순서대로 한 줄씩 넘기는 손 송출용 (클릭 → 송출을 키 하나로).
+// 단축키 (입력칸에 쓰는 중이 아닐 때): Space = 추천 큐, ↓ = 마지막으로 송출한 줄의 다음 줄, ↑ = 그 앞 줄.
+// ↓ ↑ 는 추적과 상관없이 대본 순서대로 한 줄씩 넘기는 손 송출용 (클릭 → 송출을 키 하나로).
 // 오롯플래닛 관객 화면은 신호 하나에 한 줄만 띄워서, 송출 버튼 한 번에 그 줄 하나만 보낸다.
-// 추천 큐 바로 뒤의 짧은 대사는 '곧 나올 짧은 줄'로 미리 보여 주고 줄마다 따로 송출한다 (AI 추정이 건너뛰기 쉬움).
+// 추천 큐 바로 뒤의 짧은 대사는 '곧 나올 짧은 줄'로 미리 보여 주고 줄마다 따로 송출한다 (추적이 건너뛰기 쉬움).
 // 추천 큐 바로 뒤에 상황 설명 줄(음향 · 암전 · 안내)이 있으면 '다음 상황 자막'으로 함께 보여 준다.
-// AI는 대사 · 가사만 따라가서 이 줄은 추천되지 않으므로, 오퍼레이터가 소리를 듣고 따로 누른다.
-// 지나간 줄(AI 추정이 화면에 안 띄우고 지나간 줄)은 이미 말한 줄이라 참고로만 보여 주고 보내지 않는다.
+// 엔진은 대사 · 가사만 따라가서 이 줄은 추천되지 않으므로, 오퍼레이터가 소리를 듣고 따로 누른다.
+// 지나간 줄(추적이 화면에 안 띄우고 지나간 줄)은 이미 말한 줄이라 참고로만 보여 주고 보내지 않는다.
 
 import { useEffect, useRef } from 'react'
 import type { Cue } from '../cues'
@@ -19,7 +19,7 @@ interface Props {
   cue: Cue | undefined
   /** 곧 나올 짧은 줄 (추천 큐 바로 뒤의 짧은 대사) */
   followers: Cue[]
-  /** 지나간 줄 (AI 추정이 화면에 안 띄우고 지나간 줄). 참고로만 보여 줌 */
+  /** 지나간 줄 (추적이 화면에 안 띄우고 지나간 줄). 참고로만 보여 줌 */
   passed: Cue[]
   /** 다음 상황 자막: 추천 큐 바로 뒤의 상황 설명 줄 중 아직 송출하지 않은 첫 줄 */
   desc: Cue | undefined
@@ -77,7 +77,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
   return (
     <section className={`panel send ${deviating ? 'send-deviating' : ''}`} aria-label="자막 송출">
       <div className="send-head">
-        <h2>{deviating ? 'AI 추천 큐 · 이탈 중 (확인 필요)' : 'AI 추천 큐'}</h2>
+        <h2>{deviating ? '추천 큐 · 이탈 중 (확인 필요)' : '추천 큐'}</h2>
         <span className="send-head-tags">
           {mode === 'auto' && (
             <span className={`send-mode${autoHold ? ' send-mode-hold' : ''}`}>
@@ -94,7 +94,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
               <span className="send-id">#{cue.id}</span>
               <span className="send-text">
                 {passed.map((p) => (
-                  <span key={p.id} className="send-passed" title="AI 추정이 화면에 안 띄우고 지나간 줄. 이미 말한 줄이라 보내지 않습니다">
+                  <span key={p.id} className="send-passed" title="추적이 화면에 안 띄우고 지나간 줄. 이미 말한 줄이라 보내지 않습니다">
                     #{p.id} (지나간 줄) {p.text}
                   </span>
                 ))}

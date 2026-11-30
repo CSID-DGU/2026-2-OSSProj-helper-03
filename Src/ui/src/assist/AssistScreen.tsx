@@ -1,8 +1,8 @@
 // ② 보조 화면 (공연 중, 보기 전용). 기준: 수행계획서 그림 4 보조 화면 와이어프레임.
-// 송출은 기본(수동)으로 AI가 추천한 큐 · 애드리브 임시 자막을 오퍼레이터가 확인하고 직접 한다 (요구사항 R3).
-// 상단 '자막 넘기기'를 자동으로 켜면 AI 추천 큐가 앞으로 바뀔 때 바로 보낸다. 이탈 중, 위치 불확실, 엔진 연결 문제,
+// 송출은 기본(수동)으로 엔진이 추천한 큐 · 애드리브 임시 자막을 오퍼레이터가 확인하고 직접 한다 (요구사항 R3).
+// 상단 '자막 넘기기'를 자동으로 켜면 추천 큐가 앞으로 바뀔 때 바로 보낸다. 이탈 중, 위치 불확실, 엔진 연결 문제,
 // 마지막 송출 줄에서 AUTO_SEND_MAX_STEP 줄 넘게 가는 큰 이동이면 보내지 않고 오퍼레이터를 기다린다. 회차마다 수동으로 시작.
-// 위치 맞추기(대본 줄 클릭 · 이전/다음)는 송출이 아니라 엔진의 AI 추정 위치만 고친다.
+// 위치 맞추기(대본 줄 클릭 · 이전/다음)는 송출이 아니라 엔진의 추정 위치만 고친다.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Cue } from '../cues'
@@ -46,7 +46,7 @@ interface Props {
   onSay: (text: string) => void
   /** 애드리브 임시 자막 송출 */
   onSendSubtitle: (text: string, source: SubtitleSource) => void
-  /** 위치 맞추기: AI 추정 위치를 이 큐로 */
+  /** 위치 맞추기: 추정 위치를 이 큐로 */
   onJump: (cueId: number) => void
   /** 대본 큐 송출 (오퍼레이터가 확인하고 누름). 관객 화면은 신호 하나에 한 줄이라 한 번에 한 줄 */
   onSendCue: (cueId: number) => void
@@ -92,11 +92,11 @@ export function AssistScreen(props: Props) {
       ? deviation.return_cue_id
       : null
 
-  // 송출 칸: AI 추천 큐 (복귀 직후면 복귀 큐). 송출은 오퍼레이터가 확인하고 누른다
+  // 송출 칸: 추천 큐 (복귀 직후면 복귀 큐). 송출은 오퍼레이터가 확인하고 누른다
   const suggestId = returnId ?? position?.cue_id ?? null
-  // 곧 나올 짧은 줄: 1초도 안 되는 짧은 대사는 AI 추정이 건너뛰기 쉬워서 송출 칸에 미리 보여 주고 줄마다 따로 송출한다
+  // 곧 나올 짧은 줄: 1초도 안 되는 짧은 대사는 추적이 건너뛰기 쉬워서 송출 칸에 미리 보여 주고 줄마다 따로 송출한다
   const suggestFollowers = useMemo(() => shortFollowers(cues, suggestId), [cues, suggestId])
-  // 지나간 줄: AI 추정이 지금 줄로 오면서 화면에 안 띄운 줄 (엔진이 말한 것으로 본 줄). 송출 칸에 참고로만 보여 준다
+  // 지나간 줄: 추적이 지금 줄로 오면서 화면에 안 띄운 줄 (엔진이 말한 것으로 본 줄). 송출 칸에 참고로만 보여 준다
   // (이미 말한 줄이라 관객 화면에는 보내지 않음). 복귀 큐를 추천할 때는 쓰지 않고, 이미 송출한 줄은 뺀다
   const suggestPassed = useMemo(
     () =>
@@ -121,8 +121,8 @@ export function AssistScreen(props: Props) {
   const nextLine = cues[lastIndex + 1]
   const prevLine = lastIndex > 0 ? cues[lastIndex - 1] : undefined
 
-  // 자동: AI 추정 위치가 마지막 송출 줄보다 앞(AUTO_SEND_MAX_STEP 줄 안)으로 오면 보낸다. 못 보내면 까닭을 송출 칸에 보여 준다.
-  // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 AI가 앞으로 가면 자동은 AI 위치를 따라간다
+  // 자동: 추정 위치가 마지막 송출 줄보다 앞(AUTO_SEND_MAX_STEP 줄 안)으로 오면 보낸다. 못 보내면 까닭을 송출 칸에 보여 준다.
+  // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 추적이 앞으로 가면 자동은 추정 위치를 따라간다
   // (복귀하면 엔진 위치도 복귀 큐로 오므로 복귀 큐는 그대로 보내진다)
   const uncertain = position !== null && position.confidence < threshold
   const auto = useMemo((): { cue?: Cue; hold: string | null } => {
@@ -180,7 +180,7 @@ export function AssistScreen(props: Props) {
             className={`ghost small mode-toggle${mode === 'auto' ? ' mode-auto' : ''}`}
             aria-pressed={mode === 'auto'}
             onClick={() => setMode((m) => (m === 'auto' ? 'manual' : 'auto'))}
-            title="자막 넘기기. 수동: 오퍼레이터가 Space(AI 추천) · ↓(다음 줄)로 송출. 자동: AI 추천 큐가 앞으로 바뀌면 바로 송출 (이탈 중 · 불확실 · 큰 이동이면 멈춤)"
+            title="자막 넘기기. 수동: 오퍼레이터가 Space(추천 큐) · ↓(다음 줄)로 송출. 자동: 추천 큐가 앞으로 바뀌면 바로 송출 (이탈 중 · 불확실 · 큰 이동이면 멈춤)"
           >
             자막 넘기기 {mode === 'auto' ? '자동' : '수동'}
           </button>

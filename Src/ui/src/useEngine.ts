@@ -39,7 +39,7 @@ export interface DeviationLogEntry {
   returnedAt: number | null
 }
 
-/** 인식 결과 한 번: AI가 고른 큐와 실제로 들린 글자. 'AI 추정 / 실제 대사' 기록에 쓴다. */
+/** 인식 결과 한 번: 엔진이 고른 큐와 실제로 들린 글자. '추정 위치 / 실제 대사' 기록에 쓴다. */
 export interface RecognitionEntry {
   /** 받은 시각 (epoch ms) */
   at: number
