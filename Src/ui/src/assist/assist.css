@@ -1189,3 +1189,13 @@ input.cue-jump.cue-jump-miss {
   border: 1px solid #4a4e5c;
   border-radius: 4px;
 }
+
+/* 관객 화면 비우기 (휴대폰 미리보기 위) */
+button.phone-clear {
+  color: #ffd2d0;
+  border-color: #7a3533;
+}
+
+button.phone-clear:disabled {
+  opacity: 0.5;
+}

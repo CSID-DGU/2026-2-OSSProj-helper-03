@@ -50,11 +50,13 @@ interface Props {
   /** 위치 맞추기: 추정 위치를 이 큐로 */
   onJump: (cueId: number) => void
   /** 대본 큐 송출 (오퍼레이터가 확인하고 누름). 관객 화면은 신호 하나에 한 줄이라 한 번에 한 줄 */
-  onSendCue: (cueId: number) => void
+  onSendCue: (cueId: number, auto: boolean) => void
+  /** 관객 화면 비우기 (blackout 신호) */
+  onClearScreen: () => void
 }
 
 export function AssistScreen(props: Props) {
-  const { showName, cues, input: inputMode, startedAt, engine, threshold, onEnd, onSay, onSendSubtitle, onJump, onSendCue } = props
+  const { showName, cues, input: inputMode, startedAt, engine, threshold, onEnd, onSay, onSendSubtitle, onJump, onSendCue, onClearScreen } = props
   const now = useNow()
   const brightness = useBrightness()
   const [sent, setSent] = useState<SentSubtitle[]>([])
@@ -64,6 +66,8 @@ export function AssistScreen(props: Props) {
   const [sentIds, setSentIds] = useState<number[]>([])
   /** 자막 넘기기: 수동(기본) / 자동 */
   const [mode, setMode] = useState<SendMode>('manual')
+  /** 관객 화면을 비운 시각. 그 뒤에 송출하면 다시 보인다 */
+  const [clearedAt, setClearedAt] = useState<number | null>(null)
   /** 닫은 엔진 오류 (받은 시각). 같은 오류는 다시 띄우지 않는다 */
   const [dismissedErrorAt, setDismissedErrorAt] = useState<number | null>(null)
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
@@ -110,8 +114,8 @@ export function AssistScreen(props: Props) {
     [suggestId, position?.cue_id, passedIds, sentIds, cueById],
   )
   // 송출: 추천 큐, 곧 나올 짧은 줄, 다음 상황 자막 모두 누른 줄 하나만 보낸다
-  const sendCue = (cue: Cue) => {
-    onSendCue(cue.id)
+  const sendCue = (cue: Cue, auto = false) => {
+    onSendCue(cue.id, auto)
     setSentCue({ id: cue.id, at: Date.now() })
     setSentIds((ids) => [...ids, cue.id])
   }
@@ -123,6 +127,11 @@ export function AssistScreen(props: Props) {
   const prevLine = lastIndex > 0 ? cues[lastIndex - 1] : undefined
   // 그다음 줄들: 다음 줄(↓) 뒤로 몇 줄을 미리 보여 준다 (손 송출할 때 앞으로 올 줄을 보며 준비)
   const afterLines = cues.slice(lastIndex + 2, lastIndex + 2 + NEXT_LINES_SHOWN)
+
+  const clearScreen = () => {
+    onClearScreen()
+    setClearedAt(Date.now())
+  }
 
   // A = 자막 넘기기 자동 켜기/끄기, Esc = 자동 끄기 (자동이 잘못 갈 때 바로 멈춤)
   useEffect(() => {
@@ -157,7 +166,7 @@ export function AssistScreen(props: Props) {
     latestSend.current = sendCue
   })
   useEffect(() => {
-    if (auto.cue) latestSend.current(auto.cue)
+    if (auto.cue) latestSend.current(auto.cue, true)
   }, [auto.cue])
 
   // 다음 상황 자막: 추천 큐 바로 뒤의 상황 설명 줄(음향 · 암전 · 안내) 중 아직 송출하지 않은 첫 줄. 다음 대사 · 가사가 나오면 멈춘다
@@ -174,6 +183,8 @@ export function AssistScreen(props: Props) {
   // 휴대폰 미리보기: 가장 마지막에 송출한 것 (대본 큐 또는 애드리브 임시 자막)
   const lastTemp = sent[sent.length - 1]
   const showTemp = lastTemp && (!sentCue || lastTemp.at > sentCue.at)
+  const lastSentAt = Math.max(sentCue?.at ?? 0, lastTemp?.at ?? 0)
+  const cleared = clearedAt !== null && clearedAt >= lastSentAt
 
   return (
     <div className={`assist${mode === 'auto' ? ' auto-on' : ''}`}>
@@ -262,6 +273,8 @@ export function AssistScreen(props: Props) {
           <PhonePreview
             cue={!showTemp && sentCue ? cueById.get(sentCue.id) : undefined}
             temp={showTemp ? lastTemp.text : undefined}
+            cleared={cleared}
+            onClear={clearScreen}
           />
           <DeviationTimeline log={deviationLog} now={now} />
         </div>
