@@ -452,3 +452,41 @@ def test_crossing_into_the_line_is_again_only_if_the_back_line_came_first(sample
     al, step = run(together=False)
     assert step.again and al.current.id == lines[2].id
     assert not run(together=True)[1].again
+
+
+def scene(*texts):
+    from engine.cue_loader import parse_cues
+    rows = [f"{i},{i},dialogue,,{t}" for i, t in enumerate(texts, 1)]
+    return parse_cues("\n".join(["id,order,type,speaker,text", *rows]))
+
+
+def test_one_word_head_of_next_line_moves_after_line_end():
+    """새 줄 첫 조각에 한 낱말(자모 prefix_jamo ~ min_jamo 미만)만 있어도, 바로 앞 인식에 지금 줄 끝이 있었고
+    그 낱말이 다음 줄 첫머리와 같으면 다음 줄로 (한 조각 기다리던 약 1초를 줄임). 줄 끝을 못 들었으면 기다림."""
+    cues = scene("오늘은 날씨가 참 맑구나", "내가 거울을 보면 누가 보일까", "저녁에는 비가 온다고 했어")
+    al = Aligner(cues)
+    al.update("오늘은 날씨가 참 맑구나")
+    step = al.update("내가")
+    assert step.status == "move" and al.current.id == 2
+    off = Aligner(cues, prefix_jamo=0)
+    off.update("오늘은 날씨가 참 맑구나")
+    assert off.update("내가").status == "skip" and off.current.id == 1
+    early = Aligner(cues)
+    early.update("오늘은 날씨가")                 # 지금 줄 끝을 아직 안 들음
+    assert early.update("내가").status == "skip" and early.current.id == 1
+
+
+def test_short_text_skipping_unheard_lines_waits_for_confirmation():
+    """안 들린 줄을 건너뛰는 작은 이동인데 인식 글자가 짧으면(short_skip 자모 미만) 한 번 더 확인한 뒤 이동.
+    긴 문장이면 예전처럼 바로 이동."""
+    cues = scene("오늘은 날씨가 참 맑구나", "시장에 가서 사과를 사 와", "버스는 몇 시에 오니", "미치겠네 정말 너무 덥다")
+    al = Aligner(cues)
+    al.update("오늘은 날씨가 참 맑구나")
+    first = al.update("미치겠네")
+    assert first.status == "pending" and al.current.id == 1
+    second = al.update("미치겠네 정말")
+    assert second.status == "move" and al.current.id == 4
+    now = Aligner(cues)
+    now.update("오늘은 날씨가 참 맑구나")
+    assert now.update("미치겠네 정말 너무 덥다").status == "move" and now.current.id == 4
+

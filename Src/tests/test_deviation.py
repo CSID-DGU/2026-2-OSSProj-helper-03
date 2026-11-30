@@ -107,23 +107,24 @@ def test_tick_does_not_end_deviation():
 
 
 def test_skip_without_deviation_alerts_once_with_return_cue():
-    """누락은 다음에 맞은 위치가 그 자리거나 앞이면(확인) 알림 하나. skip_confirm=False 면 바로 알림."""
+    """누락은 바로 알림 하나. skip_confirm=True 면 다음에 맞은 위치가 그 자리거나 앞일 때(확인) 알림
+    (기본은 끔: 짧은 조각으로 안 들린 줄을 건너뛰는 이동은 추적기가 먼저 확인함, Aligner short_skip)."""
     d = DeviationDetector()
     d.update(move(1), 0, 0)
-    assert d.update(move(5, skipped=2), 4, 1500) is None
-    alert = d.update(move(5), 4, 2500)
+    alert = d.update(move(5, skipped=2), 4, 1500)
     assert alert.deviation_type == "skip" and alert.return_cue_id == 5 and alert.since == 0
     assert d.state == "normal"
     assert d.update(move(6), 5, 3000) is None
-    now = DeviationDetector(skip_confirm=False)
-    now.update(move(1), 0, 0)
-    alert = now.update(move(5, skipped=2), 4, 1500)
+    wait = DeviationDetector(skip_confirm=True)
+    wait.update(move(1), 0, 0)
+    assert wait.update(move(5, skipped=2), 4, 1500) is None
+    alert = wait.update(move(5), 4, 2500)
     assert alert and alert.deviation_type == "skip" and alert.return_cue_id == 5
 
 
 def test_skip_cancelled_when_tracker_comes_back():
     """추적기가 앞줄 끝무렵 다음 줄들로 미리 뛰었다가 바로 앞줄 중간으로 돌아오면 누락 · 반복 알림 모두 없음."""
-    d = DeviationDetector()
+    d = DeviationDetector(skip_confirm=True)
     d.update(move(1), 0, 0)
     assert d.update(move(5, skipped=2), 4, 1500) is None
     assert d.update(back(1, 10), 0, 2500) is None
@@ -139,9 +140,9 @@ def test_one_unheard_line_is_not_a_skip():
 def test_skip_into_song_alerts_but_catching_up_after_song_does_not():
     d = DeviationDetector()
     d.update(move(1), 0, 0)
-    assert d.update(move(5, skipped=2, ctype="lyric"), 4, 1500, hold=True) is None   # 대사 두 줄을 건너뛰고 노래로
-    alert = d.update(move(6, ctype="lyric"), 5, 3000, hold=True)                     # 다음 줄에서 확인
+    alert = d.update(move(5, skipped=2, ctype="lyric"), 4, 1500, hold=True)   # 대사 두 줄을 건너뛰고 노래로
     assert alert and alert.deviation_type == "skip" and alert.return_cue_id == 5
+    d.update(move(6, ctype="lyric"), 5, 3000, hold=True)
     assert d.update(move(10, skipped=3), 9, 4500) is None    # 노래에서 나올 때 따라잡는 이동은 누락이 아님
 
 

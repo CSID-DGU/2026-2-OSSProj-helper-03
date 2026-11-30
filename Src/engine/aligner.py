@@ -93,6 +93,14 @@
 - 저장 기록 0.5초 표본: 인식이 끊기거나 나빴던 예전 기록 29벌에서 불확실일 때 ±1큐 61%, 아닐 때 84%, 틀린 화면의 33%를 미리
   표시 (예전 방식은 75% / 81%, 17%). 지금 설정 기록 16벌에서는 틀린 화면이 대부분 확신한 채 뒤처진 경우(빠른 주고받기, 노래)라
   둘 다 잘 못 가려내지만, 불확실을 덜 띄운다 (16 → 13%, 그때 81% / 아닐 때 85%)
+11차 (표시 빠르게 · 짧은 말에 앞으로 튀지 않게, 11/30):
+- 새 줄 첫 조각에는 한 낱말만 들어 있는 일이 많아서("내가", "좁고") min_jamo 미만으로 버리고 다음 조각(1초 뒤)을 기다렸다.
+  바로 앞 인식에 지금 줄 끝이 있었고 그 낱말(자모 prefix_jamo 넘게)이 다음 줄 첫머리와 같으면 바로 다음 줄로 (_next_line_head)
+- 4큐 안 이동은 짧은 조각 하나로도 바로 옮겨서, 2차 데이터에서 "미치겠네" 같은 한마디에 안 들린 줄을 건너뛰어 2 ~ 3줄
+  앞서 갔다 돌아왔다. 안 들린 줄을 건너뛰는 이동인데 인식 글자가 short_skip 자모보다 짧으면 큰 이동처럼 한 번 더 확인
+- 11/30 최종 기록 4개를 다시 돌리면: 2차 같은 큐 63.3 → 67.1%, 도달 중앙 2.2 → 2.0초 (2차 이탈 2.8 → 2.0초), ±1큐
+  97.1 → 97.3%, 1차는 그대로. 자동 송출 시뮬레이션 틀린 줄 6.0 → 5.2%, 미리 나간 줄 7.9 → 6.2%. 이탈 감지는 그대로이고
+  누락 시험의 정답 밖 알림이 줄어서(8 → 5건) 감지기의 누락 확인(skip_confirm)은 기본에서 끔 (누락 알림 약 1초 빨라짐)
 """
 import inspect
 from bisect import bisect_right
@@ -150,7 +158,7 @@ class Aligner:
                  strong=85.0, strong_jamo=10, anchor="matched", widen=0, near_first=1,
                  scene_limit=1, lost_window=30, recent=3, heard_score=60.0, prefer_near=1,
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
-                 hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1):
+                 hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4):
         self.items = [c for c in cues if c.type in track_types and c.jamo]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
@@ -186,6 +194,8 @@ class Aligner:
         self.end_check = int(end_check)           # 새 줄로 넘어간 근거를 겹치는 다음 조각으로 확인
         self.repeat_confirm = int(repeat_confirm)  # 돌아갈 후보 뒤 앞 줄부터 이어 말하거나 지금 줄을 다시 하면 반복
         self.echo_filter = int(echo_filter)       # 힌트를 통째로 베낀 결과(대본을 거슬러 가는 원문 이어 붙이기)는 버림
+        self.prefix_jamo = int(prefix_jamo)       # 짧은 조각이 다음 줄 첫머리와 같고 지금 줄 끝을 들었으면 바로 다음 줄로
+        self.short_skip = int(short_skip)         # 안 들린 줄을 건너뛰는 작은 이동인데 인식 글자가 이 자모 수보다 짧으면 한 번 더 확인
         self.chunk_start = 0.0           # 지금 보는 인식 결과의 조각 시작 시각
         self.seen: dict[int, tuple[float, float, int]] = {}   # 줄별 (처음 · 마지막으로 들은 조각의 끝 시각, 들은 가장 먼 자모 위치)
         self.check_end: tuple[int, float] | None = None  # 다음 조각으로 확인할 새 줄, 그 줄로 넘어간 조각의 끝 시각
@@ -293,6 +303,10 @@ class Aligner:
                 self.stale += 1
                 return Step("skip", self.current)   # 힌트를 통째로 베낌: 들은 말로 쓰지 않음
         self._check_new_line(t)
+        if len(t) < self.min_jamo and self._next_line_head(t):
+            self.recent.append(t)
+            self.said.append((end, t))
+            return self._move(self.pos + 1, 100.0, self.items[self.pos + 1], None)
         if len(t) < self.min_jamo:
             self.stale += 1
             self.gaps.append((end, dt, loud))
@@ -323,7 +337,8 @@ class Aligner:
         self.miss = 0
         d = idx - self.pos
         fast = self._too_fast(idx)
-        if 0 <= d <= self.small_step:   # 자연스러운 진행
+        short = self.short_skip and d >= 2 and len(t) < self.short_skip and self._unheard_between(idx)
+        if 0 <= d <= self.small_step and not short:   # 자연스러운 진행
             return self._move(idx, score, cand, span)
         # 큰 이동(뒤로 가거나 많이 건너뜀): 대기 후보와 같은 곳이거나 그 바로 뒤로 이어지면 인정.
         # 말할 수 없는 빠르기로 건너뛰면 한 번 더. 멀리 앞으로는 따라잡기일 때만
@@ -332,10 +347,25 @@ class Aligner:
             self.back_cands.append((idx, end))
         if self.far and d > self.far and not self._caught_up(idx):
             return Step("pending", self.current, score, cand)
-        if (d > 0 and not fast and score >= self.strong and len(t) >= self.strong_jamo) \
+        if (d > 0 and not fast and not short and score >= self.strong and len(t) >= self.strong_jamo) \
                 or len(self.pending) >= self.confirm + fast:   # 긴 문장이 확실히 맞음 / 확인됨
             return self._move(idx, score, cand, span)
         return Step("pending", self.current, score, cand)
+
+    def _next_line_head(self, t: str) -> bool:
+        """짧은 조각(한 낱말)이 다음 줄 첫머리와 똑같고, 바로 앞 인식 글자에 지금 줄 끝이 들어 있나."""
+        if not self.prefix_jamo or len(t) < self.prefix_jamo or self.pos + 1 >= len(self.items):
+            return False
+        cur, nxt = self.items[self.pos], self.items[self.pos + 1]
+        tail = cur.jamo[-8:]
+        return (nxt.jamo.startswith(t) and t not in cur.jamo[-len(t) - 8:] and bool(self.recent)
+                and fuzz.partial_ratio(tail, self.recent[-1]) >= 80)
+
+    def _unheard_between(self, idx: int) -> bool:
+        """지금 줄과 idx 사이에 최근 인식 글자에 없는 대사가 있나 (그 줄들을 건너뛰게 됨)."""
+        got = "".join(self.recent)
+        return any(len(c.jamo) >= self.min_jamo and fuzz.partial_ratio(c.jamo, got) < self.heard_score
+                   for c in self.items[self.pos + 1:idx] if c.type == "dialogue")
 
     def _caught_up(self, idx: int) -> bool:
         """멀리 앞(idx)으로 가도 되나: 지나칠 대사 중 못 들은 것을 배우가 인식 글자가 없던 동안 다 말할 수 있었고,
