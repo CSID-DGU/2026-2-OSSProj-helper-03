@@ -357,3 +357,13 @@ def test_unlike_lyrics_in_song_gives_soft_alert():
     assert all(like.update(Step("miss", CUE, 62, lyric), 0, t * 1000, hold=True) is None for t in range(8))
     off = DeviationDetector(song_after_sec=0)
     assert all(off.update(miss(), 0, t * 1000, hold=True) is None for t in range(8))
+
+
+def test_back_to_start_of_line_entered_midway_is_not_repeat():
+    """줄 중간으로 들어온 뒤(앞부분은 아직 안 들음) 짧은 말에 앞으로 뛰었다가 그 줄 처음으로 돌아오면 반복이 아님.
+    처음부터 들었던 줄로 돌아와 처음부터 다시 말하면 반복 (test_restarting_the_line_after_a_jump_is_repeat)."""
+    d = DeviationDetector()
+    d.update(move(1), 0, 0)
+    d.update(Step("move", Cue(2, 2, "dialogue", "", "x"), 90, head=13), 1, 1000)   # 2번 줄 중간으로 들어옴
+    d.update(move(5), 4, 2000)                                                     # 짧은 말에 3줄 앞으로
+    assert d.update(back(2, 0), 1, 3000) is None

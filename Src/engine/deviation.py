@@ -20,6 +20,8 @@
   단, 추적기가 2큐 넘게 앞으로 간 뒤 bounce_sec 초 안에 돌아왔고, 돌아온 곳이 원래 줄의 중간(bounce_head 자모 넘게 뒤)이거나
   그 사이 줄이면 추적기가 짧은 말에 잘못 뛰었다가 바로잡은 것으로 보고 반복 알림을 내지 않는다.
   진짜 반복은 돌아간 줄을 처음부터 다시 말한다 (2차 데이터 잘못된 반복 2건, 이탈 녹음 B1 은 그대로 찾음)
+  뛰기 전 줄에 처음부터가 아니라 중간으로 들어왔었으면(그 줄 앞부분은 아직 안 들음) 그 줄 처음으로 돌아와도 반복이
+  아님 (11/30 2차 이탈 실시간 기록의 잘못된 반복 1건: 줄 중간으로 들어온 뒤 짧은 말에 3줄 뛰었다 줄 처음으로 돌아옴)
 
 진짜 목소리 애드리브용 (11/30 대본 삭제 시험에서 8건 중 1건만 찾아서 더함. 기본은 꺼 둠)
 - keep_on_quiet: 대본과 안 맞는 말이 min_misses 번 나온 뒤 빈 인식(음악, 쉼)이 끼어도, silence_sec 넘게 조용하지 않으면
@@ -94,6 +96,8 @@ class DeviationDetector:
         self.last_heard: int | None = None       # 마지막으로 말소리가 들린 시각
         self.loud_at: int | None = None          # 마지막으로 소리가 있던 시각 (tick)
         self.jump: tuple[int, int] | None = None  # 2큐 넘게 앞으로 간 (시각, 뛰기 전 위치)
+        self.entry_head = 0                       # 지금 줄에 처음 들어올 때 맞은 곳 (줄 처음에서 자모 몇 개 뒤)
+        self.jump_head = 0                        # 뛰기 전 줄에 처음 들어올 때 맞은 곳
         self.line_idx: int | None = None         # 줄 길이 초과: 지금 줄, 그 줄에서 말소리가 들린 시간, 직전 갱신 시각
         self.line_heard_ms = 0
         self.prev_ms: int | None = None
@@ -242,7 +246,9 @@ class DeviationDetector:
         if bounce:
             self.jump = None
         elif self.bounce_ms and not self.deviating and d >= 2 and jump is None and self.last_match is not None:
-            self.jump = (now_ms, self.last_idx)
+            self.jump, self.jump_head = (now_ms, self.last_idx), self.entry_head
+        if idx != self.last_idx:
+            self.entry_head = step.head
         if pend:
             if alert:
                 log.info("확인된 누락 #%s 와 새 알림이 겹침: 새 알림만 보냄", pend.return_cue_id)
@@ -260,7 +266,7 @@ class DeviationDetector:
         """2큐 넘게 앞으로 간 뒤 bounce_sec 안에, 뛰기 전 줄의 중간이나 그 사이 줄로 돌아왔나 (추적기가 잘못 뛰었다 바로잡음)."""
         if not self.jump or self.deviating or d >= 0 or idx < self.jump[1]:
             return False
-        return idx > self.jump[1] or step.head > self.bounce_head
+        return idx > self.jump[1] or step.head > self.bounce_head or self.jump_head > self.bounce_head
 
     def tick(self, now_ms: int, level: float):
         """상태 스레드에서 1초마다: 소리가 silence_sec 넘게 거의 없으면 입력 없음 (알림은 보내지 않는다)."""
