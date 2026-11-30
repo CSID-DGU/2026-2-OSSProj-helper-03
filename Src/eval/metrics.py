@@ -155,7 +155,9 @@ def evaluate(timeline: list[tuple[float, int]], labels: list[tuple[float, int]],
         if first is not None:
             reach[cid] = max(0.0, first - t0)
     delays = sorted(reach.values())
-    labelled = [cid for _, cid in labels if cid in idx and (only is None or cid in only)]
+    # 같은 큐가 라벨에 두 번 있으면(반복 이탈로 배우가 다시 말함) 한 큐로 센다. reach 가 큐마다 하나라서
+    # 두 번 세면 다 나온 녹음도 '못 나옴'이 반복 횟수만큼 생겼다 (11/30 이탈 녹음 dev_a 3, dev_b 5)
+    labelled = list(dict.fromkeys(cid for _, cid in labels if cid in idx and (only is None or cid in only)))
 
     back = big = 0
     prev = idx.get(start_id, 0)

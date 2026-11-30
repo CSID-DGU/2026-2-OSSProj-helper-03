@@ -18,6 +18,16 @@ def test_stuck_timeline_scores_low_and_counts_missed(sample_cues):
     assert rep.accuracy < 0.5 and rep.missed == 5
 
 
+def test_repeated_line_is_not_counted_missed(sample_cues):
+    """배우가 앞 줄을 다시 말해 같은 큐가 라벨에 두 번 있어도, 화면이 다 따라갔으면 못 나온 큐는 없다."""
+    lines = [c for c in sample_cues if c.type == "dialogue"][:4]
+    order = [lines[0], lines[1], lines[2], lines[1], lines[2], lines[3]]     # 2 · 3번 줄을 한 번 더
+    labels = [(i * 3.0, c.id) for i, c in enumerate(order)]
+    timeline = [(t + 0.5, cid) for t, cid in labels[1:]]
+    rep = evaluate(timeline, labels, sample_cues, end_sec=17.5)
+    assert rep.missed == 0
+
+
 def test_sound_cue_counts_as_previous_tracked_cue(sample_cues):
     by_id = {c.id: c for c in sample_cues}
     assert by_id[110].type == "sound"
