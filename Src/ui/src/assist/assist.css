@@ -376,6 +376,17 @@ button:disabled {
   animation: arrive 0.4s ease-out;
 }
 
+/* 약한 이탈 알림 ('확인 필요'): 빨간 알림보다 조용하게 노란 테두리 */
+.card-check {
+  color: #ffe2bf;
+  background: #2e2416;
+  border-color: #b87a2c;
+}
+
+.card-check .card-meta {
+  color: #e0b77a;
+}
+
 .card-hold {
   color: var(--muted);
   background: var(--panel);

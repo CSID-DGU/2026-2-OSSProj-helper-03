@@ -28,7 +28,7 @@ console.log(`[mock] 샘플 큐 ${cues.length}개 (#${cues[0].id} ~ #${cues[cues.
 
 type Step =
   | { kind: 'say'; cue: number; confidence?: number } // 대본대로 말함
-  | { kind: 'deviate'; deviation: DeviationType; cue: number } // 이탈 시작 (cue = 마지막으로 맞았던 큐)
+  | { kind: 'deviate'; deviation: DeviationType; cue: number; soft?: boolean } // 이탈 시작 (cue = 마지막으로 맞았던 큐, soft = 약한 알림 '확인 필요')
   | { kind: 'unmatched'; cue: number } // 이탈 중 (낮은 신뢰도)
   | { kind: 'return'; cue: number } // 대본으로 돌아옴
   | { kind: 'song'; cue: number } // 노래 구간: 실제 엔진처럼 가사 큐를 따라가되 이탈 알림은 보내지 않음
@@ -63,7 +63,12 @@ const SCENARIO: Step[] = [
   { kind: 'silence' },
   { kind: 'silence' },
   { kind: 'silence' },
-  ...range(124, 128),
+  ...range(124, 125),
+  // 약한 알림: 125를 말할 시간보다 한참 오래 말이 이어짐 ('확인 필요') → 126으로 넘어감
+  { kind: 'deviate', deviation: 'adlib', cue: 125, soft: true },
+  { kind: 'unmatched', cue: 125 },
+  { kind: 'return', cue: 126 },
+  ...range(127, 128),
 ]
 
 // ── 회차 실행 ────────────────────────────────────────────
@@ -90,7 +95,7 @@ interface MockSession {
 class Session implements MockSession {
   private step = 0
   private timer: ReturnType<typeof setInterval> | undefined
-  private deviation: { type: DeviationType; since: number } | null = null
+  private deviation: { type: DeviationType; since: number; soft?: boolean } | null = null
   private offScriptCount = 0
   private ws: WebSocket
   showId: string
@@ -149,13 +154,14 @@ class Session implements MockSession {
         this.position(step.cue, step.confidence)
         break
       case 'deviate':
-        this.deviation = { type: step.deviation, since: Date.now() }
+        this.deviation = { type: step.deviation, since: Date.now(), soft: step.soft }
         this.position(step.cue, jitter(0.35, 0.1), this.offScript())
         this.send({
           type: 'deviation.alert',
           deviation_type: step.deviation,
           since: this.deviation.since,
           return_cue_id: null,
+          ...(step.soft ? { soft: true } : {}),
         })
         break
       case 'unmatched':
@@ -168,6 +174,7 @@ class Session implements MockSession {
             deviation_type: this.deviation.type,
             since: this.deviation.since,
             return_cue_id: step.cue,
+            ...(this.deviation.soft ? { soft: true } : {}),
           })
           this.deviation = null
         }
@@ -220,7 +227,7 @@ class TextSession implements MockSession {
   private spoken: Cue[] = cues.filter((c) => c.type === 'dialogue' || c.type === 'lyric')
   /** spoken 안에서 지금 위치. 아직 없으면 -1 */
   private cur = -1
-  private deviation: { type: DeviationType; since: number } | null = null
+  private deviation: { type: DeviationType; since: number; soft?: boolean } | null = null
   private lastSayAt = 0
   private timer: ReturnType<typeof setInterval> | undefined
 

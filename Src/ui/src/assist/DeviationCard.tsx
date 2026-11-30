@@ -36,6 +36,17 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now }: Pr
   // 연결이 끊겼거나 응답이 없으면 지난 알림보다 그 사실을 먼저 알린다
   if (hold === 'disconnected' || hold === 'stale') return <HoldCard reason={hold} />
 
+  // 약한 알림: 지금 대사를 말할 시간보다 한참 오래 말이 이어져서 애드리브로 의심만 함. 빨간 알림 대신 '확인 필요'
+  if (deviation && deviation.return_cue_id === null && deviation.soft) {
+    return (
+      <section className="card card-check" aria-live="polite">
+        <p className="card-meta">확인 필요 · 경과 {seconds(now - deviation.since)}</p>
+        <h2 className="card-title">대본에 없는 말 같음</h2>
+        <p className="card-body">지금 대사를 말할 시간보다 오래 말이 이어지고 있습니다. 애드리브인지 확인하세요.</p>
+      </section>
+    )
+  }
+
   if (deviation && deviation.return_cue_id === null) {
     return (
       <section className="card card-during" aria-live="assertive">
@@ -53,7 +64,8 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now }: Pr
     return (
       <section className="card card-returned" aria-live="assertive">
         <p className="card-meta">
-          대본 이탈 알림 · {DEVIATION_LABEL[deviation.deviation_type]} · 이탈 {seconds(returnedAt - deviation.since)}
+          {deviation.soft ? '확인 필요 알림' : '대본 이탈 알림'} · {DEVIATION_LABEL[deviation.deviation_type]} · 이탈{' '}
+          {seconds(returnedAt - deviation.since)}
         </p>
         <h2 className="card-title">{HEADLINE[deviation.deviation_type].returned}</h2>
         <p className="card-cue">#{deviation.return_cue_id}</p>

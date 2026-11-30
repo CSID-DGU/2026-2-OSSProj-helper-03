@@ -153,7 +153,7 @@ export function AssistScreen(props: Props) {
   const auto = useMemo((): { cue?: Cue; hold: string | null } => {
     if (mode !== 'auto') return { hold: null }
     if (hold === 'disconnected' || hold === 'stale') return { hold: '엔진 연결 확인' }
-    if (deviating) return { hold: '이탈 중' }
+    if (deviating) return { hold: deviation?.soft ? '확인 필요' : '이탈 중' }
     const target = position?.cue_id ?? null
     const at = target === null ? undefined : indexById.get(target)
     if (target === null || at === undefined || at <= lastIndex || sentIds.includes(target)) return { hold: null }

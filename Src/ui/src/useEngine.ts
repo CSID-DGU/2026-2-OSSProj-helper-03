@@ -40,6 +40,8 @@ export interface DeviationLogEntry {
   returnCueId: number | null
   /** 복귀 알림을 받은 시각. 아직 이탈 중이면 null */
   returnedAt: number | null
+  /** 약한 알림 ('확인 필요') */
+  soft: boolean
 }
 
 /** 인식 결과 한 번: 엔진이 고른 큐와 실제로 들린 글자. '추정 위치 / 실제 대사' 기록에 쓴다. */
@@ -149,6 +151,7 @@ function logDeviation(log: DeviationLogEntry[], msg: DeviationAlert, at: number)
     deviationType: msg.deviation_type,
     returnCueId: msg.return_cue_id,
     returnedAt: msg.return_cue_id === null ? null : at,
+    soft: msg.soft ?? false,
   }
   const i = log.findIndex((e) => e.since === msg.since)
   if (i === -1) return [...log, entry]
