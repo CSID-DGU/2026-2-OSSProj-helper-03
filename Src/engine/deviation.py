@@ -16,6 +16,7 @@
   그보다 크게 건너뛰거나, 마지막으로 맞은 지 skip_recent 초가 넘었으면 (인식이 놓친 것일 수 있음) 알림 없이 로그만
   skip_confirm: 다음에 맞은 위치가 그 자리거나 앞이면 그때 알림, 뒤(앞줄)로 돌아오면 취소. 추적기가 앞줄 끝무렵 다음
   줄들로 미리 뛰었다 돌아오는 것을 누락으로 알리지 않음 (11/30 대본 끼워 넣기 시험 정답 밖 알림 13 → 8건, 알림 약 1초 늦어짐)
+  추적기가 짧은 조각으로 안 들린 줄을 건너뛰는 이동을 먼저 확인하게 되어(Aligner short_skip) 기본은 끔
 - 이미 들었던 앞 대사로 되돌아감 (위치 추적기가 두 번 확인한 뒤로 이동) → repeat 알림 하나
   단, 추적기가 2큐 넘게 앞으로 간 뒤 bounce_sec 초 안에 돌아왔고, 돌아온 곳이 원래 줄의 중간(bounce_head 자모 넘게 뒤)이거나
   그 사이 줄이면 추적기가 짧은 말에 잘못 뛰었다가 바로잡은 것으로 보고 반복 알림을 내지 않는다.
@@ -68,7 +69,7 @@ class DeviationDetector:
                  quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 70.0,
                  bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,
                  overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0, song_after_sec: float = 3.0,
-                 song_misses: int = 2, skip_confirm: bool = True):
+                 song_misses: int = 2, skip_confirm: bool = False):
         self.after_ms = int(deviate_after_sec * 1000)
         self.min_misses = min_misses
         self.skip_min = skip_min                 # 안 들린 대사를 이만큼 지나치면 누락 (0 = 누락 바로 알림 안 함)
