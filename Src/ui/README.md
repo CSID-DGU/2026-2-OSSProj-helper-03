@@ -10,7 +10,7 @@ Node.js 22.18 이상이 필요합니다 (모의 서버를 `node mock/server.ts`�
 
 ```bash
 npm install
-npm run mock   # 터미널 1: 모의 서버 (ws://localhost:8000/ws)
+npm run mock   # 터미널 1: 모의 서버 (ws://localhost:8000/ws, 관객 화면은 /audience)
 npm run dev    # 터미널 2: 화면 (http://localhost:5173)
 ```
 
