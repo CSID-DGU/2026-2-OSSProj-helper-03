@@ -14,6 +14,7 @@
 - cue.send {cue_id, auto}           : 대본 큐 송출 (한 번에 한 줄) → index 신호 (암전 줄은 blackout). auto = 화면의 '자막 넘기기 자동'이
       보낸 것 (오퍼레이터가 누른 것은 false). 회차 기록에 같이 남긴다
 - screen.clear                      : 관객 화면 비우기 → blackout 신호
+- deviation.dismiss {since}         : 오퍼레이터가 이탈 알림을 잘못된 알림으로 닫음 → 이탈 판단을 다시 시작, 회차 기록에 남김
 관객 휴대폰 자막 화면 (server/audience.py): /audience 로 붙은 휴대폰에 송출한 줄 글자를 바로 보낸다 (접속 코드 없음, 보기만)
       송출 신호는 HELPER_OUTPUT 채널로 보낸다 (engine/output.py). 기본 log 는 서버 로그와 회차 기록에만 남김
 - position.set {cue_id}             : 오퍼레이터 위치 맞추기 (추적 위치를 이 큐로, 이탈 판단도 여기서 다시)
@@ -353,6 +354,14 @@ async def ws_endpoint(ws: WebSocket):
                     pipe.record("clear")
                 send_signal(clear_signal())
                 audience.publish(audience_message("blank", show_id))
+            elif kind == "deviation.dismiss":
+                try:
+                    since = int(msg.get("since"))
+                except (TypeError, ValueError):
+                    log.warning("deviation.dismiss: since 가 숫자가 아님: %s", msg)
+                    continue
+                if pipe:
+                    pipe.dismiss(since)
             elif kind == "settings.update":
                 log.info("설정 변경: %s", msg)
                 if pipe:
