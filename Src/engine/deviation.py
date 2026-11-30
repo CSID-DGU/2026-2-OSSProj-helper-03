@@ -25,6 +25,10 @@
 - overrun_rate: 줄 길이 초과. 지금 줄(대사)을 초당 overrun_rate 음절로 말하는 시간보다 overrun_margin 초 넘게 말소리가
   이어지는데 다음 줄로 안 넘어가면 대본에 없는 말을 하는 것으로 보고 약한 이탈 알림(soft)을 냄. 글자가 앞뒤 줄과 비슷해서
   추적기가 맞은 것으로 보는 애드리브용. 같은 줄을 다시 맞춰도 끝나지 않고, 다음 줄로 넘어가야 복귀 알림
+- song_after: 노래 구간(추적기가 가사 줄)에서도 가사와 안 비슷한 말이 song_misses 번, song_after 초 넘게 이어지면
+  약한 알림. 노래 바로 뒤에 말하는 애드리브는 추적기가 아직 가사 줄에 있어서 예전에는 알림을 보류했음.
+  가사와 비슷한 말(song_score)은 그대로 노래로 봄. 11/30 대본 삭제 시험에서 노래 옆 15 → 23/43건,
+  이탈 없는 원본 기록의 잘못된 알림은 늘지 않음
 
 이탈이 시작될 때는 유형을 아직 모른다. 화면(protocol.ts)은 시작 알림에도 유형이 필요해서
 임시로 START_TYPE 을 보내고, 복귀 알림에 진짜 유형을 보낸다 (화면은 복귀 알림으로 덮어씀).
@@ -59,7 +63,8 @@ class DeviationDetector:
                  skip_recent_sec: float = 10.0, repeat: bool = True, silence_sec: float = 4.0,
                  quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 70.0,
                  bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,
-                 overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0):
+                 overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0, song_after_sec: float = 3.0,
+                 song_misses: int = 2):
         self.after_ms = int(deviate_after_sec * 1000)
         self.min_misses = min_misses
         self.skip_min = skip_min                 # 안 들린 대사를 이만큼 지나치면 누락 (0 = 누락 바로 알림 안 함)
@@ -75,6 +80,8 @@ class DeviationDetector:
         self.keep_on_quiet = keep_on_quiet       # 안 맞는 말 뒤 빈 인식이 끼어도 이탈 판단을 이어감
         self.overrun_rate = overrun_rate         # 줄 길이 초과: 초당 음절 (0 = 안 씀)
         self.overrun_margin_ms = int(overrun_margin_sec * 1000)
+        self.song_after_ms = int(song_after_sec * 1000)   # 노래 구간: 가사와 안 비슷한 말이 이만큼 이어지면 약한 알림 (0 = 안 씀)
+        self.song_misses = song_misses
         self.state = "normal"
         self.since: int | None = None            # 처음 안 맞기 시작한 시각
         self.misses = 0
@@ -88,6 +95,7 @@ class DeviationDetector:
         self.line_heard_ms = 0
         self.prev_ms: int | None = None
         self.overrun_dev = False                  # 지금 이탈이 줄 길이 초과로 시작됨
+        self.song_dev = False                     # 지금 이탈이 노래 구간에서 시작됨 (약한 알림)
 
     @property
     def deviating(self) -> bool:
@@ -97,7 +105,7 @@ class DeviationDetector:
         self._set("normal")
         self.since, self.misses, self.last_idx, self.last_match, self.last_lyric = None, 0, idx, None, False
         self.jump = None
-        self.line_idx, self.line_heard_ms, self.overrun_dev = idx, 0, False
+        self.line_idx, self.line_heard_ms, self.overrun_dev, self.song_dev = idx, 0, False, False
 
     def _set(self, state: str):
         if state != self.state:
@@ -123,13 +131,12 @@ class DeviationDetector:
             quiet_since = now_ms if self.last_heard is None else self.last_heard
             if self.silence_ms and now_ms - quiet_since >= self.silence_ms:
                 self._clear("no_input")
-            elif (self.keep_on_quiet and not self.deviating and not hold and self.since is not None
-                  and self.misses >= self.min_misses and now_ms - self.since >= self.after_ms):
-                self._set("deviating")          # 안 맞는 말 뒤에 빈 인식이 끼어도 이어서 셈
-                return Alert(START_TYPE, self.since, None)
+            elif (self.keep_on_quiet and not self.deviating and self.since is not None
+                  and (not hold or self.song_after_ms) and self._due(now_ms, hold)):
+                return self._start(hold)        # 안 맞는 말 뒤에 빈 인식이 끼어도 이어서 셈
             return None
         self.last_heard = now_ms
-        if hold or self._song_like(step):       # 노래 구간: 안 맞아도 이탈 근거로 안 씀
+        if self._song_like(step) or (hold and not self.song_after_ms):   # 노래: 안 맞아도 이탈 근거로 안 씀
             self._clear("song")
             return None
         if self.deviating or self._near_miss(step):   # 인식이 조금 틀린 대사: 이탈 근거로 안 씀
@@ -138,10 +145,22 @@ class DeviationDetector:
             self.since = now_ms
         self.misses += 1
         self._set("searching" if step.status == "lost" else "suspect")
-        if self.misses >= self.min_misses and now_ms - self.since >= self.after_ms:
-            self._set("deviating")
-            return Alert(START_TYPE, self.since, None)
+        if self._due(now_ms, hold):
+            return self._start(hold)
         return None
+
+    def _due(self, now_ms: int, hold: bool) -> bool:
+        """이탈로 볼 만큼 안 맞는 말이 이어졌나. 노래 구간이면 더 오래 (song_after), 더 여러 번 (song_misses)."""
+        if hold:
+            return self.misses >= self.song_misses and now_ms - self.since >= self.song_after_ms
+        return self.misses >= self.min_misses and now_ms - self.since >= self.after_ms
+
+    def _start(self, hold: bool) -> Alert:
+        self._set("deviating")
+        self.song_dev = hold                    # 노래 구간에서 시작한 이탈은 약한 알림 (복귀도 약한 알림)
+        if hold:
+            log.info("노래 구간에서 가사와 다른 말이 이어짐 (약한 이탈 알림)")
+        return Alert(START_TYPE, self.since, None, soft=hold)
 
     def _overrun(self, step: Step, idx: int, now_ms: int, hold: bool) -> Alert | None:
         """줄 길이 초과: 같은 줄에서 말소리가 그 줄을 말하는 시간 + 여유보다 오래 이어지면 약한 이탈 알림."""
@@ -187,8 +206,8 @@ class DeviationDetector:
                 kind = "skip" if skipped else "repeat" if d < 0 or step.again else "adlib"
             else:                               # 1차 방식: 이동 거리만으로
                 kind = "skip" if d >= 2 else "repeat" if d < 0 else "adlib"
-            alert = Alert(kind, self.since, step.cue.id, soft=self.overrun_dev)
-            self.overrun_dev = False
+            alert = Alert(kind, self.since, step.cue.id, soft=self.overrun_dev or self.song_dev)
+            self.overrun_dev = self.song_dev = False
         elif not self.last_lyric:
             # 노래 구간에서 나올 때는 추적기가 따라잡느라 크게 움직이므로 누락 · 반복으로 보지 않는다.
             # 대사에서 안 들린 대사를 건너뛰어 노래 첫 줄로 간 것은 누락으로 본다
