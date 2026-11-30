@@ -1,4 +1,4 @@
-// AI 추정 / 실제 대사. 인식 결과마다 AI가 고른 큐(왼쪽)와 실제로 들린 시각·글자(오른쪽)를 나란히 쌓는다.
+// 추정 위치 / 실제 대사. 인식 결과마다 엔진이 고른 큐(왼쪽)와 실제로 들린 시각·글자(오른쪽)를 나란히 쌓는다.
 // 둘을 비교하면 추적이 맞는지, 어디서 어긋났는지 바로 보인다. 최신이 위.
 // 오퍼레이터용이 아니라 팀의 성능 확인용이라 기본은 접어 두고, 눌렀을 때만 펼친다 (접혀 있어도 기록은 계속 쌓임).
 
@@ -21,13 +21,13 @@ export function RecognitionLog({ entries, cueById, startedAt, threshold }: Props
     <section className="panel recog">
       <button className="recog-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="recog-caret">{open ? '▾' : '▸'}</span>
-        성능 확인용: AI 추정 / 실제로 들린 말
+        성능 확인용: 추정 위치 / 실제로 들린 말
         <span className="muted small">{entries.length}건</span>
       </button>
       {open && (
         <>
           <div className="recog-head">
-            <h2>AI 추정</h2>
+            <h2>추정 위치</h2>
             <h2>실제로 들린 말</h2>
           </div>
           {entries.length === 0 ? (

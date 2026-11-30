@@ -1,17 +1,18 @@
-// 화면 밝기 단계 (어두운 공연장용). 누를 때마다 다음 단계로 바뀌고, 고른 값은 브라우저에 기억한다.
+// 화면 밝기 (어두운 공연장용). 0 (가장 어둡게) ~ 1 (원래 밝기). 고른 값은 브라우저에 기억한다.
 
 import { useEffect, useState } from 'react'
-import { BRIGHTNESS_LEVELS } from './settings'
 
 const STORAGE_KEY = 'helper.brightness'
-const LEVELS: readonly number[] = BRIGHTNESS_LEVELS
+
+const clamp = (value: number) => Math.min(1, Math.max(0, value))
 
 function load(): number {
   try {
-    const saved = Number(localStorage.getItem(STORAGE_KEY))
-    return LEVELS.includes(saved) ? saved : LEVELS[0]
+    const raw = localStorage.getItem(STORAGE_KEY)
+    const saved = raw === null || raw === '' ? Number.NaN : Number(raw)
+    return Number.isFinite(saved) ? clamp(saved) : 1
   } catch {
-    return LEVELS[0]
+    return 1
   }
 }
 
@@ -26,7 +27,7 @@ export function useBrightness() {
     }
   }, [level])
 
-  const next = () => setLevel((cur) => LEVELS[(LEVELS.indexOf(cur) + 1) % LEVELS.length])
+  const set = (value: number) => setLevel(clamp(value))
 
-  return { level, next }
+  return { level, set }
 }

@@ -1,21 +1,25 @@
-// 자막 송출. AI가 추천한 큐를 오퍼레이터가 확인하고 직접 내보낸다 (자동 송출 없음, 마지막 판단은 사람).
+// 자막 송출. 기본(수동)은 엔진이 추천한 큐를 오퍼레이터가 확인하고 직접 내보낸다 (마지막 판단은 사람).
+// '자동'을 켜면 추천 큐가 앞으로 바뀔 때 화면이 바로 보낸다 (AssistScreen. 이탈 중 · 불확실 · 큰 이동이면 멈춤).
 // 복귀 직후에는 복귀 큐를 추천한다. 위치가 틀리면 대본 목록에서 줄을 눌러 고친 뒤 송출한다.
-// 단축키 Space (입력칸에 쓰는 중이 아닐 때).
+// 단축키 (입력칸에 쓰는 중이 아닐 때): Space = 추천 큐, ↓ = 마지막으로 송출한 줄의 다음 줄, ↑ = 그 앞 줄.
+// ↓ ↑ 는 추적과 상관없이 대본 순서대로 한 줄씩 넘기는 손 송출용 (클릭 → 송출을 키 하나로).
 // 오롯플래닛 관객 화면은 신호 하나에 한 줄만 띄워서, 송출 버튼 한 번에 그 줄 하나만 보낸다.
-// 추천 큐 바로 뒤의 짧은 대사는 '곧 나올 짧은 줄'로 미리 보여 주고 줄마다 따로 송출한다 (AI 추정이 건너뛰기 쉬움).
+// 추천 큐 바로 뒤의 짧은 대사는 '곧 나올 짧은 줄'로 미리 보여 주고 줄마다 따로 송출한다 (추적이 건너뛰기 쉬움).
 // 추천 큐 바로 뒤에 상황 설명 줄(음향 · 암전 · 안내)이 있으면 '다음 상황 자막'으로 함께 보여 준다.
-// AI는 대사 · 가사만 따라가서 이 줄은 추천되지 않으므로, 오퍼레이터가 소리를 듣고 따로 누른다.
-// 지나간 줄(AI 추정이 화면에 안 띄우고 지나간 줄)은 이미 말한 줄이라 참고로만 보여 주고 보내지 않는다.
+// 엔진은 대사 · 가사만 따라가서 이 줄은 추천되지 않으므로, 오퍼레이터가 소리를 듣고 따로 누른다.
+// 지나간 줄(추적이 화면에 안 띄우고 지나간 줄)은 이미 말한 줄이라 참고로만 보여 주고 보내지 않는다.
 
 import { useEffect, useRef } from 'react'
 import type { Cue } from '../cues'
+
+export type SendMode = 'manual' | 'auto'
 
 interface Props {
   /** 송출할 추천 큐 */
   cue: Cue | undefined
   /** 곧 나올 짧은 줄 (추천 큐 바로 뒤의 짧은 대사) */
   followers: Cue[]
-  /** 지나간 줄 (AI 추정이 화면에 안 띄우고 지나간 줄). 참고로만 보여 줌 */
+  /** 지나간 줄 (추적이 화면에 안 띄우고 지나간 줄). 참고로만 보여 줌 */
   passed: Cue[]
   /** 다음 상황 자막: 추천 큐 바로 뒤의 상황 설명 줄 중 아직 송출하지 않은 첫 줄 */
   desc: Cue | undefined
@@ -23,27 +27,40 @@ interface Props {
   sentIds: number[]
   /** 대본 이탈 중이면 추천이 오래된 위치일 수 있음 */
   deviating: boolean
+  /** ↓: 마지막으로 송출한 줄의 다음 줄 (아직 안 보냈으면 첫 줄) */
+  next: Cue | undefined
+  /** ↑: 마지막으로 송출한 줄의 앞 줄 */
+  prev: Cue | undefined
+  /** 자막 넘기기 수동 / 자동 */
+  mode: SendMode
+  /** 자동인데 지금 보내지 않고 기다리는 까닭 (없으면 null) */
+  autoHold: string | null
   /** 그 줄 하나를 송출 */
   onSend: (cue: Cue) => void
 }
 
-// 글자를 쓰는 칸에서는 Space 가 띄어쓰기
+// 글자를 쓰는 칸에서는 Space 가 띄어쓰기, ↑ ↓ 가 커서 이동 (밝기 막대는 글자 칸이 아니라 단축키를 그대로 씀)
 const typing = (el: EventTarget | null) =>
-  el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+  el instanceof HTMLElement &&
+  ((el instanceof HTMLInputElement && el.type !== 'range') || el.tagName === 'TEXTAREA' || el.isContentEditable)
 
-export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, onSend }: Props) {
+const KEY_TARGET = { Space: 'cue', ArrowDown: 'next', ArrowUp: 'prev' } as const
+
+export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, next, prev, mode, autoHold, onSend }: Props) {
   // 단축키 처리는 최신 값으로 (매번 리스너를 다시 달지 않게)
-  const latest = useRef({ cue, onSend })
+  const latest = useRef({ cue, next, prev, onSend })
   useEffect(() => {
-    latest.current = { cue, onSend }
+    latest.current = { cue, next, prev, onSend }
   })
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat || typing(e.target)) return
-      const { cue: c, onSend: send } = latest.current
+      const target = KEY_TARGET[e.code as keyof typeof KEY_TARGET]
+      if (!target || e.repeat || e.altKey || e.ctrlKey || e.metaKey || typing(e.target)) return
+      const { onSend: send, ...lines } = latest.current
+      const c = lines[target]
       if (!c) return
-      // 다른 버튼(회차 종료 등)에 포커스가 있어도 Space 는 송출만 하고, 그 버튼은 누르지 않게 한다
+      // 다른 버튼(회차 종료 등)에 포커스가 있어도 송출만 하고 그 버튼은 누르지 않게, ↑ ↓ 로 목록이 스크롤되지 않게 한다
       e.preventDefault()
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       send(c)
@@ -53,13 +70,22 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, on
   }, [])
 
   const sent = cue !== undefined && sentIds.includes(cue.id)
-  const next = followers.filter((f) => !sentIds.includes(f.id))
+  const upcoming = followers.filter((f) => !sentIds.includes(f.id))
+  // 다음 줄(↓)이 추천 큐 · 곧 나올 짧은 줄 · 다음 상황 자막과 같으면 그 줄에 키만 같이 적고 따로 안 보여 준다
+  const nextShown = next !== undefined && next.id !== cue?.id && !upcoming.some((f) => f.id === next.id) && next.id !== desc?.id
 
   return (
     <section className={`panel send ${deviating ? 'send-deviating' : ''}`} aria-label="자막 송출">
       <div className="send-head">
-        <h2>{deviating ? 'AI 추천 큐 · 이탈 중 (확인 필요)' : 'AI 추천 큐'}</h2>
-        {sent && <span className="send-done">송출됨</span>}
+        <h2>{deviating ? '추천 큐 · 이탈 중 (확인 필요)' : '추천 큐'}</h2>
+        <span className="send-head-tags">
+          {mode === 'auto' && (
+            <span className={`send-mode${autoHold ? ' send-mode-hold' : ''}`}>
+              {autoHold ? `자동 멈춤 · ${autoHold}` : '자동 송출 중'}
+            </span>
+          )}
+          {sent && <span className="send-done">송출됨</span>}
+        </span>
       </div>
       <div className="send-row">
         <div className="send-cue">
@@ -68,7 +94,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, on
               <span className="send-id">#{cue.id}</span>
               <span className="send-text">
                 {passed.map((p) => (
-                  <span key={p.id} className="send-passed" title="AI 추정이 화면에 안 띄우고 지나간 줄. 이미 말한 줄이라 보내지 않습니다">
+                  <span key={p.id} className="send-passed" title="추적이 화면에 안 띄우고 지나간 줄. 이미 말한 줄이라 보내지 않습니다">
                     #{p.id} (지나간 줄) {p.text}
                   </span>
                 ))}
@@ -81,10 +107,24 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, on
         </div>
         <button className="send-button" disabled={!cue} onClick={() => cue && onSend(cue)}>
           {sent ? '다시 송출' : '송출'}
-          <span className="send-key">Space</span>
+          <span className="send-key">Space{next?.id === cue?.id ? ' · ↓' : ''}</span>
         </button>
       </div>
-      {next.map((f) => (
+      {nextShown && (
+        <div className="send-row send-desc send-next">
+          <div className="send-cue">
+            <span className="send-desc-label">마지막으로 송출한 줄의 다음 줄 (한 줄 뒤로는 ↑)</span>
+            <span className="send-desc-text">
+              #{next.id} {next.text}
+            </span>
+          </div>
+          <button className="send-next-button" onClick={() => onSend(next)}>
+            송출
+            <span className="send-key">↓</span>
+          </button>
+        </div>
+      )}
+      {upcoming.map((f) => (
         <div key={f.id} className="send-row send-desc">
           <div className="send-cue">
             <span className="send-desc-label">곧 나올 짧은 줄</span>
@@ -94,6 +134,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, on
           </div>
           <button className="send-desc-button" onClick={() => onSend(f)}>
             송출
+            {f.id === next?.id && <span className="send-key">↓</span>}
           </button>
         </div>
       ))}
@@ -108,6 +149,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, on
           </div>
           <button className="send-desc-button" onClick={() => onSend(desc)}>
             송출
+            {desc.id === next?.id && <span className="send-key">↓</span>}
           </button>
         </div>
       )}
