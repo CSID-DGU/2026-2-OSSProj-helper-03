@@ -128,3 +128,24 @@ def test_suite_table(tmp_path, sample_cues):
     assert with_truth["deviations"] == 1 and with_truth["found"] == 0 and with_truth["accuracy"] == 1.0
     table = suite.markdown([plain, with_truth])
     assert "| 정상 | 1 |" in table and "0/1" in table
+
+
+def test_script_deletion_variants(sample_cues):
+    """대본 삭제 시험: 지울 대사는 대사만, 한 벌 안에서 gap 초 넘게 떨어지고, 정답 이탈은 지운 줄 ~ 다음 남은 줄."""
+    from eval.script_deletion import make_variants
+    labels = [(i * 3.0, c.id) for i, c in enumerate(sample_cues)]
+    start = {cid: t for t, cid in labels}
+    kinds = {c.id: c.type for c in sample_cues}
+    variants = make_variants(sample_cues, labels, gap=10.0, min_sec=1.5)
+    assert variants
+    seen = set()
+    for deleted, truth in variants:
+        times = sorted(d["start_sec"] for d in truth)
+        assert all(b - a >= 10.0 for a, b in zip(times, times[1:]))
+        for d in truth:
+            cid = int(d["id"][1:])
+            assert cid in deleted and kinds[cid] == "dialogue" and d["type"] == "adlib"
+            assert d["end_sec"] == start[d["return_cue_id"]] > d["start_sec"]
+            assert kinds[d["return_cue_id"]] in ("dialogue", "lyric")
+        assert not deleted & seen          # 한 대사는 한 벌에서만 지움
+        seen |= deleted

@@ -75,8 +75,9 @@ def test_states():
 
 
 def test_silence_clears_suspicion():
-    """말이 끊긴 사이는 이탈 시간에 넣지 않는다: 의심 → 4초 넘게 조용 → 입력 없음 → 다시 처음부터."""
-    d = DeviationDetector(deviate_after_sec=3, silence_sec=4)
+    """말이 끊긴 사이는 이탈 시간에 넣지 않는다: 의심 → 4초 넘게 조용 → 입력 없음 → 다시 처음부터.
+    (keep_on_quiet 를 끈 예전 동작. 켜면 안 맞는 말 두 번 뒤 3초가 지났을 때 이탈: test_keep_on_quiet_counts_through_empty_results)"""
+    d = DeviationDetector(deviate_after_sec=3, silence_sec=4, keep_on_quiet=False)
     d.update(miss(), 0, 0)
     d.update(miss(), 0, 1000)
     for t in range(2000, 7000, 1000):
@@ -191,11 +192,19 @@ def test_passing_unheard_lines_after_long_gap_is_not_a_skip():
 
 
 def test_near_miss_on_current_line_is_not_evidence():
-    """인식이 조금 틀려 점수가 기준보다 약간 낮아도, 가리킨 곳이 현재 · 다음 큐면 이탈로 세지 않는다."""
+    """인식이 조금 틀려 점수가 기준(65)보다 약간 낮아도, 가리킨 곳이 현재 · 다음 큐면 이탈로 세지 않는다 (near_score 70 넘을 때).
+    11/30 진짜 목소리 애드리브가 앞뒤 줄과 낱말이 겹쳐 55 ~ 65점으로 빠져서 기준을 55 → 70 으로 올림."""
     d = DeviationDetector(deviate_after_sec=1)
     nxt = Cue(2, 2, "dialogue", "", "x")
     for t in (0, 1500, 3000):
-        assert d.update(Step("miss", CUE, 62, nxt), 0, t) is None
+        assert d.update(Step("miss", CUE, 72, nxt), 0, t) is None
+    assert d.state == "normal"
+    loose = DeviationDetector(deviate_after_sec=1)
+    loose.update(Step("miss", CUE, 62, nxt), 0, 0)
+    assert loose.update(Step("miss", CUE, 62, nxt), 0, 1500).deviation_type == "adlib"   # 62점은 이제 이탈 근거
+    d = DeviationDetector(deviate_after_sec=1)
+    for t in (0, 1500, 3000):
+        assert d.update(Step("miss", CUE, 72, nxt), 0, t) is None
     assert d.state == "normal"
     far = Cue(9, 9, "dialogue", "", "x")
     d.update(Step("miss", CUE, 62, far), 0, 4500)
@@ -274,3 +283,45 @@ def test_repeat_while_staying_on_the_line():
     d.update(move(5), 5, 0)
     alert = d.update(Step("stay", Cue(5, 5, "dialogue", "", "x"), 90, again=True), 5, 1500)
     assert alert.deviation_type == "repeat" and alert.return_cue_id == 5
+
+
+def test_keep_on_quiet_counts_through_empty_results():
+    """안 맞는 말이 두 번 나온 뒤 빈 인식(음악, 쉼)이 끼어도, 4초 넘게 조용하지 않으면 3초가 지났을 때 이탈 (keep_on_quiet)."""
+    for keep, expect in ((False, None), (True, "adlib")):
+        d = DeviationDetector(keep_on_quiet=keep)
+        d.update(move(1), 1, 0)
+        d.update(miss(), 1, 1000)
+        d.update(miss(), 1, 2000)
+        assert d.update(quiet(), 1, 3000) is None                 # 아직 2초
+        alert = d.update(quiet(), 1, 4100)
+        assert (alert.deviation_type if alert else None) == expect
+        if alert:
+            assert alert.since == 1000 and not alert.soft
+
+
+def stay(cue):
+    return Step("stay", cue, 90)
+
+
+def test_line_overrun_gives_soft_alert_until_next_line():
+    """줄 길이 초과: 8음절 대사(4음절/초면 2초)를 여유 4초 넘게, 6초 넘게 말하면 약한 알림. 같은 줄은 끝이 아니고 다음 줄로 가야 복귀."""
+    line, nxt = Cue(5, 5, "dialogue", "", "가나다라 마바사아"), Cue(6, 6, "dialogue", "", "다음 줄")
+    d = DeviationDetector(overrun_rate=4.0, overrun_margin_sec=4.0)
+    assert d.update(Step("move", line, 90), 5, 0) is None
+    alerts = [d.update(stay(line), 5, t * 1000) for t in range(1, 8)]
+    start = [a for a in alerts if a]
+    assert len(start) == 1 and start[0].soft and start[0].return_cue_id is None and alerts.index(start[0]) == 6   # 7초째
+    assert d.update(stay(line), 5, 8000) is None                   # 같은 줄을 다시 맞춰도 안 끝남
+    back = d.update(Step("move", nxt, 90), 6, 9000)
+    assert back.deviation_type == "adlib" and back.return_cue_id == 6 and back.soft
+
+
+def test_line_overrun_off_in_song_and_by_default():
+    line = Cue(7, 7, "lyric", "", "가나다라 마바사아")
+    d = DeviationDetector(overrun_rate=4.0)
+    d.update(Step("move", line, 90), 7, 0, hold=True)
+    assert all(d.update(stay(line), 7, t * 1000, hold=True) is None for t in range(1, 15))
+    plain = Cue(8, 8, "dialogue", "", "가나다라 마바사아")
+    off = DeviationDetector(overrun_rate=0.0)
+    off.update(Step("move", plain, 90), 8, 0)
+    assert all(off.update(stay(plain), 8, t * 1000) is None for t in range(1, 15))

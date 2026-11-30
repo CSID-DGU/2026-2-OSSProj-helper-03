@@ -176,10 +176,11 @@ class Pipeline:
                         cand=step.cand.id if step.cand else None, score=round(step.score, 1), conf=round(conf, 2),
                         text=transcript or text, **({"passed": passed} if passed else {}))
         if alert:
-            log.info("이탈 알림: %s since=%d 복귀=%s", alert.deviation_type, alert.since, alert.return_cue_id)
-            self.emit(deviation_alert(alert.deviation_type, alert.since, alert.return_cue_id))
+            log.info("이탈 알림: %s since=%d 복귀=%s%s", alert.deviation_type, alert.since, alert.return_cue_id,
+                     " (약한 알림)" if alert.soft else "")
+            self.emit(deviation_alert(alert.deviation_type, alert.since, alert.return_cue_id, alert.soft))
             self.record("alert", t=round(audio_end, 3), deviation_type=alert.deviation_type, since=alert.since,
-                        return_cue_id=alert.return_cue_id)
+                        return_cue_id=alert.return_cue_id, **({"soft": True} if alert.soft else {}))
 
     def _finish(self, **stats):
         """인식 스레드 끝: 회차 기록에 마지막 줄을 쓰고 닫는다."""

@@ -32,7 +32,10 @@ export function DeviationTimeline({ log, now }: Props) {
             return (
               <li key={entry.since} className={during ? 'timeline-during' : undefined}>
                 <time>{clock(entry.since)}</time>
-                <span className="timeline-type">{DEVIATION_LABEL[entry.deviationType]}</span>
+                <span className="timeline-type">
+                  {DEVIATION_LABEL[entry.deviationType]}
+                  {entry.soft ? ' (확인)' : ''}
+                </span>
                 <span className="timeline-duration">
                   {during ? `진행 중 ${seconds(now - entry.since)}` : duration((entry.returnedAt ?? now) - entry.since)}
                 </span>
