@@ -33,7 +33,8 @@
 - song_after: 노래 구간(추적기가 가사 줄)에서도 가사와 안 비슷한 말이 song_misses 번, song_after 초 넘게 이어지면
   약한 알림. 노래 바로 뒤에 말하는 애드리브는 추적기가 아직 가사 줄에 있어서 예전에는 알림을 보류했음.
   가사와 비슷한 말(song_score)은 그대로 노래로 봄. 11/30 대본 삭제 시험에서 노래 옆 15 → 23/43건,
-  이탈 없는 원본 기록의 잘못된 알림은 늘지 않음
+  이탈 없는 원본 기록의 잘못된 알림은 늘지 않음. 처음 3초로 넣었다가 배포본 확인에서 가사가 엉뚱하게 인식된
+  노래 중에 약한 알림이 떠서 4초로 늘림 (노래 옆 24 → 23/40건)
 
 이탈이 시작될 때는 유형을 아직 모른다. 화면(protocol.ts)은 시작 알림에도 유형이 필요해서
 임시로 START_TYPE 을 보내고, 복귀 알림에 진짜 유형을 보낸다 (화면은 복귀 알림으로 덮어씀).
@@ -68,7 +69,7 @@ class DeviationDetector:
                  skip_recent_sec: float = 10.0, repeat: bool = True, silence_sec: float = 4.0,
                  quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 70.0,
                  bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,
-                 overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0, song_after_sec: float = 3.0,
+                 overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0, song_after_sec: float = 4.0,
                  song_misses: int = 2, skip_confirm: bool = False):
         self.after_ms = int(deviate_after_sec * 1000)
         self.min_misses = min_misses

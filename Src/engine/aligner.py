@@ -101,6 +101,9 @@
 - 11/30 최종 기록 4개를 다시 돌리면: 2차 같은 큐 63.3 → 67.1%, 도달 중앙 2.2 → 2.0초 (2차 이탈 2.8 → 2.0초), ±1큐
   97.1 → 97.3%, 1차는 그대로. 자동 송출 시뮬레이션 틀린 줄 6.0 → 5.2%, 미리 나간 줄 7.9 → 6.2%. 이탈 감지는 그대로이고
   누락 시험의 정답 밖 알림이 줄어서(8 → 5건) 감지기의 누락 확인(skip_confirm)은 기본에서 끔 (누락 알림 약 1초 빨라짐)
+- 대본에 없는 짧은 감탄사("뭐? 응. 뭐?", "응? 응?")가 안 맞는 말로 두 번 들려 애드리브 알림이 났다 (11/30 배포본 확인,
+  1차 원본 30초). 안 맞는 말인데 서로 다른 글자가 filler_syl 개보다 적으면 들은 말로 세지 않는다. 늘린 시험에서는
+  1차만 노래 옆 애드리브 · 누락 · 반복을 1건씩 덜 찾고 1차 반복 시험의 잘못된 알림 1건이 없어짐
 """
 import inspect
 from bisect import bisect_right
@@ -158,7 +161,7 @@ class Aligner:
                  strong=85.0, strong_jamo=10, anchor="matched", widen=0, near_first=1,
                  scene_limit=1, lost_window=30, recent=3, heard_score=60.0, prefer_near=1,
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
-                 hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4):
+                 hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3):
         self.items = [c for c in cues if c.type in track_types and c.jamo]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
@@ -194,6 +197,7 @@ class Aligner:
         self.end_check = int(end_check)           # 새 줄로 넘어간 근거를 겹치는 다음 조각으로 확인
         self.repeat_confirm = int(repeat_confirm)  # 돌아갈 후보 뒤 앞 줄부터 이어 말하거나 지금 줄을 다시 하면 반복
         self.echo_filter = int(echo_filter)       # 힌트를 통째로 베낀 결과(대본을 거슬러 가는 원문 이어 붙이기)는 버림
+        self.filler_syl = int(filler_syl)         # 안 맞는 말인데 서로 다른 글자가 이보다 적으면("응? 응?") 감탄사로 보고 들은 말로 안 셈
         self.prefix_jamo = int(prefix_jamo)       # 짧은 조각이 다음 줄 첫머리와 같고 지금 줄 끝을 들었으면 바로 다음 줄로
         self.short_skip = int(short_skip)         # 안 들린 줄을 건너뛰는 작은 이동인데 인식 글자가 이 자모 수보다 짧으면 한 번 더 확인
         self.chunk_start = 0.0           # 지금 보는 인식 결과의 조각 시작 시각
@@ -331,6 +335,9 @@ class Aligner:
                 idx, score, span = n_idx, n_score, n_span
         cand = self.items[idx]
         if score < self.accept:
+            if self.filler_syl and len({ch for ch in text if "가" <= ch <= "힣"}) < self.filler_syl:
+                self.stale += 1               # 짧은 감탄사("뭐? 응. 뭐?"): 대본에 없어도 이탈 근거로 쓰지 않음
+                return Step("skip", self.current)
             self.miss += 1
             return Step("lost" if self.lost else "miss", self.current, score, cand)
 

@@ -344,14 +344,14 @@ def test_line_overrun_off_in_song_and_by_default():
 
 
 def test_unlike_lyrics_in_song_gives_soft_alert():
-    """노래 구간(추적기가 가사 줄)에서 가사와 안 비슷한 말이 3초 넘게 이어지면 약한 알림, 다음 줄로 가면 약한 복귀 알림.
+    """노래 구간(추적기가 가사 줄)에서 가사와 안 비슷한 말이 4초 넘게 이어지면 약한 알림, 다음 줄로 가면 약한 복귀 알림.
     가사와 비슷한 말은 노래로 보고, song_after_sec=0 이면 예전처럼 노래 중에는 알림을 보류한다."""
     d = DeviationDetector()
     assert d.update(miss(), 0, 0, hold=True) is None
-    assert d.update(miss(), 0, 2000, hold=True) is None     # 대사라면 2초에 알림이지만 노래 중은 아직
-    alert = d.update(miss(), 0, 3000, hold=True)
+    assert d.update(miss(), 0, 3000, hold=True) is None     # 대사라면 2초에 알림이지만 노래 중은 아직 (배포본 확인의 3초 경우)
+    alert = d.update(miss(), 0, 4000, hold=True)
     assert alert and alert.soft and alert.return_cue_id is None and alert.since == 0
-    ret = d.update(move(2), 1, 5000)
+    ret = d.update(move(2), 1, 6000)
     assert ret and ret.soft and ret.return_cue_id == 2
     lyric = Cue(50, 50, "lyric", "", "x")
     like = DeviationDetector()
