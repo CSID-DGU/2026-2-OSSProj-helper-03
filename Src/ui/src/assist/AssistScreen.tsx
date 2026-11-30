@@ -1,12 +1,14 @@
 // ② 보조 화면 (공연 중, 보기 전용). 기준: 수행계획서 그림 4 보조 화면 와이어프레임.
-// 송출은 AI가 추천한 큐 · 애드리브 임시 자막을 오퍼레이터가 확인하고 직접 한다 (자동 송출 없음, 요구사항 R3).
+// 송출은 기본(수동)으로 AI가 추천한 큐 · 애드리브 임시 자막을 오퍼레이터가 확인하고 직접 한다 (요구사항 R3).
+// 상단 '자막 넘기기'를 자동으로 켜면 AI 추천 큐가 앞으로 바뀔 때 바로 보낸다. 이탈 중, 위치 불확실, 엔진 연결 문제,
+// 마지막 송출 줄에서 AUTO_SEND_MAX_STEP 줄 넘게 가는 큰 이동이면 보내지 않고 오퍼레이터를 기다린다. 회차마다 수동으로 시작.
 // 위치 맞추기(대본 줄 클릭 · 이전/다음)는 송출이 아니라 엔진의 AI 추정 위치만 고친다.
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Cue } from '../cues'
 import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
-import { PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
+import { AUTO_SEND_MAX_STEP, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import type { EngineState } from '../useEngine'
 import { useBrightness } from '../useBrightness'
 import { useNow } from '../useNow'
@@ -14,13 +16,13 @@ import { shortFollowers } from '../shortLines'
 import { formatElapsed } from '../time'
 import { AdlibPanel, type SentSubtitle } from './AdlibPanel'
 import { AudioPlayer } from './AudioPlayer'
-import { BrightnessButton, DimLayer } from './Brightness'
+import { BrightnessSlider, DimLayer } from './Brightness'
 import { DeviationCard, type HoldReason } from './DeviationCard'
 import { DeviationTimeline } from './DeviationTimeline'
 import { EdgeFlash } from './EdgeFlash'
 import { PhonePreview } from './PhonePreview'
 import { RecognitionLog } from './RecognitionLog'
-import { SendPanel } from './SendPanel'
+import { SendPanel, type SendMode } from './SendPanel'
 import { ScriptList } from './ScriptList'
 import { TestInput } from './TestInput'
 import './assist.css'
@@ -59,6 +61,8 @@ export function AssistScreen(props: Props) {
   const [sentCue, setSentCue] = useState<{ id: number; at: number } | null>(null)
   /** 이번 회차에 송출한 대본 큐 전부 */
   const [sentIds, setSentIds] = useState<number[]>([])
+  /** 자막 넘기기: 수동(기본) / 자동 */
+  const [mode, setMode] = useState<SendMode>('manual')
   /** 닫은 엔진 오류 (받은 시각). 같은 오류는 다시 띄우지 않는다 */
   const [dismissedErrorAt, setDismissedErrorAt] = useState<number | null>(null)
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
@@ -111,6 +115,35 @@ export function AssistScreen(props: Props) {
     setSentIds((ids) => [...ids, cue.id])
   }
 
+  // ↓ ↑ 손 송출: 마지막으로 송출한 대본 큐의 다음 줄 / 앞 줄 (대본 목록 순서, 상황 설명 줄 포함)
+  const indexById = useMemo(() => new Map(cues.map((c, i) => [c.id, i])), [cues])
+  const lastIndex = sentCue ? (indexById.get(sentCue.id) ?? -1) : -1
+  const nextLine = cues[lastIndex + 1]
+  const prevLine = lastIndex > 0 ? cues[lastIndex - 1] : undefined
+
+  // 자동: AI 추정 위치가 마지막 송출 줄보다 앞(AUTO_SEND_MAX_STEP 줄 안)으로 오면 보낸다. 못 보내면 까닭을 송출 칸에 보여 준다.
+  // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 AI가 앞으로 가면 자동은 AI 위치를 따라간다
+  // (복귀하면 엔진 위치도 복귀 큐로 오므로 복귀 큐는 그대로 보내진다)
+  const uncertain = position !== null && position.confidence < threshold
+  const auto = useMemo((): { cue?: Cue; hold: string | null } => {
+    if (mode !== 'auto') return { hold: null }
+    if (hold === 'disconnected' || hold === 'stale') return { hold: '엔진 연결 확인' }
+    if (deviating) return { hold: '이탈 중' }
+    const target = position?.cue_id ?? null
+    const at = target === null ? undefined : indexById.get(target)
+    if (target === null || at === undefined || at <= lastIndex || sentIds.includes(target)) return { hold: null }
+    if (uncertain) return { hold: '위치 불확실' }
+    if (at - lastIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출' }
+    return { cue: cueById.get(target), hold: null }
+  }, [mode, hold, deviating, position?.cue_id, indexById, lastIndex, sentIds, uncertain, cueById])
+  const latestSend = useRef(sendCue)
+  useEffect(() => {
+    latestSend.current = sendCue
+  })
+  useEffect(() => {
+    if (auto.cue) latestSend.current(auto.cue)
+  }, [auto.cue])
+
   // 다음 상황 자막: 추천 큐 바로 뒤의 상황 설명 줄(음향 · 암전 · 안내) 중 아직 송출하지 않은 첫 줄. 다음 대사 · 가사가 나오면 멈춘다
   const nextDesc = useMemo(() => {
     const at = cues.findIndex((c) => c.id === suggestId)
@@ -143,7 +176,15 @@ export function AssistScreen(props: Props) {
           <InputBadge hold={hold} level={input?.audio_level ?? null} />
           <span className={`badge ${song ? 'badge-song' : ''}`}>{song ? '노래 구간' : '대사 구간'}</span>
           {position && <span className="latency">지연 {(position.latency_ms / 1000).toFixed(1)}초</span>}
-          <BrightnessButton level={brightness.level} onNext={brightness.next} />
+          <button
+            className={`ghost small mode-toggle${mode === 'auto' ? ' mode-auto' : ''}`}
+            aria-pressed={mode === 'auto'}
+            onClick={() => setMode((m) => (m === 'auto' ? 'manual' : 'auto'))}
+            title="자막 넘기기. 수동: 오퍼레이터가 Space(AI 추천) · ↓(다음 줄)로 송출. 자동: AI 추천 큐가 앞으로 바뀌면 바로 송출 (이탈 중 · 불확실 · 큰 이동이면 멈춤)"
+          >
+            자막 넘기기 {mode === 'auto' ? '자동' : '수동'}
+          </button>
+          <BrightnessSlider level={brightness.level} onChange={brightness.set} />
           <button className="ghost small" onClick={onEnd}>
             회차 종료
           </button>
@@ -189,6 +230,10 @@ export function AssistScreen(props: Props) {
             desc={nextDesc}
             sentIds={sentIds}
             deviating={deviating}
+            next={nextLine}
+            prev={prevLine}
+            mode={mode}
+            autoHold={auto.hold}
             onSend={sendCue}
           />
           <AdlibPanel

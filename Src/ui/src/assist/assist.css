@@ -1057,3 +1057,64 @@ button.send-desc-button {
   border: 1px solid #a8434b;
   border-radius: var(--radius);
 }
+
+/* 자막 넘기기 수동 / 자동 (상단). 자동일 때만 테두리를 강조 */
+button.mode-toggle.mode-auto {
+  color: #e6e2ff;
+  border-color: var(--accent);
+}
+
+/* 화면 밝기 막대 (상단). 0% ~ 100% */
+.brightness {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.brightness input[type='range'] {
+  width: 96px;
+  accent-color: var(--accent);
+}
+
+.brightness-value {
+  min-width: 3.2em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* 송출 칸 머리: 자동 상태와 송출됨 */
+.send-head-tags {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.send-mode {
+  padding: 1px 8px;
+  font-size: 12px;
+  color: #e6e2ff;
+  background: #3d3584;
+  border-radius: 4px;
+}
+
+/* 자동인데 기다리는 중 (이탈 중 · 불확실 · 큰 이동): 오퍼레이터가 직접 보내야 함 */
+.send-mode-hold {
+  color: #ffe2bf;
+  background: #4a3214;
+}
+
+/* 다음 줄 (↓): 마지막으로 송출한 줄 바로 뒤 줄. 대본 순서대로 한 줄씩 넘기는 손 송출 */
+button.send-next-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 96px;
+  padding: 6px 16px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #e6e2ff;
+  background: transparent;
+  border: 1px solid var(--accent);
+}
