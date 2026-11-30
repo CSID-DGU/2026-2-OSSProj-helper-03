@@ -14,6 +14,7 @@
 - cue.send {cue_id, auto}           : 대본 큐 송출 (한 번에 한 줄) → index 신호 (암전 줄은 blackout). auto = 화면의 '자막 넘기기 자동'이
       보낸 것 (오퍼레이터가 누른 것은 false). 회차 기록에 같이 남긴다
 - screen.clear                      : 관객 화면 비우기 → blackout 신호
+관객 휴대폰 자막 화면 (server/audience.py): /audience 로 붙은 휴대폰에 송출한 줄 글자를 바로 보낸다 (접속 코드 없음, 보기만)
       송출 신호는 HELPER_OUTPUT 채널로 보낸다 (engine/output.py). 기본 log 는 서버 로그와 회차 기록에만 남김
 - position.set {cue_id}             : 오퍼레이터 위치 맞추기 (추적 위치를 이 큐로, 이탈 판단도 여기서 다시)
 GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면이 같은 녹음을 틀어 들으면서 볼 때)
@@ -48,6 +49,8 @@ from engine.protocol import engine_error
 from engine.session_log import SessionLog
 from engine.stt import STTEngine, make_engine
 from engine.vad import VADGate
+from server.audience import cue_message, hub as audience
+from server.audience import message as audience_message
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("helper.server")
@@ -198,6 +201,12 @@ def minutes(sec: float) -> str:
     return f"{sec / 60:g}분" if sec >= 60 else f"{sec:g}초"
 
 
+@app.websocket("/audience")
+async def audience_endpoint(ws: WebSocket):
+    """관객 휴대폰 자막 화면 (보기만, 접속 코드 없음). HELPER_AUDIENCE_MAX 대까지."""
+    await audience.serve(ws)
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     global _starting
@@ -222,6 +231,7 @@ async def ws_endpoint(ws: WebSocket):
 
     send_task = asyncio.create_task(sender())
     pipe: Pipeline | None = None
+    show_id: str | None = None   # 관객 화면 메시지에 같이 보냄
     limit_task: asyncio.Task | None = None
     try:
         channel = make_channel()   # 송출 신호 채널 (HELPER_OUTPUT, engine/output.py)
@@ -288,10 +298,13 @@ async def ws_endpoint(ws: WebSocket):
                 finally:
                     _starting -= 1
                 _live.add(pipe)
+                show_id = msg.get("show_id")
+                audience.publish(audience_message("none", show_id))
                 if limit_sec > 0:
                     limit_task = asyncio.create_task(time_limit(pipe))
             elif kind == "session.end":
                 stop_pipe()
+                audience.publish(audience_message("end", show_id))
                 log.info("회차 종료: %s", msg.get("show_id"))
             elif kind == "test.say":
                 if not pipe:
@@ -317,6 +330,7 @@ async def ws_endpoint(ws: WebSocket):
                     pipe.record("subtitle", text=msg.get("text"), source=msg.get("source"))
                 if text:
                     send_signal(text_signal(text))
+                    audience.publish(audience_message("line", show_id, text))
             elif kind == "cue.send":
                 # 대본 큐 송출: 오퍼레이터가 확인하고 누른 줄 하나 → 그 줄 번호 신호 (암전 줄은 화면 끄기)
                 auto = bool(msg.get("auto"))
@@ -330,12 +344,15 @@ async def ws_endpoint(ws: WebSocket):
                     continue
                 cue = pipe.cues.get(cue_id) if pipe else None
                 send_signal(cue_signal(cue_id, cue.type if cue else None))
+                if cue:
+                    audience.publish(cue_message(cue, show_id))
             elif kind == "screen.clear":
                 # 관객 화면 비우기: 잘못 보낸 줄을 바로 내리거나 비상일 때 → 화면 끄기 신호
                 log.info("관객 화면 비우기")
                 if pipe:
                     pipe.record("clear")
                 send_signal(clear_signal())
+                audience.publish(audience_message("blank", show_id))
             elif kind == "settings.update":
                 log.info("설정 변경: %s", msg)
                 if pipe:

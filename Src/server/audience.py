@@ -1,0 +1,97 @@
+"""관객 휴대폰 자막 화면. 오퍼레이터가 송출한 줄을 /audience 로 붙은 휴대폰들에 바로 보낸다.
+
+관객은 보조 화면 주소에 ?view=audience 를 붙여 휴대폰으로 열면 자막만 크게 본다 (접속 코드 없음, 보기만 함).
+오롯플래닛 관객 화면은 미리 받은 자막 파일에서 번호로 줄을 찾지만, 이 화면은 자막 파일이 없으므로 엔진이 글자를 보낸다.
+
+엔진 → 관객 메시지 하나: {"type": "audience.subtitle", "show_id", "kind", "text", "tone", "at"}
+- kind  : none(공연 전, 회차 시작) / line(자막 한 줄) / blank(화면 끔: 암전 줄, 관객 화면 비우기) / end(회차 끝)
+- tone  : line(대사 · 가사 · 안내 · 임시 자막, 흰색) / desc(음향 같은 상황 설명, 주황색)
+- 늦게 들어온 휴대폰에는 지금 화면 상태를 바로 한 번 보낸다.
+
+HELPER_AUDIENCE_MAX (기본 200): 동시에 붙을 수 있는 휴대폰 수. 0 이면 관객 화면을 끈다 (붙으면 바로 닫음).
+"""
+import asyncio
+import json
+import logging
+import time
+
+from fastapi import WebSocket
+
+from engine.config import env
+from engine.cue_loader import Cue
+
+log = logging.getLogger("helper.audience")
+
+SEND_TIMEOUT_SEC = 2.0   # 느린 휴대폰 하나 때문에 다른 휴대폰이 늦지 않게
+
+
+def subtitle_text(cue: Cue) -> str:
+    """관객 화면 글자 (배리어프리 자막 형식): 대사는 [화자], 가사는 ♪로 감쌈. 음향 · 안내는 그대로."""
+    if cue.type == "dialogue":
+        return f"[{cue.speaker}] {cue.text}" if cue.speaker else cue.text
+    if cue.type == "lyric":
+        body = cue.text.strip().removeprefix("♪").removesuffix("♪").strip()
+        return f"♪ {body} ♪"
+    return cue.text
+
+
+def message(kind: str, show_id: str | None = None, text: str = "", tone: str = "line") -> dict:
+    return {"type": "audience.subtitle", "show_id": show_id, "kind": kind, "text": text, "tone": tone,
+            "at": int(time.time() * 1000)}
+
+
+def cue_message(cue: Cue, show_id: str | None) -> dict:
+    """송출한 큐 → 관객 메시지. 암전 줄은 화면 끔, 음향은 상황 설명(주황)."""
+    if cue.type == "blackout":
+        return message("blank", show_id)
+    return message("line", show_id, subtitle_text(cue), "desc" if cue.type == "sound" else "line")
+
+
+class AudienceHub:
+    """붙어 있는 휴대폰들과 지금 화면 상태. 서버 이벤트 루프 하나에서만 쓴다."""
+
+    def __init__(self):
+        self.clients: set[WebSocket] = set()
+        self.current = message("none")
+
+    @property
+    def limit(self) -> int:
+        return int(env("HELPER_AUDIENCE_MAX") or 200)
+
+    async def serve(self, ws: WebSocket):
+        """휴대폰 한 대: 지금 상태를 보내고, 연결이 끊길 때까지 기다린다 (관객은 보내는 것이 없음)."""
+        await ws.accept()
+        if self.limit <= 0 or len(self.clients) >= self.limit:
+            await ws.close(code=4429 if self.limit > 0 else 4403, reason="audience limit")
+            return
+        self.clients.add(ws)
+        log.info("관객 화면 연결 (%d대)", len(self.clients))
+        try:
+            await ws.send_text(json.dumps(self.current, ensure_ascii=False))
+            while (await ws.receive())["type"] != "websocket.disconnect":
+                pass
+        except Exception:   # 끊김
+            pass
+        finally:
+            self.clients.discard(ws)
+            log.info("관객 화면 끊김 (%d대)", len(self.clients))
+
+    def publish(self, msg: dict):
+        """상태를 바꾸고 붙어 있는 휴대폰 모두에 보낸다 (기다리지 않음. 실패한 휴대폰은 뺌)."""
+        self.current = msg
+        if self.clients:
+            asyncio.get_running_loop().create_task(self._broadcast(json.dumps(msg, ensure_ascii=False)))
+
+    async def _broadcast(self, text: str):
+        clients = list(self.clients)
+
+        async def one(ws: WebSocket):
+            try:
+                await asyncio.wait_for(ws.send_text(text), SEND_TIMEOUT_SEC)
+            except Exception:
+                self.clients.discard(ws)
+
+        await asyncio.gather(*(one(ws) for ws in clients))
+
+
+hub = AudienceHub()
