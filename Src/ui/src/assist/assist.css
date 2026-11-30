@@ -1124,3 +1124,23 @@ button.send-next-button {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
+
+/* 큐 번호로 위치 맞추기 (대본 목록 위, 단축키 G) */
+input.cue-jump {
+  width: 104px;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid #4a4e5c;
+  border-radius: 6px;
+}
+
+input.cue-jump:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+input.cue-jump.cue-jump-miss {
+  border-color: #c0504d;
+}
