@@ -44,7 +44,7 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now, next
       <section className="card card-check" aria-live="polite">
         <p className="card-meta">확인 필요 · 경과 {seconds(now - deviation.since)}</p>
         <h2 className="card-title">대본에 없는 말 같음</h2>
-        <p className="card-body">지금 대사를 말할 시간보다 오래 말이 이어지고 있습니다. 애드리브인지 확인하세요.</p>
+        <p className="card-body">대사가 길게 이어지거나, 노래 중에 가사와 다른 말이 들립니다. 애드리브인지 확인하세요.</p>
         <NextLine cue={nextCue} />
       </section>
     )

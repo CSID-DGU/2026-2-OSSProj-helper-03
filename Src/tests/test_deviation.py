@@ -53,7 +53,7 @@ def test_return_type(ret_idx, skipped, kind):
 
 
 def test_silence_and_song_do_not_trigger():
-    d = DeviationDetector(deviate_after_sec=1)
+    d = DeviationDetector(deviate_after_sec=1, song_after_sec=0)
     for t in (0, 2000, 4000):
         assert d.update(quiet(), 0, t) is None
         assert d.update(miss(), 0, t, hold=True) is None
@@ -70,7 +70,7 @@ def test_states():
     assert d.state == "deviating"
     d.update(move(2), 1, 3000)
     assert d.state == "normal"
-    d.update(miss(), 1, 4000, hold=True)
+    d.update(Step("miss", CUE, 62, Cue(50, 50, "lyric", "", "x")), 1, 4000, hold=True)
     assert d.state == "song"
 
 
@@ -107,12 +107,27 @@ def test_tick_does_not_end_deviation():
 
 
 def test_skip_without_deviation_alerts_once_with_return_cue():
+    """누락은 다음에 맞은 위치가 그 자리거나 앞이면(확인) 알림 하나. skip_confirm=False 면 바로 알림."""
     d = DeviationDetector()
     d.update(move(1), 0, 0)
-    alert = d.update(move(5, skipped=2), 4, 1500)
+    assert d.update(move(5, skipped=2), 4, 1500) is None
+    alert = d.update(move(5), 4, 2500)
     assert alert.deviation_type == "skip" and alert.return_cue_id == 5 and alert.since == 0
     assert d.state == "normal"
     assert d.update(move(6), 5, 3000) is None
+    now = DeviationDetector(skip_confirm=False)
+    now.update(move(1), 0, 0)
+    alert = now.update(move(5, skipped=2), 4, 1500)
+    assert alert and alert.deviation_type == "skip" and alert.return_cue_id == 5
+
+
+def test_skip_cancelled_when_tracker_comes_back():
+    """추적기가 앞줄 끝무렵 다음 줄들로 미리 뛰었다가 바로 앞줄 중간으로 돌아오면 누락 · 반복 알림 모두 없음."""
+    d = DeviationDetector()
+    d.update(move(1), 0, 0)
+    assert d.update(move(5, skipped=2), 4, 1500) is None
+    assert d.update(back(1, 10), 0, 2500) is None
+    assert d.update(move(5), 4, 4000) is None
 
 
 def test_one_unheard_line_is_not_a_skip():
@@ -124,9 +139,9 @@ def test_one_unheard_line_is_not_a_skip():
 def test_skip_into_song_alerts_but_catching_up_after_song_does_not():
     d = DeviationDetector()
     d.update(move(1), 0, 0)
-    alert = d.update(move(5, skipped=2, ctype="lyric"), 4, 1500, hold=True)   # 대사 두 줄을 건너뛰고 노래로
-    assert alert and alert.deviation_type == "skip"
-    d.update(move(6, ctype="lyric"), 5, 3000, hold=True)
+    assert d.update(move(5, skipped=2, ctype="lyric"), 4, 1500, hold=True) is None   # 대사 두 줄을 건너뛰고 노래로
+    alert = d.update(move(6, ctype="lyric"), 5, 3000, hold=True)                     # 다음 줄에서 확인
+    assert alert and alert.deviation_type == "skip" and alert.return_cue_id == 5
     assert d.update(move(10, skipped=3), 9, 4500) is None    # 노래에서 나올 때 따라잡는 이동은 누락이 아님
 
 
@@ -325,3 +340,30 @@ def test_line_overrun_off_in_song_and_by_default():
     off = DeviationDetector(overrun_rate=0.0)
     off.update(Step("move", plain, 90), 8, 0)
     assert all(off.update(stay(plain), 8, t * 1000) is None for t in range(1, 15))
+
+
+def test_unlike_lyrics_in_song_gives_soft_alert():
+    """노래 구간(추적기가 가사 줄)에서 가사와 안 비슷한 말이 3초 넘게 이어지면 약한 알림, 다음 줄로 가면 약한 복귀 알림.
+    가사와 비슷한 말은 노래로 보고, song_after_sec=0 이면 예전처럼 노래 중에는 알림을 보류한다."""
+    d = DeviationDetector()
+    assert d.update(miss(), 0, 0, hold=True) is None
+    assert d.update(miss(), 0, 2000, hold=True) is None     # 대사라면 2초에 알림이지만 노래 중은 아직
+    alert = d.update(miss(), 0, 3000, hold=True)
+    assert alert and alert.soft and alert.return_cue_id is None and alert.since == 0
+    ret = d.update(move(2), 1, 5000)
+    assert ret and ret.soft and ret.return_cue_id == 2
+    lyric = Cue(50, 50, "lyric", "", "x")
+    like = DeviationDetector()
+    assert all(like.update(Step("miss", CUE, 62, lyric), 0, t * 1000, hold=True) is None for t in range(8))
+    off = DeviationDetector(song_after_sec=0)
+    assert all(off.update(miss(), 0, t * 1000, hold=True) is None for t in range(8))
+
+
+def test_back_to_start_of_line_entered_midway_is_not_repeat():
+    """줄 중간으로 들어온 뒤(앞부분은 아직 안 들음) 짧은 말에 앞으로 뛰었다가 그 줄 처음으로 돌아오면 반복이 아님.
+    처음부터 들었던 줄로 돌아와 처음부터 다시 말하면 반복 (test_restarting_the_line_after_a_jump_is_repeat)."""
+    d = DeviationDetector()
+    d.update(move(1), 0, 0)
+    d.update(Step("move", Cue(2, 2, "dialogue", "", "x"), 90, head=13), 1, 1000)   # 2번 줄 중간으로 들어옴
+    d.update(move(5), 4, 2000)                                                     # 짧은 말에 3줄 앞으로
+    assert d.update(back(2, 0), 1, 3000) is None
