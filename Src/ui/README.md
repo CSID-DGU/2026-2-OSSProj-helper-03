@@ -45,6 +45,8 @@ ui/
     ├── protocol.ts        WebSocket 메시지 타입 (수행계획서 기준)
     ├── cues.ts            큐 데이터 타입, 큐 CSV와 자막 JSON 읽기
     ├── settings.ts        화면 기준값 (불확실 기준, 복귀 표시 시간 등)
+    ├── shortcuts.ts       단축키 공통 (글자 칸에서는 안 씀, 화면에 보이는 안내)
+    ├── subtitleText.ts    관객이 보는 자막 글자 형식 (대사 [화자], 가사 ♪, 음향은 주황)
     ├── useEngine.ts       엔진 연결 훅 (자동 재연결, 받은 메시지 → 화면 상태)
     ├── StartPanel.tsx     임시 시작 패널: 공연 이름, 큐 파일, 소리 입력 (준비 화면으로 교체 예정)
     ├── time.ts            경과 시간 표시 형식

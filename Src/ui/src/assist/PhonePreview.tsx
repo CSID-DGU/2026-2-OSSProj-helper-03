@@ -4,6 +4,7 @@
 // (잘못 보낸 줄을 바로 내리거나 비상일 때. 다음 송출부터 다시 보임).
 
 import type { Cue } from '../cues'
+import { subtitleText, subtitleTone } from '../subtitleText'
 
 interface Props {
   cue: Cue | undefined
@@ -15,18 +16,7 @@ interface Props {
   onClear?: () => void
 }
 
-/** 배리어프리 자막 형식: 대사는 [화자], 가사는 ♪로 감싼다. 음향 · 안내는 그대로 */
-function subtitle(cue: Cue): string {
-  if (cue.type === 'dialogue') return cue.speaker ? `[${cue.speaker}] ${cue.text}` : cue.text
-  if (cue.type === 'lyric') {
-    const body = cue.text.replace(/^♪\s*/, '').replace(/\s*♪$/, '')
-    return `♪ ${body} ♪`
-  }
-  return cue.text
-}
-
-/** 실제 관객 화면(11/13 현장 체험)처럼 대사 · 가사는 흰색, 상황 설명(음향)은 주황색 */
-const tone = (cue: Cue) => (cue.type === 'sound' ? 'phone-desc' : undefined)
+const tone = (cue: Cue) => (subtitleTone(cue) === 'desc' ? 'phone-desc' : undefined)
 
 export function PhonePreview({ cue, temp, cleared = false, onClear }: Props) {
   const off = cleared || (!temp && cue?.type === 'blackout')
@@ -52,7 +42,7 @@ export function PhonePreview({ cue, temp, cleared = false, onClear }: Props) {
           {off ? null : temp ? (
             <p className="phone-sub">{temp}</p>
           ) : (
-            <p className="phone-sub">{cue ? <span className={tone(cue)}>{subtitle(cue)}</span> : '…'}</p>
+            <p className="phone-sub">{cue ? <span className={tone(cue)}>{subtitleText(cue)}</span> : '…'}</p>
           )}
         </div>
       </div>
