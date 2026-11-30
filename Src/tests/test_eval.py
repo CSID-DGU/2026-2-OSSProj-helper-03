@@ -172,3 +172,20 @@ def test_script_insertion_variants(sample_cues):
             nxt = next(c.id for c in new[k + 3:] if c.type in ("dialogue", "lyric") and c.jamo)
             assert nxt == d["return_cue_id"]                         # 그다음 추적하는 줄이 B
             assert d["type"] == "skip" and d["start_sec"] == start[a] and d["end_sec"] == start[d["return_cue_id"]]
+
+
+def test_record_repeat_variants(sample_cues):
+    """녹음 되풀이 시험: A ~ B 앞 구간 기록을 B 시작 자리에 한 번 더 넣고 뒤 기록을 그만큼 미룬다. 정답은 반복, 복귀 큐 A."""
+    from eval.record_repeat import make_variants
+    lines = [c for c in sample_cues if c.type == "dialogue" and c.jamo]
+    labels = [(i * 3.0, c.id) for i, c in enumerate(lines)]
+    records = [{"chunk_start": i * 3.0, "chunk_end": i * 3.0 + 2.5, "text": c.text} for i, c in enumerate(lines)]
+    variants = make_variants(sample_cues, labels, records, lines=1, gap=5.0)
+    assert variants
+    for recs, truth in variants:
+        assert len(recs) == len(records) + len(truth)       # 1줄 되풀이 = 줄마다 기록 하나 더
+        first = min(truth, key=lambda d: d["start_sec"])
+        assert first["type"] == "repeat" and first["end_sec"] - first["start_sec"] == 3.0
+        a = first["return_cue_id"]
+        again = [r for r in recs if r["text"] == next(c.text for c in sample_cues if c.id == a)]
+        assert [r["chunk_start"] for r in again][1] == first["start_sec"]   # A 를 B 시작 자리에서 다시 말함

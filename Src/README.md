@@ -162,6 +162,12 @@ python -m eval.script_deletion ... --set near_score=55 --set keep_on_quiet=0 --s
 python -m eval.script_insertion --cues <큐.csv> --labels <라벨.txt> --run <인식결과.jsonl> --pool <다른 공연 큐.csv> --lines 2
 ```
 
+반복은 녹음 기록을 되풀이해 잰다 (`eval/record_repeat.py`). 배우가 대사 A를 말한 구간의 인식 기록을 다음 줄 B 시작 자리에 한 번 더 넣고 뒤 기록을 그만큼 미루면, B로 가기 전에 A로 돌아가 다시 말한 것이 된다. 노래는 후렴처럼 같은 줄을 되풀이하는 일이 흔해서 노래 구간 반복은 일부러 알리지 않는다 (노래 옆 숫자는 낮은 게 맞음).
+
+```bash
+python -m eval.record_repeat --cues <큐.csv> --labels <라벨.txt> --run <인식결과.jsonl> --lines 1
+```
+
 ## 테스트
 
 ```powershell
