@@ -95,6 +95,12 @@ export interface ScreenClear {
   type: 'screen.clear'
 }
 
+/** (추가) 오퍼레이터가 이탈 알림을 잘못된 알림으로 닫음. since = 그 알림의 since. 엔진은 이탈 판단을 다시 시작하고 회차 기록에 남긴다 */
+export interface DeviationDismiss {
+  type: 'deviation.dismiss'
+  since: number
+}
+
 /**
  * (추가) 엔진 → 관객 휴대폰 자막 화면 (/audience, 보기 전용). 오퍼레이터가 송출할 때마다 한 번, 붙자마자 지금 상태를 한 번.
  * kind: none(회차 시작, 자막 전) / line(자막 한 줄) / blank(화면 끔: 암전 줄, 관객 화면 비우기) / end(회차 끝)
@@ -119,6 +125,7 @@ export type ClientMessage =
   | PositionSet
   | CueSend
   | ScreenClear
+  | DeviationDismiss
 
 // ── 엔진 → 화면 ──────────────────────────────────────────
 

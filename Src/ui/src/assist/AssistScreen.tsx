@@ -53,10 +53,13 @@ interface Props {
   onSendCue: (cueId: number, auto: boolean) => void
   /** 관객 화면 비우기 (blackout 신호) */
   onClearScreen: () => void
+  /** 이탈 알림을 잘못된 알림으로 닫음 (since = 그 알림의 since) */
+  onDismissDeviation: (since: number) => void
 }
 
 export function AssistScreen(props: Props) {
-  const { showName, cues, input: inputMode, startedAt, engine, threshold, onEnd, onSay, onSendSubtitle, onJump, onSendCue, onClearScreen } = props
+  const { showName, cues, input: inputMode, startedAt, engine, threshold, onEnd, onSay, onSendSubtitle, onJump, onSendCue, onClearScreen, onDismissDeviation } =
+    props
   const now = useNow()
   const brightness = useBrightness()
   const [sent, setSent] = useState<SentSubtitle[]>([])
@@ -71,8 +74,15 @@ export function AssistScreen(props: Props) {
   /** 닫은 엔진 오류 (받은 시각). 같은 오류는 다시 띄우지 않는다 */
   const [dismissedErrorAt, setDismissedErrorAt] = useState<number | null>(null)
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
-  const { position, passedIds, deviation, deviationAt, deviationLog, recognitionLog, input, connection, lastMessageAt, error } =
-    engine
+  const { position, passedIds, deviationAt, deviationLog, recognitionLog, input, connection, lastMessageAt, error } = engine
+  // 오퍼레이터가 잘못된 알림으로 닫은 이탈 (since). 닫은 알림은 카드 · 깜빡임 · 자동 송출 멈춤에서 빼고, 복귀 알림도 숨긴다
+  const [dismissed, setDismissed] = useState<number[]>([])
+  const deviation = engine.deviation && dismissed.includes(engine.deviation.since) ? null : engine.deviation
+  const dismissDeviation = () => {
+    if (!deviation || deviation.return_cue_id !== null) return
+    setDismissed((list) => [...list, deviation.since])
+    onDismissDeviation(deviation.since)
+  }
   const shownError = error && error.at !== dismissedErrorAt ? error : null
 
   const stale = connection === 'open' && lastMessageAt !== null && now - lastMessageAt > STALE_MS
@@ -139,12 +149,19 @@ export function AssistScreen(props: Props) {
     setClearedAt(Date.now())
   }
 
-  // A = 자막 넘기기 자동 켜기/끄기, Esc = 자동 끄기 (자동이 잘못 갈 때 바로 멈춤)
+  // X = 이탈 알림 닫기 (단축키 처리는 최신 값으로)
+  const latestDismiss = useRef(dismissDeviation)
+  useEffect(() => {
+    latestDismiss.current = dismissDeviation
+  })
+
+  // A = 자막 넘기기 자동 켜기/끄기, Esc = 자동 끄기 (자동이 잘못 갈 때 바로 멈춤), X = 이탈 알림 닫기
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!shortcutEvent(e)) return
       if (e.code === 'KeyA') setMode((m) => (m === 'auto' ? 'manual' : 'auto'))
       else if (e.code === 'Escape') setMode('manual')
+      else if (e.code === 'KeyX') latestDismiss.current()
       else return
       e.preventDefault()
     }
@@ -262,6 +279,7 @@ export function AssistScreen(props: Props) {
             cueById={cueById}
             now={now}
             nextCue={devNextCue}
+            onDismiss={dismissDeviation}
           />
           <SendPanel
             cue={suggestId !== null ? cueById.get(suggestId) : undefined}
@@ -289,7 +307,7 @@ export function AssistScreen(props: Props) {
             cleared={cleared}
             onClear={clearScreen}
           />
-          <DeviationTimeline log={deviationLog} now={now} />
+          <DeviationTimeline log={deviationLog} now={now} dismissed={dismissed} />
         </div>
       </div>
 
