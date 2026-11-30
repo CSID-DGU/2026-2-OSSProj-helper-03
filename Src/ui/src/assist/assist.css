@@ -1144,3 +1144,27 @@ input.cue-jump:focus {
 input.cue-jump.cue-jump-miss {
   border-color: #c0504d;
 }
+
+/* 그다음 줄 미리 보기 (송출하지 않고 보기만) */
+.send-after {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid #383b46;
+}
+
+.send-after ol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.send-after-id {
+  font-variant-numeric: tabular-nums;
+}

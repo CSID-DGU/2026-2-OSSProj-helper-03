@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Cue } from '../cues'
 import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
-import { AUTO_SEND_MAX_STEP, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
+import { AUTO_SEND_MAX_STEP, NEXT_LINES_SHOWN, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import { shortcutEvent } from '../shortcuts'
 import type { EngineState } from '../useEngine'
 import { useBrightness } from '../useBrightness'
@@ -121,6 +121,8 @@ export function AssistScreen(props: Props) {
   const lastIndex = sentCue ? (indexById.get(sentCue.id) ?? -1) : -1
   const nextLine = cues[lastIndex + 1]
   const prevLine = lastIndex > 0 ? cues[lastIndex - 1] : undefined
+  // 그다음 줄들: 다음 줄(↓) 뒤로 몇 줄을 미리 보여 준다 (손 송출할 때 앞으로 올 줄을 보며 준비)
+  const afterLines = cues.slice(lastIndex + 2, lastIndex + 2 + NEXT_LINES_SHOWN)
 
   // A = 자막 넘기기 자동 켜기/끄기, Esc = 자동 끄기 (자동이 잘못 갈 때 바로 멈춤)
   useEffect(() => {
@@ -245,6 +247,7 @@ export function AssistScreen(props: Props) {
             sentIds={sentIds}
             deviating={deviating}
             next={nextLine}
+            after={afterLines}
             prev={prevLine}
             mode={mode}
             autoHold={auto.hold}

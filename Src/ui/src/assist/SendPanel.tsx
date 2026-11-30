@@ -30,6 +30,8 @@ interface Props {
   deviating: boolean
   /** ↓: 마지막으로 송출한 줄의 다음 줄 (아직 안 보냈으면 첫 줄) */
   next: Cue | undefined
+  /** 다음 줄 뒤로 미리 보여 주는 줄들 (송출하지 않고 보기만) */
+  after: Cue[]
   /** ↑: 마지막으로 송출한 줄의 앞 줄 */
   prev: Cue | undefined
   /** 자막 넘기기 수동 / 자동 */
@@ -42,7 +44,7 @@ interface Props {
 
 const KEY_TARGET = { Space: 'cue', ArrowDown: 'next', ArrowUp: 'prev' } as const
 
-export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, next, prev, mode, autoHold, onSend }: Props) {
+export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, next, after, prev, mode, autoHold, onSend }: Props) {
   // 단축키 처리는 최신 값으로 (매번 리스너를 다시 달지 않게)
   const latest = useRef({ cue, next, prev, onSend })
   useEffect(() => {
@@ -134,6 +136,19 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
           </button>
         </div>
       ))}
+
+      {next && after.length > 0 && (
+        <div className="send-after">
+          <span className="send-desc-label">그다음 (미리 보기, ↓ 를 누를 때마다 한 줄씩)</span>
+          <ol>
+            {after.map((c) => (
+              <li key={c.id}>
+                <span className="send-after-id">#{c.id}</span> {c.text}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {desc && (
         <div className="send-row send-desc">
