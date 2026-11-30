@@ -104,6 +104,9 @@
 - 대본에 없는 짧은 감탄사("뭐? 응. 뭐?", "응? 응?")가 안 맞는 말로 두 번 들려 애드리브 알림이 났다 (11/30 배포본 확인,
   1차 원본 30초). 안 맞는 말인데 서로 다른 글자가 filler_syl 개보다 적으면 들은 말로 세지 않는다. 늘린 시험에서는
   1차만 노래 옆 애드리브 · 누락 · 반복을 1건씩 덜 찾고 1차 반복 시험의 잘못된 알림 1건이 없어짐
+- short_skip 이 whisper(3초마다 결과)에서는 짧은 줄 몇 개를 한 조각에 지나가는 보통 이동까지 막아 1차 53.4 → 42.0% 로
+  떨어졌다. 마지막 확인 뒤 건너뛴 줄을 short_pace(5음절/초)로도 다 말할 수 없을 만큼 빨리 지나갈 때만 확인한다.
+  whisper 1차 53.4%, 2차 91.3%, chirp 기록은 거의 그대로 (자동 송출 틀린 줄 5.2 → 5.3%)
 """
 import inspect
 from bisect import bisect_right
@@ -161,7 +164,7 @@ class Aligner:
                  strong=85.0, strong_jamo=10, anchor="matched", widen=0, near_first=1,
                  scene_limit=1, lost_window=30, recent=3, heard_score=60.0, prefer_near=1,
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
-                 hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3):
+                 hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3, short_pace=5.0):
         self.items = [c for c in cues if c.type in track_types and c.jamo]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
@@ -199,6 +202,7 @@ class Aligner:
         self.echo_filter = int(echo_filter)       # 힌트를 통째로 베낀 결과(대본을 거슬러 가는 원문 이어 붙이기)는 버림
         self.filler_syl = int(filler_syl)         # 안 맞는 말인데 서로 다른 글자가 이보다 적으면("응? 응?") 감탄사로 보고 들은 말로 안 셈
         self.prefix_jamo = int(prefix_jamo)       # 짧은 조각이 다음 줄 첫머리와 같고 지금 줄 끝을 들었으면 바로 다음 줄로
+        self.short_pace = short_pace              # short_skip 은 건너뛴 줄을 이 빠르기(음절/초)로도 못 말할 만큼 빨리 지나갈 때만 (0 = 늘)
         self.short_skip = int(short_skip)         # 안 들린 줄을 건너뛰는 작은 이동인데 인식 글자가 이 자모 수보다 짧으면 한 번 더 확인
         self.chunk_start = 0.0           # 지금 보는 인식 결과의 조각 시작 시각
         self.seen: dict[int, tuple[float, float, int]] = {}   # 줄별 (처음 · 마지막으로 들은 조각의 끝 시각, 들은 가장 먼 자모 위치)
@@ -281,6 +285,14 @@ class Aligner:
             at = a + max(al.dest_start, end - 1)
         return bisect_right(self.starts, at) - 1, al.score, (a + start, a + max(start + 1, end))
 
+    def _sooner_than(self, idx: int, pace: float) -> bool:
+        """마지막 확인 뒤 지난 시간이, 지금 줄 다음 ~ idx 앞 줄을 pace(음절/초)로 말하는 시간보다 짧나 (pace 0 이면 늘 참)."""
+        if not pace:
+            return True
+        if self.at is None:
+            return False
+        return self.clock - self.at < (self.syl[idx] - self.syl[self.pos + 1]) / pace
+
     def _too_fast(self, idx: int) -> bool:
         """현재 위치 → idx 사이 대사를, 마지막 확인 뒤 지난 시간 동안 사람이 다 말할 수 없었나."""
         if not self.pace or self.at is None or idx <= self.pos + 1:
@@ -344,7 +356,8 @@ class Aligner:
         self.miss = 0
         d = idx - self.pos
         fast = self._too_fast(idx)
-        short = self.short_skip and d >= 2 and len(t) < self.short_skip and self._unheard_between(idx)
+        short = (self.short_skip and d >= 2 and len(t) < self.short_skip and self._unheard_between(idx)
+                 and self._sooner_than(idx, self.short_pace))
         if 0 <= d <= self.small_step and not short:   # 자연스러운 진행
             return self._move(idx, score, cand, span)
         # 큰 이동(뒤로 가거나 많이 건너뜀): 대기 후보와 같은 곳이거나 그 바로 뒤로 이어지면 인정.
