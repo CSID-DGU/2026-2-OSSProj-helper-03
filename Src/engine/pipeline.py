@@ -66,7 +66,7 @@ class Pipeline:
     def __init__(self, cues: list[Cue], audio: np.ndarray | FileSource | MicSource | TextSource, stt: STTEngine,
                  emit: Callable[[dict], None], *,
                  hints: bool = True, chunk_sec: float = 3.0, hop_sec: float | None = None,
-                 deviate_after: float = 3.0,
+                 deviate_after: float = 2.0,
                  speed: float = 1.0, song_segment: bool = True, stt_workers: int | None = None,
                  aligner_kw: dict | None = None, record: Callable[..., None] | None = None):
         self.aligner = Aligner(cues, **(aligner_kw or {}))

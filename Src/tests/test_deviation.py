@@ -76,7 +76,7 @@ def test_states():
 
 def test_silence_clears_suspicion():
     """말이 끊긴 사이는 이탈 시간에 넣지 않는다: 의심 → 4초 넘게 조용 → 입력 없음 → 다시 처음부터.
-    (keep_on_quiet 를 끈 예전 동작. 켜면 안 맞는 말 두 번 뒤 3초가 지났을 때 이탈: test_keep_on_quiet_counts_through_empty_results)"""
+    (keep_on_quiet 를 끈 예전 동작. 켜면 안 맞는 말 두 번 뒤 deviate_after 초가 지났을 때 이탈: test_keep_on_quiet_counts_through_empty_results)"""
     d = DeviationDetector(deviate_after_sec=3, silence_sec=4, keep_on_quiet=False)
     d.update(miss(), 0, 0)
     d.update(miss(), 0, 1000)
@@ -288,7 +288,7 @@ def test_repeat_while_staying_on_the_line():
 def test_keep_on_quiet_counts_through_empty_results():
     """안 맞는 말이 두 번 나온 뒤 빈 인식(음악, 쉼)이 끼어도, 4초 넘게 조용하지 않으면 3초가 지났을 때 이탈 (keep_on_quiet)."""
     for keep, expect in ((False, None), (True, "adlib")):
-        d = DeviationDetector(keep_on_quiet=keep)
+        d = DeviationDetector(deviate_after_sec=3, keep_on_quiet=keep)
         d.update(move(1), 1, 0)
         d.update(miss(), 1, 1000)
         d.update(miss(), 1, 2000)
