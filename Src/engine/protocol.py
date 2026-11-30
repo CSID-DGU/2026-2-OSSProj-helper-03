@@ -12,10 +12,14 @@ def position_update(cue_id: int, confidence: float, latency_ms: int, transcript:
     return msg
 
 
-def deviation_alert(deviation_type: str, since: int, return_cue_id: int | None) -> dict:
+def deviation_alert(deviation_type: str, since: int, return_cue_id: int | None, soft: bool = False) -> dict:
+    """soft = 약한 알림 (줄 길이 초과로만 의심). 화면은 빨간 알림 대신 '확인 필요'로 보여 줌. 약한 알림일 때만 soft 를 붙임."""
     assert deviation_type in ("skip", "repeat", "adlib")
-    return {"type": "deviation.alert", "deviation_type": deviation_type, "since": int(since),
-            "return_cue_id": None if return_cue_id is None else int(return_cue_id)}
+    msg = {"type": "deviation.alert", "deviation_type": deviation_type, "since": int(since),
+           "return_cue_id": None if return_cue_id is None else int(return_cue_id)}
+    if soft:
+        msg["soft"] = True
+    return msg
 
 
 def engine_error(message: str, during: str) -> dict:

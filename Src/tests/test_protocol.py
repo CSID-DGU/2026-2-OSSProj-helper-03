@@ -31,7 +31,9 @@ def test_position_update_fields():
 def test_deviation_alert_fields():
     msg = deviation_alert("skip", 1_700_000_000_000, None)
     assert same_fields(msg, "DeviationAlert")
-    assert msg["return_cue_id"] is None
+    assert msg["return_cue_id"] is None and "soft" not in msg        # 강한 알림은 soft 를 안 보냄
+    soft = deviation_alert("adlib", 1_700_000_000_000, None, soft=True)
+    assert same_fields(soft, "DeviationAlert") and soft["soft"] is True
 
 
 def test_input_status_fields():

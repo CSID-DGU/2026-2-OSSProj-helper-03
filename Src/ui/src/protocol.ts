@@ -151,6 +151,8 @@ export interface DeviationAlert {
   since: number
   /** 복귀한 큐. 아직 이탈 중이면 null */
   return_cue_id: number | null
+  /** (추가) 약한 알림: 지금 대사를 말할 시간보다 한참 오래 말이 이어져서 애드리브로 의심만 함. 화면은 '확인 필요'로 보여 줌 */
+  soft?: boolean
 }
 
 /** 입력 상태가 바뀔 때 */
