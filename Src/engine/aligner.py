@@ -127,6 +127,21 @@
 - 해 봤지만 뺀 것: 지금 줄에 머물 때도(앞 줄 + 지금 줄이 한 조각) 반복으로 보기 (1차 되풀이 +1건이지만 정답 밖 알림이 늘고
   whisper 예전 기록에 잘못된 반복 알림), 앞 줄로 돌아갈 후보가 strong 점수면 확인 한 번으로 (2차 16/23 이지만 저장 기록
   잘못된 알림 google +5 · whisper +13)
+13차 (힌트 베끼기로 노래 가사를 건너뛰어 앞서 가지 않게, 12/1):
+- chirp 가 노래를 잘 못 알아들으면 힌트에 든 짧은 다음 대사를 그대로 적어 낸다. 1차 노래 #43 을 부르는 중에 2줄 뒤 대사
+  "자, 해보자!"(#45) 원문만 나와 바로 #45 로 가서, 자막 자동 넘기기가 그 줄을 말하기 7.5초 전에 보냈다.
+  short_skip 은 건너뛰는 줄 중 대사만 봐서 가사 줄을 건너뛰는 이 이동을 못 막았다
+- copy_skip: 인식 글자가 2줄 넘게 앞 줄 하나의 원문뿐이고(그 줄 자모 copy_jamo 이하), 건너뛸 줄 중 최근 인식 글자로 못 들은
+  가사가 있으면 큰 이동처럼 한 번 더 확인한다. 건너뛸 줄이 대사뿐이면 보지 않는다 (whisper 가 대사 한 줄을 못 듣고 다음 줄을
+  제대로 들은 이동까지 막혀 1차 ±1큐가 최대 11점 떨어졌다). 긴 줄까지 보면 whisper 기록이 1 ~ 15점 떨어져서 짧은 줄만
+- 저장 기록으로 다시 돌린 결과: 정답 있는 네 녹음 ±1큐 · 도달 · 이탈 감지 · 잘못된 알림 그대로, 같은 큐 1차 53.3 → 55.8%,
+  1차 이탈 55.0 → 57.5%. 자동 넘기기는 #45 를 말하기 0.5초 전에 보냄 (전에는 7.5초 전). 저장 기록 155벌: chirp 54벌 ±1큐 평균
+  79.45 → 79.67%, 잘못된 알림 58건 그대로 (3건 늘고 3건 줄음), 그 밖(whisper 등) 101벌 40.35 → 40.34%, 127 → 124건.
+  대본 삭제 · 끼움 · 되풀이 시험 그대로
+- 해 봤지만 뺀 것: 너무 빠른 결과(힌트를 이어 붙여 베낌)에서 이미 지나온 줄 원문을 지우고 남은 글자를 쓰기. 2차 노래 189초에서
+  0.5초 빨라졌지만, 대사 끝에 힌트로 붙은 다음 줄로 미리 넘어가 chirp 기록 잘못된 알림 58 → 75건, ±1큐 79.45 → 79.07%.
+  노래에서 이미 끝까지 들은 지금 줄 원문이 다시 나오면 다음 줄로 한 칸 (베끼기를 버리기만 해서는 정답 라벨로 찾은 베끼기를
+  다 지워도 늦음이 안 줄어서 생각했지만, 줄 끝에서 미리 넘어가는 동작이라 6차와 어긋나 재지 않음)
 """
 import inspect
 from bisect import bisect_right
@@ -185,7 +200,7 @@ class Aligner:
                  scene_limit=1, lost_window=30, recent=3, heard_score=60.0, prefer_near=1,
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
                  hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3, short_pace=5.0,
-                 pending_results=6, reheard=12, reheard_gap=1.0, reheard_max_gap=1.2):
+                 pending_results=6, reheard=12, reheard_gap=1.0, reheard_max_gap=1.2, copy_skip=1, copy_jamo=12):
         self.items = [c for c in cues if c.type in track_types and c.jamo]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
@@ -227,6 +242,8 @@ class Aligner:
         self.prefix_jamo = int(prefix_jamo)       # 짧은 조각이 다음 줄 첫머리와 같고 지금 줄 끝을 들었으면 바로 다음 줄로
         self.short_pace = short_pace              # short_skip 은 건너뛴 줄을 이 빠르기(음절/초)로도 못 말할 만큼 빨리 지나갈 때만 (0 = 늘)
         self.short_skip = int(short_skip)         # 안 들린 줄을 건너뛰는 작은 이동인데 인식 글자가 이 자모 수보다 짧으면 한 번 더 확인
+        self.copy_skip = int(copy_skip)           # 인식 글자가 2줄 넘게 앞 짧은 줄 원문뿐이고 사이 가사를 못 들었으면 한 번 더 확인
+        self.copy_jamo = int(copy_jamo)           # copy_skip 을 이 자모 수 이하 줄에만 (0 = 길이 상관없이)
         self.reheard = int(reheard)       # 앞 줄 글자를 이만큼(자모) 넘게 '다시' 들으면 반복 (0 = 안 봄)
         self.reheard_gap = reheard_gap    # 다시 들은 글자는 이 조각 시작보다 이만큼(초) 넘게 먼저 끝난 조각에서 들었어야 함
         self.reheard_max_gap = reheard_max_gap   # 결과 간격 중앙값이 이보다 길면(whisper) 안 봄 (0 = 늘 봄)
@@ -391,7 +408,7 @@ class Aligner:
         d = idx - self.pos
         fast = self._too_fast(idx)
         short = (self.short_skip and d >= 2 and len(t) < self.short_skip and self._unheard_between(idx)
-                 and self._sooner_than(idx, self.short_pace))
+                 and self._sooner_than(idx, self.short_pace)) or self._hint_copy(t, idx, d)
         self._t = t
         if d < 0 and self._reheard(t, span):   # 앞 줄을 새 소리에서 다시 말함: 반복 (확인 한 번으로)
             return self._move(idx, score, cand, span, again=True)
@@ -417,6 +434,18 @@ class Aligner:
         tail = cur.jamo[-8:]
         return (nxt.jamo.startswith(t) and t not in cur.jamo[-len(t) - 8:] and bool(self.recent)
                 and fuzz.partial_ratio(tail, self.recent[-1]) >= 80)
+
+    def _hint_copy(self, t: str, idx: int, d: int) -> bool:
+        """인식 글자가 2줄 넘게 앞 줄(idx) 원문 하나뿐이고(다른 글자는 prefix_jamo 자모 이하), 건너뛸 줄 중 최근 인식 글자로
+        못 들은 가사가 있나 (copy_skip). 노래를 잘 못 알아들으면 힌트에 든 짧은 다음 대사를 그대로 적어 내서 앞서 갔다.
+        못 들은 사이 대사는 short_skip 이 빠르기까지 보고 판단한다."""
+        c = self.items[idx]
+        if (not self.copy_skip or d < 2 or c.jamo not in t or len(t) > len(c.jamo) + self.prefix_jamo
+                or (self.copy_jamo and len(c.jamo) > self.copy_jamo)):
+            return False
+        texts = list(self.recent)[:-1]       # 이번 글자는 빼고
+        return any(b.type == "lyric" and len(b.jamo) >= self.min_jamo and _covered(b.jamo, texts) < HEARD_PART
+                   for b in self.items[self.pos + 1:idx])
 
     def _unheard_between(self, idx: int) -> bool:
         """지금 줄과 idx 사이에 최근 인식 글자에 없는 대사가 있나 (그 줄들을 건너뛰게 됨)."""
