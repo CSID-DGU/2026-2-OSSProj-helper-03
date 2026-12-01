@@ -83,7 +83,7 @@ python -m engine.audio_input --test 3    # 3초 받아서 음량 표시 (소리�
 
 `HELPER_VAD=1`은 Silero VAD(faster-whisper에 들어 있는 ONNX 모델, torch 없이)로 조용하고 말소리도 없는 조각만 건너뛴다. 1차 데이터에서 Silero 기본 설정(문턱 0.5)으로 거르면 음악 위 대사 · 노래를 놓쳐 chirp ±1큐 정확도가 83% → 55%(가사 88% → 38%)로 떨어져서, 문턱을 0.1로 낮추고 −40dBFS보다 큰 조각은 그대로 보낸다 (정확도 그대로, 건너뜀 1~2%: 공연 시작 전 무음).
 
-whisper 안에도 같은 Silero VAD가 있다(`WHISPER_VAD`). 기본 설정으로 켜 두면 1차 원본 조각의 60%를 빈 결과로 버려서(±1큐 38.5%) 12/1부터 끈다. 끄면 노래에서 같은 구절을 되풀이해 적는 환각이 남아 반복 억제(`WHISPER_REP_PENALTY=1.3`, `WHISPER_NO_REPEAT=3`)를 같이 쓴다. whisper small, 3초를 3초마다 기준 1차 38.5 → 65.1%, 2차 41.7 → 89.1% (`개발/results/whisper_1201`).
+whisper 안에도 같은 Silero VAD가 있다(`WHISPER_VAD`). 기본 설정으로 켜 두면 1차 원본 조각의 60%를 빈 결과로 버려서(±1큐 38.5%) 12/1부터 끈다. 끄면 노래에서 같은 구절을 되풀이해 적는 환각이 남아 반복 억제(`WHISPER_REP_PENALTY=1.3`, `WHISPER_NO_REPEAT=3`)를 같이 쓴다. whisper small, 3초를 3초마다 기준 1차 38.5 → 65.1%, 2차(공식 대본, 영상 앞 5.9분) 70.9 → 79.9% (`개발/results/whisper_1201`, `개발/results/orot_1201`).
 
 ## 화면(protocol.ts)과 맞춘 방식 · 팀에서 정할 것
 
