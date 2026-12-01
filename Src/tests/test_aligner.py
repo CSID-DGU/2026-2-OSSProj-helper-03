@@ -551,3 +551,24 @@ def test_short_skip_check_only_when_lines_could_not_be_said_yet():
     step = slow.update("미치겠네", end=5.0)                            # 4초 지남: 두 줄을 말할 수 있었음
     assert step.status == "move" and slow.current.id == 4
 
+
+
+def test_saying_a_heard_line_again_in_new_sound_is_again_at_once():
+    """앞 줄을 새 소리(그 줄을 들은 조각이 끝나고 reheard_gap 초 넘게 지나 시작한 조각)에서 다시 말하면 확인 한 번으로
+    돌아가 반복 (12차, 공식 대본은 줄이 짧아 되풀이한 줄이 조각 하나에만 들어감). 겹치는 조각이 같은 소리를 다시
+    알아들은 것은 반복이 아님 (돌아갈 후보로만 남음)."""
+    cues = scene("오늘은 날씨가 참 맑구나", "시장에 가서 사과를 사 와", "버스는 몇 시에 오니")
+
+    def run(start, **kw):
+        al = Aligner(cues, **kw)
+        for k, text in enumerate(["오늘은 날씨가", "오늘은 날씨가 참 맑구나", "참 맑구나 시장에 가서"]):
+            al.update(text, 3.0 + k, 0.5 + k)                    # 2.5초 조각을 1초마다
+        assert al.current.id == 2
+        return al, al.update("오늘은 날씨가 참 맑구나", start + 2.5, start)
+
+    al, step = run(5.5)
+    assert step.status == "move" and step.again and al.current.id == 1
+    al, step = run(3.0)                                           # 앞 조각들과 소리가 겹침
+    assert step.status == "pending" and not step.again and al.current.id == 2
+    al, step = run(5.5, reheard=0)
+    assert step.status == "pending" and al.current.id == 2

@@ -111,6 +111,22 @@
   3초마다 결과라 9초에 결과가 3개뿐이어서 근처 대사를 far_lines 줄 넘게 들을 수 없었고, 한 번 위치를 잃으면 대사를
   제대로 알아들어도 따라잡지 못했다 (2차 공식 대본 삭제 버전: 237초부터 끝까지 한 줄에 머묾, 41.6%).
   최근 결과 간격의 중앙값 × pending_results(6)가 더 길면 그만큼 본다 (whisper 18초, chirp 는 그대로 9초)
+12차 (공식 대본의 한 줄 반복, 12/1):
+- 2차를 공식 대본(한 줄 = 큐, 줄이 짧음)으로 바꾸자 1줄 되풀이 시험 대사 장면이 10/23 으로 떨어졌다. 되풀이한 줄이 짧아
+  조각 하나에만 깨끗이 들어가서, 앞 줄로 돌아갈 후보가 한 번만 나오고 확인(confirm 2)을 못 채움
+- 대본 자모 위치마다 처음 들은 조각의 끝 시각(first_heard)을 적어 둔다. 이번 조각이 맞은 글자 중 지금 줄보다 앞 줄(들었던
+  대사)의 글자를, 이 조각이 시작하기 reheard_gap 초 넘게 전에 끝난 조각에서 이미 들었고 그 양이 reheard 자모 넘으면 배우가
+  그 말을 다시 한 것으로 보고 확인 한 번으로 돌아간다 (Step.again). 같은 소리를 겹치는 조각이 다시 알아들은 것은 조각 끝이
+  이 조각 시작보다 늦어서 안 세고, 조각 첫머리에서 바로 앞 낱말을 힌트대로 이어 적은 것은 reheard_gap 으로 거름.
+  반복을 확인하면 그 줄부터 처음 들은 시각을 지운다 (오퍼레이터 위치 맞추기도)
+- 지금 줄이 가사(노래 중 후렴이 앞 줄과 같음)거나, 결과가 reheard_max_gap 초보다 드물면(whisper 3초, 예전 1.5초 설정:
+  앞 조각 글자를 되풀이해 내놓는 일이 많음) 안 본다. 스트리밍 · 대사 입력(조각 시작 시각 없음)도 안 본다
+- 저장 기록으로 다시 돌린 결과: 1줄 되풀이 2차 대사 10/23 → 15/23 (정답 밖 알림 1 → 0), 2줄 되풀이 2차 15/17 → 16/17,
+  1차 노래 옆 0/1 → 1/1 (정답 밖 1 → 0). 이탈 없는 저장 기록 155벌 805분에서 이 규칙은 한 번도 안 걸려서 잘못된 알림 ·
+  ±1큐 그대로, 대본 삭제 · 끼움 시험과 이탈 녹음도 그대로
+- 해 봤지만 뺀 것: 지금 줄에 머물 때도(앞 줄 + 지금 줄이 한 조각) 반복으로 보기 (1차 되풀이 +1건이지만 정답 밖 알림이 늘고
+  whisper 예전 기록에 잘못된 반복 알림), 앞 줄로 돌아갈 후보가 strong 점수면 확인 한 번으로 (2차 16/23 이지만 저장 기록
+  잘못된 알림 google +5 · whisper +13)
 """
 import inspect
 from bisect import bisect_right
@@ -169,7 +185,7 @@ class Aligner:
                  scene_limit=1, lost_window=30, recent=3, heard_score=60.0, prefer_near=1,
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
                  hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3, short_pace=5.0,
-                 pending_results=6):
+                 pending_results=6, reheard=12, reheard_gap=1.0, reheard_max_gap=1.2):
         self.items = [c for c in cues if c.type in track_types and c.jamo]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
@@ -211,6 +227,12 @@ class Aligner:
         self.prefix_jamo = int(prefix_jamo)       # 짧은 조각이 다음 줄 첫머리와 같고 지금 줄 끝을 들었으면 바로 다음 줄로
         self.short_pace = short_pace              # short_skip 은 건너뛴 줄을 이 빠르기(음절/초)로도 못 말할 만큼 빨리 지나갈 때만 (0 = 늘)
         self.short_skip = int(short_skip)         # 안 들린 줄을 건너뛰는 작은 이동인데 인식 글자가 이 자모 수보다 짧으면 한 번 더 확인
+        self.reheard = int(reheard)       # 앞 줄 글자를 이만큼(자모) 넘게 '다시' 들으면 반복 (0 = 안 봄)
+        self.reheard_gap = reheard_gap    # 다시 들은 글자는 이 조각 시작보다 이만큼(초) 넘게 먼저 끝난 조각에서 들었어야 함
+        self.reheard_max_gap = reheard_max_gap   # 결과 간격 중앙값이 이보다 길면(whisper) 안 봄 (0 = 늘 봄)
+        self.first_heard = [float("inf")] * len(self.text)   # 대본 자모 위치마다 처음 들은 조각의 끝 시각
+        self.chunked = False             # 이번 결과에 조각 시작 시각이 있나 (스트리밍 · 대사 입력은 다시 들음을 안 봄)
+        self._t = ""                     # 지금 보는 인식 자모 (맞은 글자 위치를 적는 데 씀)
         self.chunk_start = 0.0           # 지금 보는 인식 결과의 조각 시작 시각
         self.seen: dict[int, tuple[float, float, int]] = {}   # 줄별 (처음 · 마지막으로 들은 조각의 끝 시각, 들은 가장 먼 자모 위치)
         self.check_end: tuple[int, float] | None = None  # 다음 조각으로 확인할 새 줄, 그 줄로 넘어간 조각의 끝 시각
@@ -253,6 +275,7 @@ class Aligner:
         self.gaps.clear()             # 오퍼레이터가 맞췄으므로 그 전 끊김으로 따라잡지 않음
         self.check_end, self.back_cands = None, []
         self.suspect.clear()          # 오퍼레이터가 맞춘 위치부터 새로 판단
+        self._forget_from(self.starts[idx])   # 맞춘 줄부터 다시 말하는 것은 반복이 아님
         return True
 
     def _lost_ranges(self, scene_limit: int, window: int) -> list[int]:
@@ -315,6 +338,7 @@ class Aligner:
         loud = 그 조각 소리가 컸나 (말소리 크기). 빈 결과가 인식 끊김인지 배우가 쉰 것인지 가르는 데 쓴다."""
         end = self.clock + 1.0 if end is None else end
         self.chunk_start = end if start is None else start
+        self.chunked = start is not None and start < end
         dt, self.clock = max(0.0, end - self.clock), end
         self.ends.append(end)
         if self.pending_sec:   # 오래된 큰 이동 후보는 버린다 (한참 뒤 엉뚱한 말 한 번으로 튀지 않게)
@@ -368,6 +392,9 @@ class Aligner:
         fast = self._too_fast(idx)
         short = (self.short_skip and d >= 2 and len(t) < self.short_skip and self._unheard_between(idx)
                  and self._sooner_than(idx, self.short_pace))
+        self._t = t
+        if d < 0 and self._reheard(t, span):   # 앞 줄을 새 소리에서 다시 말함: 반복 (확인 한 번으로)
+            return self._move(idx, score, cand, span, again=True)
         if 0 <= d <= self.small_step and not short:   # 자연스러운 진행
             return self._move(idx, score, cand, span)
         # 큰 이동(뒤로 가거나 많이 건너뜀): 대기 후보와 같은 곳이거나 그 바로 뒤로 이어지면 인정.
@@ -438,12 +465,18 @@ class Aligner:
         heard = [c for c in self.items[lo:idx + 2] if len(c.jamo) >= self.min_jamo and _covered(c.jamo, texts) >= HEARD_PART]
         return sum(len(c.jamo) for c in heard), len(heard)
 
-    def _move(self, idx: int, score: float, cand: Cue, span: tuple[int, int] | None = None) -> Step:
+    def _move(self, idx: int, score: float, cand: Cue, span: tuple[int, int] | None = None, again: bool = False) -> Step:
         prev, since = self.pos, self.at
-        again = (idx < prev and idx in self.heard) or self._repeat_confirmed(span, prev)
+        again = again or (idx < prev and idx in self.heard) or self._repeat_confirmed(span, prev)
         if again:
             self.back_cands = []
+            if span is not None:          # 되돌아간 줄부터 다시 처음 듣는 것으로
+                self._forget_from(self.starts[min(idx, bisect_right(self.starts, span[0]) - 1)])
         self._mark_seen(span, again)
+        if span is not None:
+            for s, e in self._blocks(self._t, span):
+                for i in range(s, e):
+                    self.first_heard[i] = min(self.first_heard[i], self.clock)
         if idx != prev:
             self.suspect.discard(idx)          # 다시 그 줄로 왔으면 새 근거로 다시 판단 (반복으로 되돌아온 줄 등)
         new_line = idx > prev and idx not in self.heard
@@ -552,6 +585,36 @@ class Aligner:
         head = span[0] - self.starts[prev]
         return (line == prev and c.type == "dialogue" and n >= RESTART_JAMO and head <= 0.25 * n
                 and span[1] - self.starts[prev] <= 0.7 * n and far >= 0.6 * n)
+
+    def _blocks(self, t: str, span: tuple[int, int]) -> list[tuple[int, int]]:
+        """맞은 구간 안에서 인식 글자와 실제로 같은(3자모 넘게 이어진) 부분의 대본 위치 [시작, 끝) 목록."""
+        a, b = span
+        return [(a + op.dest_start, a + op.dest_end) for op in Levenshtein.opcodes(t, self.text[a:b])
+                if op.tag == "equal" and op.dest_end - op.dest_start >= 3]
+
+    def _forget_from(self, at: int):
+        for i in range(at, len(self.text)):
+            self.first_heard[i] = float("inf")
+
+    def _reheard(self, t: str, span: tuple[int, int] | None) -> bool:
+        """이번 말이 지금 줄보다 앞 줄(들었던 대사)의 글자를 '다시' 했나 (reheard): 맞은 글자 중, 이 조각이 시작하기
+        reheard_gap 초 넘게 전에 끝난 조각에서 이미 들은 앞 줄 글자가 reheard 자모 넘음. 같은 소리를 겹치는 조각이 다시
+        알아들은 것은 조각 끝이 이 조각 시작보다 늦어서 안 셈. 노래 중이거나 결과가 드물면(whisper) 안 봄."""
+        if not self.reheard or not self.chunked or span is None or self.items[self.pos].type != "dialogue":
+            return False
+        if self.reheard_max_gap and len(self.ends) >= 3:
+            ends = list(self.ends)
+            gaps = sorted(b - a for a, b in zip(ends, ends[1:]) if b > a)
+            if gaps and gaps[len(gaps) // 2] > self.reheard_max_gap:
+                return False
+        n = 0
+        for s, e in self._blocks(t, span):
+            for i in range(s, e):
+                if self.first_heard[i] <= self.chunk_start - self.reheard_gap + 1e-6:
+                    k = bisect_right(self.starts, i) - 1
+                    if k < self.pos and k in self.heard and k not in self.suspect and self.items[k].type == "dialogue":
+                        n += 1
+        return n >= self.reheard
 
     def _mark_seen(self, span: tuple[int, int] | None, restart: bool):
         """맞은 구간이 걸친 줄마다 처음 · 마지막으로 들은 조각의 끝 시각과 가장 먼 위치를 적는다. 반복이면 그 줄부터 새로 센다."""
