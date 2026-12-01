@@ -338,6 +338,39 @@ def test_catches_up_after_recognition_gap():
     assert al.current.id == 1
 
 
+def test_pending_window_follows_result_interval():
+    """큰 이동 근거를 보는 시간: 결과가 1초마다(chirp) 오면 pending_sec(9초) 그대로, 3초마다(whisper)면 결과 6개 분량(18초)."""
+    _, cues = _long_line_cues()
+    for step, window in ((1.0, 9.0), (1.5, 9.0), (3.0, 18.0)):
+        al = Aligner(cues)
+        assert al.pending_window == 9.0            # 결과가 모이기 전에는 그대로
+        for k in range(1, 6):
+            al.update("", k * step)
+        assert al.pending_window == window, step
+    al = Aligner(cues, pending_results=0)
+    for k in range(1, 6):
+        al.update("", k * 3.0)
+    assert al.pending_window == 9.0
+
+
+def test_whisper_like_results_catch_up_after_losing_place():
+    """3초마다 결과가 오는 엔진(whisper)이 애드리브 뒤 위치를 잃었다가 먼 대사를 제대로 알아들으면 따라잡는다.
+    사이사이 엉뚱한 결과가 끼면 9초 안에는 근처 대사를 두 줄밖에 못 들어서, 예전에는 끝까지 머물렀다 (2차 이탈 237초 ~ 끝)."""
+    words, cues = _long_line_cues()
+    noise = "가나다라마바사 아자차카타파하"
+
+    def run(**kw):
+        al = Aligner(cues, **kw)
+        al.update(words[0], 3.0)
+        for t, said in ((6.0, noise), (9.0, noise), (12.0, words[5]), (15.0, noise), (18.0, words[6]),
+                        (21.0, noise), (24.0, words[7])):
+            al.update(said, t)
+        return al.current.id
+
+    assert run() == 8
+    assert run(pending_results=0) == 1
+
+
 def test_parse_settings():
     from engine.aligner import parse_settings
     assert parse_settings("") == {}
