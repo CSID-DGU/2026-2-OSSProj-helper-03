@@ -107,6 +107,10 @@
 - short_skip 이 whisper(3초마다 결과)에서는 짧은 줄 몇 개를 한 조각에 지나가는 보통 이동까지 막아 1차 53.4 → 42.0% 로
   떨어졌다. 마지막 확인 뒤 건너뛴 줄을 short_pace(5음절/초)로도 다 말할 수 없을 만큼 빨리 지나갈 때만 확인한다.
   whisper 1차 53.4%, 2차 91.3%, chirp 기록은 거의 그대로 (자동 송출 틀린 줄 5.2 → 5.3%)
+- 큰 이동 후보와 따라잡기 근거를 보는 시간 pending_sec(9초)는 결과가 1초마다 오는 chirp 에 맞춘 값이었다. whisper 는
+  3초마다 결과라 9초에 결과가 3개뿐이어서 근처 대사를 far_lines 줄 넘게 들을 수 없었고, 한 번 위치를 잃으면 대사를
+  제대로 알아들어도 따라잡지 못했다 (2차 공식 대본 삭제 버전: 237초부터 끝까지 한 줄에 머묾, 41.6%).
+  최근 결과 간격의 중앙값 × pending_results(6)가 더 길면 그만큼 본다 (whisper 18초, chirp 는 그대로 9초)
 """
 import inspect
 from bisect import bisect_right
@@ -164,7 +168,8 @@ class Aligner:
                  strong=85.0, strong_jamo=10, anchor="matched", widen=0, near_first=1,
                  scene_limit=1, lost_window=30, recent=3, heard_score=60.0, prefer_near=1,
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
-                 hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3, short_pace=5.0):
+                 hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3, short_pace=5.0,
+                 pending_results=6):
         self.items = [c for c in cues if c.type in track_types and c.jamo]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
@@ -188,6 +193,8 @@ class Aligner:
         self.heard: set[int] = set()  # 들었던 큐 (위치로 확인했거나, 지나칠 때 최근 인식 글자에 있던 것)
         self.prefer_near = int(prefer_near)
         self.pending_sec = pending_sec  # 큰 이동 후보는 이 시간(초) 안에 다시 나와야 인정 (0 = 끝없이 기다림)
+        self.pending_results = int(pending_results)  # 결과가 드물면 위 시간을 결과 이만큼 분량으로 늘림 (0 = 안 늘림)
+        self.ends: deque[float] = deque(maxlen=9)    # 최근 인식 결과의 소리 끝 시각 (결과 간격 재기)
         self.pace = pace                # 사람이 말할 수 있는 가장 빠른 속도 (음절/초). 0 = 안 봄
         self.far = int(far)             # 앞으로 이만큼 넘게 가는 이동은 따라잡기일 때만 (0 = 안 봄)
         self.far_jamo = far_jamo        # 따라잡기 근거: 후보 근처에서 들은 대사들의 자모 수 합
@@ -309,9 +316,12 @@ class Aligner:
         end = self.clock + 1.0 if end is None else end
         self.chunk_start = end if start is None else start
         dt, self.clock = max(0.0, end - self.clock), end
+        self.ends.append(end)
         if self.pending_sec:   # 오래된 큰 이동 후보는 버린다 (한참 뒤 엉뚱한 말 한 번으로 튀지 않게)
-            self.pending = [p for p in self.pending if end - p[1] <= self.pending_sec]
-            self.back_cands = [p for p in self.back_cands if end - p[1] <= self.pending_sec]
+            window = self.pending_window
+            self.pending = [p for p in self.pending if end - p[1] <= window]
+            self.back_cands = [p for p in self.back_cands if end - p[1] <= self.pending_sec]   # 반복 후보는 그대로 9초
+            # (같이 늘리면 whisper 가 한 줄에 오래 머물 때 오래된 후보로 잘못된 반복 알림이 났음)
         t = to_jamo(text)
         if self.echo_filter:
             t, dumped = self._strip_echo(t)
@@ -402,6 +412,15 @@ class Aligner:
         return self.quiet >= need
 
     @property
+    def pending_window(self) -> float:
+        """큰 이동 후보 · 따라잡기 근거를 보는 시간(초): pending_sec, 결과가 드물면(whisper 3초마다) 결과 pending_results 개 분량."""
+        if not self.pending_sec or not self.pending_results or len(self.ends) < 3:
+            return self.pending_sec
+        ends = list(self.ends)
+        gaps = sorted(b - a for a, b in zip(ends, ends[1:]) if b > a)
+        return max(self.pending_sec, self.pending_results * gaps[len(gaps) // 2]) if gaps else self.pending_sec
+
+    @property
     def quiet(self) -> float:
         """최근 quiet_sec 초 동안 인식 글자가 없던 시간 (초)."""
         return sum(dt for e, dt, _ in self.gaps if self.clock - e < self.quiet_sec)
@@ -414,7 +433,7 @@ class Aligner:
         """큰 이동 후보 근처(바로 앞 대사들 ~ 바로 다음)에서 최근 pending_sec 초 인식 글자로 들은 대사들의 (자모 수 합, 줄 수).
         한 줄이 조각(3초) 경계에 걸려 나뉘어 들려도(그 조각은 다른 곳에 맞거나 안 맞음) 맞은 부분을 합쳐 보고,
         같은 한마디를 여러 번 들어도 한 줄로만 센다."""
-        texts = self._texts(self.clock - self.pending_sec if self.pending_sec else -1.0)
+        texts = self._texts(self.clock - self.pending_window if self.pending_sec else -1.0)
         lo = max(self.pos + self.small_step + 1, idx - self.small_step)
         heard = [c for c in self.items[lo:idx + 2] if len(c.jamo) >= self.min_jamo and _covered(c.jamo, texts) >= HEARD_PART]
         return sum(len(c.jamo) for c in heard), len(heard)
