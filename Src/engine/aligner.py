@@ -670,15 +670,19 @@ def _covered(jamo: str, texts: list[str]) -> float:
     return len(hit) / len(jamo)
 
 
-def parse_settings(text: str) -> dict:
-    """'ahead=12, lost_window=20' → Aligner 설정 (.env 의 HELPER_ALIGN). 모르는 이름은 오류 (오타 방지)."""
-    defaults = {k: p.default for k, p in inspect.signature(Aligner.__init__).parameters.items()
+def parse_settings(text: str, cls: type | None = None) -> dict:
+    """'ahead=12, lost_window=20' → Aligner 설정 (.env 의 HELPER_ALIGN). cls 를 주면 그 클래스 설정
+    (DeviationDetector 면 HELPER_DETECT). 모르는 이름은 오류 (오타 방지). 참 · 거짓 설정은 1 / 0."""
+    cls = cls or Aligner
+    defaults = {k: p.default for k, p in inspect.signature(cls.__init__).parameters.items()
                 if p.default is not inspect.Parameter.empty and k not in ("track_types", "start_id")}
+    what, example = ("추적기", "HELPER_ALIGN=ahead=12,lost_window=20") if cls is Aligner else         ("이탈 감지 설정", "HELPER_DETECT=early_after_sec=0")
     out = {}
     for kv in filter(None, (s.strip() for s in text.split(","))):
         k, sep, v = (s.strip() for s in kv.partition("="))
         if not sep or k not in defaults:
-            raise ValueError(f"추적기 설정 '{kv}' 를 알 수 없음 (예: HELPER_ALIGN=ahead=12,lost_window=20)")
+            raise ValueError(f"{what} 설정 '{kv}' 를 알 수 없음 (예: {example})")
         d = defaults[k]
-        out[k] = v if isinstance(d, str) else int(float(v)) if isinstance(d, int) else float(v)
+        out[k] = (v if isinstance(d, str) else bool(int(float(v))) if isinstance(d, bool)
+                  else int(float(v)) if isinstance(d, int) else float(v))
     return out

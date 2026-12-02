@@ -348,3 +348,52 @@ def test_operator_dismiss_restarts_deviation_check(sample_cues, silence):
     pipe.stop()
     pipe.join(timeout=5)
     assert [kw["active"] for kind, kw in rows if kind == "dismiss"] == [True, False]
+
+
+def _early_soft(sample_cues, msgs, deviate_after=30.0):
+    """대사 입력으로 먼저 약한 알림까지만 (이탈 알림 기준은 길게)."""
+    from engine.audio_input import TextSource
+    from engine.pipeline import TypedInput
+
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    pipe = Pipeline(sample_cues, TextSource(), TypedInput(), msgs.append, deviate_after=deviate_after,
+                    detector_kw={"early_after_sec": 0.1})
+    pipe.say(lines[0].text)
+    pipe.say("아 오늘 비 진짜 많이 오네 여러분 우산 챙기셨어요")
+    time.sleep(0.15)
+    pipe.say("버스 정류장까지 뛰어오느라 숨이 다 차네요 정말로")
+    [start] = of(msgs, "deviation.alert")
+    assert start["return_cue_id"] is None and start.get("soft") and not pipe.detector.deviating
+    return pipe, lines, start
+
+
+def test_operator_jump_closes_early_soft_alert(sample_cues):
+    """먼저 보낸 약한 알림 중에 위치를 맞추면 그 since 로 약한 복귀를 보낸다 (화면 카드가 닫히고 자동 넘기기가 다시 돔)."""
+    msgs = []
+    pipe, lines, start = _early_soft(sample_cues, msgs)
+    assert pipe.jump_to(lines[5].id)
+    back = of(msgs, "deviation.alert")[-1]
+    assert back == {"type": "deviation.alert", "deviation_type": "adlib", "since": start["since"],
+                    "return_cue_id": lines[5].id, "soft": True}
+    assert pipe.detector.early_since is None
+
+
+def test_operator_dismiss_early_soft_alert(sample_cues):
+    """먼저 보낸 약한 알림을 닫으면 판단을 다시 시작한다. 이어지는 이탈은 새 since 로 알림 (화면은 닫은 since 를 숨김).
+    닫으면 '마지막으로 맞은 시각'도 지워서, 대본 줄이 다시 맞기 전에는 먼저 약한 알림 없이 이탈 알림 기준으로 알림."""
+    msgs = []
+    pipe, lines, start = _early_soft(sample_cues, msgs, deviate_after=0.3)
+    assert pipe.dismiss(start["since"]) is True
+    assert pipe.detector.early_since is None and pipe.detector.since is None
+    pipe.say("잠깐만 내가 무슨 말 하려고 했지 생각이 안 나네")
+    time.sleep(0.35)
+    pipe.say("아무튼 오늘 공연 와 주셔서 정말 고맙습니다 여러분")
+    again = of(msgs, "deviation.alert")[-1]
+    assert again["return_cue_id"] is None and again["since"] != start["since"] and not again.get("soft")
+
+
+def test_detector_settings_reach_pipeline(sample_cues, silence):
+    """HELPER_DETECT 설정이 감지기에 들어가고, deviate_after_sec 를 거기 적으면 DEVIATE_AFTER_SEC 보다 먼저."""
+    pipe = Pipeline(sample_cues, silence, FakeSTT([]), print, deviate_after=2.0,
+                    detector_kw={"early_after_sec": 0, "deviate_after_sec": 3.0})
+    assert pipe.detector.early_after_ms == 0 and pipe.detector.after_ms == 3000

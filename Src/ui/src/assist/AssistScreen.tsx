@@ -103,8 +103,10 @@ export function AssistScreen(props: Props) {
   // 곧 나올 짧은 줄: 지금 줄 바로 뒤의 짧은 대사들 (대본 목록에 '곧 나옴' 표시)
   const followers = useMemo(() => shortFollowers(cues, position?.cue_id ?? null), [cues, position?.cue_id])
 
+  // 복귀 큐를 추천 칸에 잠깐 고정. 약한 알림('확인 필요')의 복귀는 고정하지 않음: 짧은 애드리브 · 잘못된 약한 알림 뒤
+  // 엔진 위치가 이미 앞 줄로 가 있는데 복귀 큐에 10초 머물러 수동 송출이 지난 줄을 보낼 수 있었음
   const returnId =
-    deviation?.return_cue_id != null && deviationAt !== null && now - deviationAt < RETURN_HIGHLIGHT_MS
+    deviation?.return_cue_id != null && !deviation.soft && deviationAt !== null && now - deviationAt < RETURN_HIGHLIGHT_MS
       ? deviation.return_cue_id
       : null
 
@@ -299,8 +301,10 @@ export function AssistScreen(props: Props) {
           />
           <AdlibPanel
             deviationSince={deviating && deviation ? deviation.since : null}
+            deviationLog={deviationLog}
             recognitionLog={recognitionLog}
             sent={sent}
+            now={now}
             onSend={sendSubtitle}
           />
           <PhonePreview

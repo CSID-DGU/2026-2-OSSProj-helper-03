@@ -135,6 +135,13 @@ Google Cloud 명령 없이 GitHub 저장소만 연결해서 올립니다. 무료
 - 엔진 코드를 고쳤으면: `Src` 폴더에서 Cloud Run 3번 명령을 그대로 다시 실행합니다. 접속 코드를 바꿀 때도 `$CODE`만 바꿔서 같은 명령을 씁니다.
 - 화면 코드를 고쳤으면: `Src/ui` 폴더에서 Vercel 3번 명령을 그대로 다시 실행합니다.
 - 올리기 전에 저장소 main을 최신으로 받아 두고, 고친 내용은 PR로 합친 뒤에 올립니다.
+- 설정만 바꿀 때는 다시 빌드하지 않고 환경 변수만 바꿉니다 (다른 환경 변수는 그대로). 값에 쉼표가 있으면 `^@^`로 구분자를 바꿉니다. 예: 먼저 약한 알림('확인 필요')을 끄기
+
+   ```
+   gcloud run services update helper-engine --region asia-northeast3 --update-env-vars "^@^HELPER_DETECT=early_after_sec=0,slow_gap_sec=0"
+   ```
+
+   되돌릴 때는 `--remove-env-vars HELPER_DETECT`.
 
 ## 발표 날 항상 켜 두기
 

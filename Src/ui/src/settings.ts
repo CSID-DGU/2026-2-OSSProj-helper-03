@@ -6,6 +6,9 @@ export const DEFAULT_ALERT_THRESHOLD = 0.6
 /** 복귀 큐 번호를 크게 보여 주는 시간. 이 시간이 지나면 '최근 복귀' 한 줄로 줄어든다. */
 export const RETURN_HIGHLIGHT_MS = 10_000
 
+/** 애드리브 임시 자막 칸: 대본으로 돌아온 뒤에도 이 시간 동안은 열어 둔다 (짧은 애드리브는 알림이 뜨자마자 복귀함). */
+export const ADLIB_LINGER_MS = 15_000
+
 /** 연결은 살아 있는데 이 시간 동안 메시지가 없으면 '엔진 응답 없음'으로 표시한다. */
 export const STALE_MS = 5_000
 

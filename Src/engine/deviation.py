@@ -37,12 +37,18 @@
   노래 중에 약한 알림이 떠서 4초로 늘림 (노래 옆 24 → 23/40건)
 
 먼저 약한 알림 (12/2, 오퍼레이터가 애드리브를 놓치지 않게 해 달라고 함)
-- 대본과 안 맞는 말이 이탈 알림 기준(2초)보다 먼저 early_after 초(1초, 안 맞는 결과 두 번) 이어지면 약한 알림(soft,
+- 대본과 안 맞는 말이 이탈 알림 기준(2초)보다 먼저 early_after 초(0.8초, 안 맞는 결과 두 번) 이어지면 약한 알림(soft,
   화면 '확인 필요')을 먼저 보낸다. 계속 이어져 기준이 차면 같은 since 로 이탈 알림을 보내고(화면은 덮어씀), 그 전에
   대본으로 돌아오면 약한 복귀 알림. 이탈 알림의 시각 · 내용은 예전과 같아서 강한 알림이 늘지 않는다
 - 결과가 드물면(최근 결과 간격 중앙값 slow_gap 2초 이상, whisper 3초 조각을 3초마다) 결과 하나가 이미 3초 분량이라
   안 맞는 결과 한 번에 약한 알림. 예전에는 안 맞는 결과가 두 번(6초) 나와야 해서 한 줄짜리 애드리브는 거의 못 잡았음
 - 첫 줄을 맞추기 전, 노래 구간, 먼 줄 후보를 확인하는 중(pending)인 결과에서는 내지 않는다
+- early_after 는 처음 1초로 넣었다가 0.8초로 (12/2 밤): 결과가 1초마다라 두 번째 안 맞는 결과가 0.9몇 초 만에 오면
+  기준에 못 미쳐 한 박자 밀렸음 (힌트까지 지운 1차 실시간 기록에서 3.3초에 떴어야 할 알림이 5.1초 이탈 알림으로).
+  저장 기록 2차 1줄 알림까지 중앙 4.2 → 3.9초, 원래 기록 잘못된 약한 알림 320분에 +1건
+- 먼저 보낸 약한 알림 뒤 early_ttl(5초) 동안 안 맞는 말이 없으면 약한 복귀로 닫는다. 위치 맞추기 · 알림 닫기
+  (engine/pipeline.py jump_to, dismiss)도 먼저 보낸 약한 알림을 다룬다. 안 그러면 화면 카드와 자동 넘기기 멈춤이 남았음
+- 설정은 .env 의 HELPER_DETECT 로 덮어쓸 수 있다 (예: early_after_sec=0,slow_gap_sec=0 이면 12/2 전과 같음)
 - 12/2 대본 삭제 시험 (저장 기록, 1차 · 2차 공식 대본, 대사 1줄 / 이어진 2줄 지움, 찾음은 약한 알림 포함):
   chirp 2차 1줄 15 → 18/23, 2줄 20 → 22/22, 1차 2줄 6 → 8/8, 알림까지 중앙 약 1초 빨라짐 (4.8 → 4.2초)
   whisper 2차 1줄 3 → 15/23, 2줄 11 → 20/22, 1차 1줄 2 → 6/10, 2줄 5 → 7/8, 알림까지 중앙 5.9 → 4.2초
@@ -87,7 +93,8 @@ class DeviationDetector:
                  quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 70.0,
                  bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,
                  overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0, song_after_sec: float = 4.0,
-                 song_misses: int = 2, skip_confirm: bool = False, early_after_sec: float = 1.0, slow_gap_sec: float = 2.0):
+                 song_misses: int = 2, skip_confirm: bool = False, early_after_sec: float = 0.8, slow_gap_sec: float = 2.0,
+                 early_ttl_sec: float = 5.0):
         self.after_ms = int(deviate_after_sec * 1000)
         self.min_misses = min_misses
         self.skip_min = skip_min                 # 안 들린 대사를 이만큼 지나치면 누락 (0 = 누락 바로 알림 안 함)
@@ -110,6 +117,8 @@ class DeviationDetector:
         self.slow_gap_ms = int(slow_gap_sec * 1000)  # 결과 간격 중앙값이 이 이상이면(whisper 3초마다) 안 맞는 결과 한 번에 약한 알림 (0 = 안 씀)
         self.nows: deque[int] = deque(maxlen=9)  # 최근 갱신 시각 (결과 간격 재기)
         self.early_since: int | None = None      # 먼저 보낸 약한 알림의 since (이탈 알림으로 바뀌거나 복귀하면 None)
+        self.early_ttl_ms = int(early_ttl_sec * 1000)   # 먼저 보낸 약한 알림 뒤 안 맞는 말이 이만큼 없으면 약한 복귀로 닫음 (0 = 안 닫음)
+        self.early_last: int | None = None       # 먼저 보낸 약한 알림 뒤 마지막으로 안 맞는 말이 들린 시각
         self.state = "normal"
         self.since: int | None = None            # 처음 안 맞기 시작한 시각
         self.misses = 0
@@ -138,7 +147,12 @@ class DeviationDetector:
         self.jump = None
         self.line_idx, self.line_heard_ms, self.overrun_dev, self.song_dev = idx, 0, False, False
         self.pending_skip = None
-        self.early_since = None
+        self.early_since = self.early_last = None
+
+    @property
+    def soft_open(self) -> bool:
+        """지금 이탈이 약한 알림으로 시작해 아직 약한 채인가 (줄 길이 초과 · 노래 중). 위치 맞추기의 복귀 알림에 씀."""
+        return self.overrun_dev or self.song_dev
 
     def _set(self, state: str):
         if state != self.state:
@@ -162,6 +176,9 @@ class DeviationDetector:
             return self._matched(step, idx, now_ms, hold)
 
         if not step.heard:                      # 빈 결과 · 짧은 글자: 오래 이어지면 입력 없음
+            expired = self._expire_early(step, now_ms)
+            if expired:
+                return expired
             quiet_since = now_ms if self.last_heard is None else self.last_heard
             if self.silence_ms and now_ms - quiet_since >= self.silence_ms:
                 self._clear("no_input")
@@ -172,20 +189,34 @@ class DeviationDetector:
         self.last_heard = now_ms
         if self._song_like(step) or (hold and not self.song_after_ms):   # 노래: 안 맞아도 이탈 근거로 안 씀
             self._clear("song")
-            return None
+            return self._expire_early(step, now_ms)
         if self.deviating or self._near_miss(step):   # 인식이 조금 틀린 대사: 이탈 근거로 안 씀
-            return None
+            return None if self.deviating else self._expire_early(step, now_ms)
         if self.since is None:
             self.since = now_ms
         self.misses += 1
+        if self.early_since is not None:
+            self.early_last = now_ms
         self._set("searching" if step.status == "lost" else "suspect")
         if self._due(now_ms, hold):
             return self._start(hold)
         if self.early_since is None and self._early(step, now_ms, hold):
-            self.early_since = self.since
+            self.early_since, self.early_last = self.since, now_ms
             log.info("대본과 다른 말이 들림 (먼저 약한 알림, 이어지면 이탈 알림)")
             return Alert(START_TYPE, self.since, None, soft=True)
         return None
+
+    def _expire_early(self, step: Step, now_ms: int) -> Alert | None:
+        """먼저 보낸 약한 알림 뒤 early_ttl 동안 안 맞는 말이 없으면(조용해짐, 노래, 대본 비슷한 말) 약한 복귀로 닫는다.
+        안 닫으면 화면 카드가 떠 있고 자동 넘기기가 멈춘 채로 남았음."""
+        if (self.early_since is None or self.deviating or not self.early_ttl_ms or self.early_last is None
+                or now_ms - self.early_last < self.early_ttl_ms):
+            return None
+        alert = Alert("adlib", self.early_since, step.cue.id, soft=True)
+        self.early_since = self.early_last = None
+        self.since, self.misses = None, 0
+        log.info("먼저 보낸 약한 알림 뒤 안 맞는 말이 이어지지 않음: 약한 복귀로 닫음")
+        return alert
 
     def _due(self, now_ms: int, hold: bool) -> bool:
         """이탈로 볼 만큼 안 맞는 말이 이어졌나. 노래 구간이면 더 오래 (song_after), 더 여러 번 (song_misses)."""

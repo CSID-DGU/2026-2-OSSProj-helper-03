@@ -419,3 +419,46 @@ def test_slow_results_one_miss_gives_soft_alert():
     for t in (0, 3000, 6000):
         first.update(quiet(), 0, t)
     assert first.update(miss(), 0, 9000) is None
+
+
+def test_early_soft_alert_when_second_miss_comes_just_under_a_second():
+    """결과가 1초마다라도 처리 시각이 흔들려 두 번째 안 맞는 결과가 0.95초 만에 올 수 있다. 기준 0.8초면 그때 약한 알림
+    (1.0초였을 때는 한 박자 밀려 이탈 알림 때까지 아무것도 안 떴음)."""
+    d = DeviationDetector()
+    d.update(move(1), 1, 0)
+    d.update(miss(), 1, 1000)
+    soft = d.update(miss(), 1, 1950)
+    assert soft and soft.soft and soft.since == 1000 and soft.return_cue_id is None
+    old = DeviationDetector(early_after_sec=1.0)
+    old.update(move(1), 1, 0)
+    old.update(miss(), 1, 1000)
+    assert old.update(miss(), 1, 1950) is None
+
+
+def test_early_soft_alert_closes_after_quiet():
+    """먼저 보낸 약한 알림 뒤 5초(early_ttl) 동안 안 맞는 말이 없으면(조용해짐) 약한 복귀로 닫는다. 안 닫으면 화면 카드가
+    떠 있고 자동 넘기기가 멈춘 채로 남았음. early_ttl_sec=0 이면 안 닫음.
+    (keep_on_quiet 가 켜져 있으면 빈 결과가 이어질 때 2초에 이탈 알림으로 바뀜. 예전과 같은 동작이라 여기서는 끄고 만료만 봄)"""
+    for ttl, closes in ((5.0, True), (0.0, False)):
+        d = DeviationDetector(early_ttl_sec=ttl, silence_sec=0, keep_on_quiet=False)
+        d.update(move(1), 1, 0)
+        d.update(miss(), 1, 1000)
+        assert d.update(miss(), 1, 2000).soft
+        assert d.update(quiet(), 1, 5000) is None                # 3초: 아직
+        back = d.update(quiet(), 1, 7100)
+        if closes:
+            assert back and back.soft and back.since == 1000 and back.return_cue_id == CUE.id
+            assert d.early_since is None and d.update(quiet(), 1, 9000) is None
+        else:
+            assert back is None and d.early_since == 1000
+
+
+def test_detector_settings_from_env_text():
+    """HELPER_DETECT: 감지기 설정 덮어쓰기. 참 · 거짓은 1 / 0, 모르는 이름은 오류."""
+    from engine.aligner import parse_settings
+    kw = parse_settings("early_after_sec=0, keep_on_quiet=0, min_misses=3", DeviationDetector)
+    assert kw == {"early_after_sec": 0.0, "keep_on_quiet": False, "min_misses": 3}
+    d = DeviationDetector(**kw)
+    assert d.early_after_ms == 0 and d.keep_on_quiet is False and d.min_misses == 3
+    with pytest.raises(ValueError, match="HELPER_DETECT"):
+        parse_settings("early_after=0", DeviationDetector)
