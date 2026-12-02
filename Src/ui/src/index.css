@@ -153,3 +153,68 @@ button.link {
 .start .code-row label {
   flex: 1;
 }
+
+/* 관객 자막 화면 QR 창 (AudienceQr.tsx): 로비 화면에 띄우거나 이미지로 저장해 인쇄 */
+.qr-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.75);
+}
+
+.qr-card {
+  width: min(92vw, 560px);
+  max-height: 94vh;
+  overflow: auto;
+  padding: 20px 24px;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: center;
+}
+
+.qr-card h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+.qr-img {
+  display: block;
+  width: min(70vh, 100%);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.qr-wait {
+  padding: 40px 0;
+  color: var(--muted);
+}
+
+.qr-url {
+  margin: 12px 0 4px;
+  font-size: 15px;
+  word-break: break-all;
+}
+
+.qr-note {
+  margin: 4px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.qr-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+}
+
+.qr-save {
+  color: var(--text);
+  font-size: 13px;
+}

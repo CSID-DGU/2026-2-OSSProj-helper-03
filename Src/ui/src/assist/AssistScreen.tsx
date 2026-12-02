@@ -18,6 +18,7 @@ import { formatElapsed } from '../time'
 import { AdlibPanel, type SentSubtitle } from './AdlibPanel'
 import { AudioPlayer } from './AudioPlayer'
 import { BrightnessSlider, DimLayer } from './Brightness'
+import { AudienceQrButton } from '../AudienceQr'
 import { DeviationCard, type HoldReason } from './DeviationCard'
 import { DeviationTimeline } from './DeviationTimeline'
 import { EdgeFlash } from './EdgeFlash'
@@ -235,6 +236,7 @@ export function AssistScreen(props: Props) {
             자막 넘기기 {mode === 'auto' ? '자동' : '수동'}
           </button>
           <BrightnessSlider level={brightness.level} onChange={brightness.set} />
+          <AudienceQrButton />
           <button className="ghost small" onClick={onEnd}>
             회차 종료
           </button>
