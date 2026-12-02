@@ -81,8 +81,7 @@ def run(cues: list[Cue], labels, records, detector_kw: dict, gap: float = 25.0, 
         sweep_false += len(res["false"])
     alerts, _ = replay(cues, records, None, detector_kw)
     clean = score(alerts, [], cues)["false"]
-    soft_at = {round(t, 3) for t, a in alerts if a.soft}
-    clean_soft = sum(round(e["t0"], 3) in soft_at for e in clean)
+    clean_soft = sum(e["soft"] for e in clean)
     return {"found": dict(found), "delays": delays, "sweep_false": sweep_false,
             "clean_hard": len(clean) - clean_soft, "clean_soft": clean_soft}
 

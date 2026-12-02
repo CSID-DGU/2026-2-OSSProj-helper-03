@@ -62,11 +62,13 @@ def replay(cues, records, aligner_kw=None, detector_kw=None, song_hold=True):
 
 
 def events_of(alerts) -> list[dict]:
-    """since 가 같은 시작 · 복귀 알림을 한 건으로 묶는다."""
+    """since 가 같은 시작 · 복귀 알림을 한 건으로 묶는다. soft = 모두 약한 알림 (먼저 약한 알림을 냈다가 이탈 알림으로
+    바뀐 것은 강한 알림)."""
     ev: dict[int, dict] = {}
     for t, a in alerts:
-        e = ev.setdefault(a.since, {"t0": t, "t_ret": None, "type": a.deviation_type, "ret": None})
+        e = ev.setdefault(a.since, {"t0": t, "t_ret": None, "type": a.deviation_type, "ret": None, "soft": True})
         e["type"] = a.deviation_type
+        e["soft"] = e["soft"] and a.soft
         if a.return_cue_id is not None and e["t_ret"] is None:
             e["t_ret"], e["ret"] = t, a.return_cue_id
     return sorted(ev.values(), key=lambda e: e["t0"])

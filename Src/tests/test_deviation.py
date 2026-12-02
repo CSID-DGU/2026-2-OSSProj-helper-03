@@ -368,3 +368,54 @@ def test_back_to_start_of_line_entered_midway_is_not_repeat():
     d.update(Step("move", Cue(2, 2, "dialogue", "", "x"), 90, head=13), 1, 1000)   # 2번 줄 중간으로 들어옴
     d.update(move(5), 4, 2000)                                                     # 짧은 말에 3줄 앞으로
     assert d.update(back(2, 0), 1, 3000) is None
+
+
+def test_early_soft_alert_then_same_deviation_alert():
+    """결과가 1초마다(chirp): 안 맞는 말이 두 번, 1초 이어지면 먼저 약한 알림('확인 필요'), 2초가 되면 같은 since 로 이탈 알림.
+    이탈 알림의 시각과 내용은 먼저 약한 알림을 끈 것(early_after_sec=0, 예전)과 같다."""
+    got = {}
+    for early in (1.0, 0.0):
+        d = DeviationDetector(early_after_sec=early)
+        got[early] = [d.update(move(1), 1, 0)] + [d.update(miss(), 1, t) for t in (1000, 2000, 3000)]
+        back = d.update(move(2), 2, 4000)
+        assert back.deviation_type == "adlib" and back.return_cue_id == 2 and back.since == 1000 and not back.soft
+    soft = got[1.0][2]
+    assert soft and soft.soft and soft.return_cue_id is None and soft.since == 1000
+    assert got[0.0][2] is None
+    for alerts in got.values():
+        assert alerts[3] and not alerts[3].soft and alerts[3].since == 1000 and alerts[3].return_cue_id is None
+
+
+def test_early_soft_alert_returns_softly_when_short():
+    """짧은 애드리브: 먼저 약한 알림을 낸 뒤 이탈 알림 기준 전에 대본으로 돌아오면 약한 복귀 알림 (화면 기록은 '(확인)')."""
+    d = DeviationDetector()
+    d.update(move(1), 1, 0)
+    d.update(miss(), 1, 1000)
+    start = d.update(miss(), 1, 2000)
+    assert start.soft and start.return_cue_id is None and start.since == 1000
+    back = d.update(move(2), 2, 2500)
+    assert back.soft and back.deviation_type == "adlib" and back.return_cue_id == 2 and back.since == 1000
+    assert d.update(move(3), 3, 3500) is None
+
+
+def test_slow_results_one_miss_gives_soft_alert():
+    """결과가 3초마다(whisper 3초 조각): 결과 하나가 이미 3초 분량이라 대본과 안 맞는 결과 한 번에 약한 알림,
+    다음 결과도 안 맞으면 같은 since 로 이탈 알림. 첫 줄을 맞추기 전, 먼 줄 후보를 확인하는 중(pending)인 결과,
+    slow_gap_sec=0 이면 약한 알림 없음."""
+    d = DeviationDetector()
+    for k, t in enumerate((0, 3000, 6000)):
+        assert d.update(move(k + 1), k, t) is None
+    start = d.update(miss(), 2, 9000)
+    assert start and start.soft and start.since == 9000 and start.return_cue_id is None
+    hard = d.update(miss(), 2, 12000)
+    assert hard and not hard.soft and hard.since == 9000
+
+    for kw, step in (({}, Step("pending", CUE, 30)), ({"slow_gap_sec": 0}, miss())):
+        other = DeviationDetector(**kw)
+        for k, t in enumerate((0, 3000, 6000)):
+            other.update(move(k + 1), k, t)
+        assert other.update(step, 2, 9000) is None
+    first = DeviationDetector()
+    for t in (0, 3000, 6000):
+        first.update(quiet(), 0, t)
+    assert first.update(miss(), 0, 9000) is None

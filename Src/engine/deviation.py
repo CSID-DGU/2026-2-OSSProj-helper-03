@@ -36,11 +36,28 @@
   이탈 없는 원본 기록의 잘못된 알림은 늘지 않음. 처음 3초로 넣었다가 배포본 확인에서 가사가 엉뚱하게 인식된
   노래 중에 약한 알림이 떠서 4초로 늘림 (노래 옆 24 → 23/40건)
 
+먼저 약한 알림 (12/2, 오퍼레이터가 애드리브를 놓치지 않게 해 달라고 함)
+- 대본과 안 맞는 말이 이탈 알림 기준(2초)보다 먼저 early_after 초(1초, 안 맞는 결과 두 번) 이어지면 약한 알림(soft,
+  화면 '확인 필요')을 먼저 보낸다. 계속 이어져 기준이 차면 같은 since 로 이탈 알림을 보내고(화면은 덮어씀), 그 전에
+  대본으로 돌아오면 약한 복귀 알림. 이탈 알림의 시각 · 내용은 예전과 같아서 강한 알림이 늘지 않는다
+- 결과가 드물면(최근 결과 간격 중앙값 slow_gap 2초 이상, whisper 3초 조각을 3초마다) 결과 하나가 이미 3초 분량이라
+  안 맞는 결과 한 번에 약한 알림. 예전에는 안 맞는 결과가 두 번(6초) 나와야 해서 한 줄짜리 애드리브는 거의 못 잡았음
+- 첫 줄을 맞추기 전, 노래 구간, 먼 줄 후보를 확인하는 중(pending)인 결과에서는 내지 않는다
+- 12/2 대본 삭제 시험 (저장 기록, 1차 · 2차 공식 대본, 대사 1줄 / 이어진 2줄 지움, 찾음은 약한 알림 포함):
+  chirp 2차 1줄 15 → 18/23, 2줄 20 → 22/22, 1차 2줄 6 → 8/8, 알림까지 중앙 약 1초 빨라짐 (4.8 → 4.2초)
+  whisper 2차 1줄 3 → 15/23, 2줄 11 → 20/22, 1차 1줄 2 → 6/10, 2줄 5 → 7/8, 알림까지 중앙 5.9 → 4.2초
+  강한 알림은 찾음 · 잘못된 알림 모두 그대로. 약한 잘못된 알림은 저장 기록 전부에서 chirp 등 62벌(320분) 40 → 49건,
+  whisper 등 92벌(471분) 32 → 150건 (지금 whisper 설정 기록은 1차 3.5분 +1, 2차 5.9분 +1, 예전 2차 16.6분 +5)
+- 해 봤지만 뺀 것: 안 맞는 결과 한 번에 바로 이탈 알림 (whisper 강한 잘못된 알림 60 → 241건), chirp 이탈 기준 1초
+  (강한 잘못된 알림 48 → 57건), whisper 약한 알림을 마지막으로 맞은 지 결과 두 개 안으로 좁히기 (잘못된 약한 알림
+  150 → 134건이지만 2차 찾음도 1건씩 줄어 뺌)
+
 이탈이 시작될 때는 유형을 아직 모른다. 화면(protocol.ts)은 시작 알림에도 유형이 필요해서
 임시로 START_TYPE 을 보내고, 복귀 알림에 진짜 유형을 보낸다 (화면은 복귀 알림으로 덮어씀).
 → 화면에 '미정' 유형이 생기면 START_TYPE 만 바꾸면 된다.
 """
 import logging
+from collections import deque
 from dataclasses import dataclass
 
 from .aligner import Step
@@ -61,7 +78,7 @@ class Alert:
     deviation_type: str      # skip / repeat / adlib
     since: int               # 이탈 시작 시각 (epoch ms)
     return_cue_id: int | None
-    soft: bool = False       # 약한 알림 (줄 길이 초과로만 의심). 화면은 '확인 필요'로 보여 줌
+    soft: bool = False       # 약한 알림 (줄 길이 초과, 노래 중 다른 말, 먼저 약한 알림). 화면은 '확인 필요'로 보여 줌
 
 
 class DeviationDetector:
@@ -70,7 +87,7 @@ class DeviationDetector:
                  quiet_level: float = 0.1, song_score: float = 60.0, near_score: float = 70.0,
                  bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,
                  overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0, song_after_sec: float = 4.0,
-                 song_misses: int = 2, skip_confirm: bool = False):
+                 song_misses: int = 2, skip_confirm: bool = False, early_after_sec: float = 1.0, slow_gap_sec: float = 2.0):
         self.after_ms = int(deviate_after_sec * 1000)
         self.min_misses = min_misses
         self.skip_min = skip_min                 # 안 들린 대사를 이만큼 지나치면 누락 (0 = 누락 바로 알림 안 함)
@@ -89,6 +106,10 @@ class DeviationDetector:
         self.song_after_ms = int(song_after_sec * 1000)   # 노래 구간: 가사와 안 비슷한 말이 이만큼 이어지면 약한 알림 (0 = 안 씀)
         self.song_misses = song_misses
         self.skip_confirm = skip_confirm         # 누락 알림을 다음에 맞은 위치로 확인한 뒤 냄 (미리 뛰었다 돌아오면 취소)
+        self.early_after_ms = int(early_after_sec * 1000)  # 먼저 약한 알림: 안 맞는 말이 이만큼 이어지면 '확인 필요' (0 = 안 씀)
+        self.slow_gap_ms = int(slow_gap_sec * 1000)  # 결과 간격 중앙값이 이 이상이면(whisper 3초마다) 안 맞는 결과 한 번에 약한 알림 (0 = 안 씀)
+        self.nows: deque[int] = deque(maxlen=9)  # 최근 갱신 시각 (결과 간격 재기)
+        self.early_since: int | None = None      # 먼저 보낸 약한 알림의 since (이탈 알림으로 바뀌거나 복귀하면 None)
         self.state = "normal"
         self.since: int | None = None            # 처음 안 맞기 시작한 시각
         self.misses = 0
@@ -117,6 +138,7 @@ class DeviationDetector:
         self.jump = None
         self.line_idx, self.line_heard_ms, self.overrun_dev, self.song_dev = idx, 0, False, False
         self.pending_skip = None
+        self.early_since = None
 
     def _set(self, state: str):
         if state != self.state:
@@ -132,6 +154,7 @@ class DeviationDetector:
 
     def update(self, step: Step, idx: int, now_ms: int, hold: bool = False) -> Alert | None:
         """인식 결과 하나를 반영. idx = 이 단계 뒤 aligner.pos. hold = 노래 구간 등 알림 보류."""
+        self.nows.append(now_ms)
         overrun = self._overrun(step, idx, now_ms, hold)
         if overrun:
             return overrun
@@ -158,6 +181,10 @@ class DeviationDetector:
         self._set("searching" if step.status == "lost" else "suspect")
         if self._due(now_ms, hold):
             return self._start(hold)
+        if self.early_since is None and self._early(step, now_ms, hold):
+            self.early_since = self.since
+            log.info("대본과 다른 말이 들림 (먼저 약한 알림, 이어지면 이탈 알림)")
+            return Alert(START_TYPE, self.since, None, soft=True)
         return None
 
     def _due(self, now_ms: int, hold: bool) -> bool:
@@ -166,7 +193,30 @@ class DeviationDetector:
             return self.misses >= self.song_misses and now_ms - self.since >= self.song_after_ms
         return self.misses >= self.min_misses and now_ms - self.since >= self.after_ms
 
+    def _early(self, step: Step, now_ms: int, hold: bool) -> bool:
+        """먼저 약한 알림을 낼 만한가 (이탈 알림 기준보다 먼저). 대본대로 한 번이라도 맞은 뒤, 노래 구간 밖에서만.
+        결과가 1초마다면 안 맞는 말이 min_misses 번, early_after 초 이어질 때. 결과가 드물면(whisper 3초 조각을 3초마다)
+        결과 하나가 이미 간격만큼의 말이라 안 맞는 결과 한 번으로 (먼 줄 후보를 확인하는 중인 결과는 빼고)."""
+        if hold or self.last_match is None:
+            return False
+        gap = self._slow_gap()
+        if gap:
+            return step.status == "miss" and now_ms - self.since + gap >= self.after_ms
+        return (bool(self.early_after_ms) and self.misses >= self.min_misses
+                and now_ms - self.since >= self.early_after_ms)
+
+    def _slow_gap(self) -> int:
+        """최근 결과 간격 중앙값(ms)이 slow_gap 이상이면 그 값, 아니면 0."""
+        if not self.slow_gap_ms or len(self.nows) < 3:
+            return 0
+        ns = list(self.nows)
+        gaps = sorted(b - a for a, b in zip(ns, ns[1:]) if b > a)
+        g = gaps[len(gaps) // 2] if gaps else 0
+        return g if g >= self.slow_gap_ms else 0
+
     def _start(self, hold: bool) -> Alert:
+        if self.early_since is not None:        # 먼저 보낸 약한 알림을 이탈 알림으로 바꿈 (화면은 since 가 같은 알림을 덮어씀)
+            self.since, self.early_since = self.early_since, None
         self._set("deviating")
         self.pending_skip = None                # 확인 못 한 누락은 이탈 알림으로 대신함
         self.song_dev = hold                    # 노래 구간에서 시작한 이탈은 약한 알림 (복귀도 약한 알림)
@@ -190,6 +240,8 @@ class DeviationDetector:
             return None
         self.overrun_dev = True
         self.since = now_ms - (self.line_heard_ms - expected)
+        if self.early_since is not None:        # 먼저 보낸 약한 알림과 한 건으로
+            self.since, self.early_since = self.early_since, None
         self._set("deviating")
         log.info("줄 길이 초과: #%s 를 %.1f초 넘게 말하는 중 (약한 이탈 알림)", step.cue.id, self.line_heard_ms / 1000)
         return Alert(START_TYPE, self.since, None, soft=True)
@@ -231,7 +283,7 @@ class DeviationDetector:
         elif not self.last_lyric:
             # 노래 구간에서 나올 때는 추적기가 따라잡느라 크게 움직이므로 누락 · 반복으로 보지 않는다.
             # 대사에서 안 들린 대사를 건너뛰어 노래 첫 줄로 간 것은 누락으로 본다
-            since = next(t for t in (self.since, self.last_match, now_ms) if t is not None)
+            since = next(t for t in (self.early_since, self.since, self.last_match, now_ms) if t is not None)
             recent = self.last_match is not None and now_ms - self.last_match <= self.skip_recent_ms
             if skipped and recent and len(step.skipped) <= self.skip_max:
                 if self.skip_confirm:
@@ -256,6 +308,12 @@ class DeviationDetector:
                 log.info("확인된 누락 #%s 와 새 알림이 겹침: 새 알림만 보냄", pend.return_cue_id)
             else:
                 alert = pend
+        if self.early_since is not None:        # 먼저 보낸 약한 알림이 이탈 알림이 되기 전에 대본으로 돌아옴: 약한 복귀 알림
+            if alert is None:
+                alert = Alert("adlib", self.early_since, step.cue.id, soft=True)
+            elif alert.since != self.early_since:
+                alert = Alert(alert.deviation_type, self.early_since, alert.return_cue_id, alert.soft)
+            self.early_since = None
         if alert:
             log.info("이탈 %s: 복귀 #%s (%d큐 이동)", alert.deviation_type, alert.return_cue_id, d)
         self.since, self.misses, self.last_idx = None, 0, idx
