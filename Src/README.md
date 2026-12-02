@@ -156,7 +156,11 @@ python -m eval.deviation_eval ... --set deviate_after_sec=3 --aset heard_score=5
 ```bash
 python -m eval.script_deletion --cues <큐.csv> --labels <라벨.txt> --run <원래 대본으로 잰 인식결과.jsonl>
 python -m eval.script_deletion ... --set near_score=55 --set keep_on_quiet=0 --set overrun_rate=0   # 11/30 전 감지기
+python -m eval.script_deletion ... --lines 2 --aset copy_skip=0 --json out.json   # 이어진 대사 2줄 지움, 추적기 설정, 결과 파일
+python -m eval.script_deletion --truth <지운_truth.json> --run <실시간 결과.jsonl> --full-cues <원래 큐.csv> [--truth ... --run ...]   # 실시간 지움 기록 채점
 ```
+
+찾음은 알림 아무거나 / 강한 알림(soft 아님)으로 나눠 세고, 끝나기 전 찾음(첫 알림이 배우가 대본으로 돌아오기 전), since 오차(감지기가 잡은 시작 - 정답 시작), 복귀 지연, 지운 줄이 인식 글자로 적힌 비율(글자로 잡을 수 있는 상한), '인식된 말' 칸에 담긴 비율도 낸다. 실시간 채점은 정답 시작 때 추적 위치가 노래 줄 위였는지 대사 줄 위였는지로 나눈다.
 
 누락은 반대로 대본에 줄을 끼워 넣어 잰다 (`eval/script_insertion.py`). 이어지는 두 대사 A, B 사이에 다른 공연 대본의 대사를 끼우면, 배우가 그 줄을 말하지 않고 B로 간 것이 된다. 끼우는 줄은 7음절쯤 넘는 대사만 쓴다 (짧은 줄은 인식이 빈 사이에 말했을 수도 있어서 추적기가 누락 근거로 세지 않음).
 

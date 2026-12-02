@@ -41,8 +41,9 @@ def parse_kv(items: list[str]) -> dict:
     return out
 
 
-def replay(cues, records, aligner_kw=None, detector_kw=None, song_hold=True):
-    """파이프라인 _handle 과 같은 순서로 넣고 알림 [(시각초, Alert)] 과 상태 변화 [(시각초, 상태)] 를 돌려준다."""
+def replay(cues, records, aligner_kw=None, detector_kw=None, song_hold=True, positions: list | None = None):
+    """파이프라인 _handle 과 같은 순서로 넣고 알림 [(시각초, Alert)] 과 상태 변화 [(시각초, 상태)] 를 돌려준다.
+    positions 에 목록을 주면 추적 위치가 바뀔 때마다 (시각초, 큐) 를 채운다 (처음 위치 포함)."""
     al = Aligner(cues, **(aligner_kw or {}))
     det = DeviationDetector(**(detector_kw or {}))
     alerts, states, prev_raw = [], [], ""
@@ -52,6 +53,8 @@ def replay(cues, records, aligner_kw=None, detector_kw=None, song_hold=True):
         prev_raw = raw
         now = r["chunk_end"] + r.get("proc_sec", 0.0)
         step = al.update(text, r["chunk_end"], r["chunk_start"], r.get("loud"))
+        if positions is not None and (not positions or positions[-1][1].id != al.current.id):
+            positions.append((now, al.current))
         hold = song_hold and al.current.type == "lyric"
         alert = det.update(step, al.pos, int(now * 1000), hold=hold)
         if alert:
@@ -63,12 +66,16 @@ def replay(cues, records, aligner_kw=None, detector_kw=None, song_hold=True):
 
 def events_of(alerts) -> list[dict]:
     """since 가 같은 시작 · 복귀 알림을 한 건으로 묶는다. soft = 모두 약한 알림 (먼저 약한 알림을 냈다가 이탈 알림으로
-    바뀐 것은 강한 알림)."""
+    바뀐 것은 강한 알림). t_hard = 강한 알림(시작이든 복귀든 soft 가 아닌 것)이 처음 온 시각, 없으면 None.
+    since = 감지기가 잡은 이탈 시작 (초, 알림 시계와 같은 기준)."""
     ev: dict[int, dict] = {}
     for t, a in alerts:
-        e = ev.setdefault(a.since, {"t0": t, "t_ret": None, "type": a.deviation_type, "ret": None, "soft": True})
+        e = ev.setdefault(a.since, {"t0": t, "t_ret": None, "type": a.deviation_type, "ret": None, "soft": True,
+                                    "t_hard": None, "since": a.since / 1000})
         e["type"] = a.deviation_type
         e["soft"] = e["soft"] and a.soft
+        if not a.soft and e["t_hard"] is None:
+            e["t_hard"] = t
         if a.return_cue_id is not None and e["t_ret"] is None:
             e["t_ret"], e["ret"] = t, a.return_cue_id
     return sorted(ev.values(), key=lambda e: e["t0"])
@@ -93,7 +100,10 @@ def score(alerts, truth: list[dict], cues, tol: float = 10.0, labels=None) -> di
         if hit is not None:
             used.add(hit)
             e = events[hit]
+            hard = e["t_hard"] is not None and e["t_hard"] <= d["end_sec"] + tol
             row.update(delay=e["t0"] - d["start_sec"], type_ok=e["type"] == d["type"], got_type=e["type"],
+                       hard=hard, hard_delay=e["t_hard"] - d["start_sec"] if hard else None,
+                       before_end=e["t0"] <= d["end_sec"], since_err=e["since"] - d["start_sec"], t_ret=e["t_ret"],
                        ret=e["ret"], ret_time=None if e["t_ret"] is None else e["t_ret"] - d["end_sec"],
                        ret_ok=e["ret"] is not None and (near(e["ret"], d["return_cue_id"])
                                                         or near(e["ret"], acting(e["t_ret"]))))
