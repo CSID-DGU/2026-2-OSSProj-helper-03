@@ -6,6 +6,7 @@
 import { useState } from 'react'
 import sampleCsv from '../mock/sample_cues.csv?raw'
 import { parseCueFile, type Cue } from './cues'
+import { AudienceQrButton } from './AudienceQr'
 import { AVAILABLE_INPUTS, INPUT_OPTIONS, type InputChoice } from './inputs'
 import { ENGINE_URL, NEED_CODE, type Connection } from './useEngine'
 
@@ -110,6 +111,9 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
       <h1>회차 시작</h1>
       <p className="muted">
         엔진 {ENGINE_URL} · <span className={`conn conn-${connection}`}>{CONNECTION_LABEL[connection]}</span>
+      </p>
+      <p className="muted small">
+        관객은 휴대폰으로 QR 을 찍어 자막을 봅니다 (공연 전 로비 화면 · 인쇄용) <AudienceQrButton />
       </p>
 
       {showCode && (
