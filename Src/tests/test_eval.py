@@ -189,3 +189,67 @@ def test_record_repeat_variants(sample_cues):
         a = first["return_cue_id"]
         again = [r for r in recs if r["text"] == next(c.text for c in sample_cues if c.id == a)]
         assert [r["chunk_start"] for r in again][1] == first["start_sec"]   # A 를 B 시작 자리에서 다시 말함
+
+
+def test_script_deletion_two_lines(sample_cues):
+    """이어진 대사 2줄 지움: 정답은 첫 지운 줄 시작 ~ 다음 남은 줄 시작, 노래 옆은 지운 묶음 앞뒤 줄로 판단."""
+    from eval.script_deletion import make_variants
+    labels = [(i * 3.0, c.id) for i, c in enumerate(sample_cues)]
+    start = {cid: t for t, cid in labels}
+    ids = [c.id for c in sample_cues]
+    kinds = {c.id: c.type for c in sample_cues}
+    tracked = [c.id for c in sample_cues if c.type in ("dialogue", "lyric") and c.jamo]
+    variants = make_variants(sample_cues, labels, gap=5.0, min_sec=1.0, lines=2)
+    assert variants
+    rows = [d for _, truth in variants for d in truth]
+    for deleted, truth in variants:
+        for d in truth:
+            a, b = d["deleted"]
+            assert {a, b} <= deleted and kinds[a] == kinds[b] == "dialogue"
+            assert tracked.index(b) == tracked.index(a) + 1                 # 이어진 두 줄
+            assert d["return_cue_id"] == tracked[tracked.index(b) + 1]       # 그다음 추적하는 줄로 복귀
+            assert d["start_sec"] == start[a] and d["end_sec"] == start[d["return_cue_id"]]
+            near = [ids[k] for k in (ids.index(a) - 1, ids.index(b) + 1) if 0 <= k < len(ids)]
+            assert d["song"] == any(kinds[x] == "lyric" for x in near)
+    assert any(d["song"] for d in rows) and not all(d["song"] for d in rows)
+
+
+def test_events_hard_alert_and_before_end(sample_cues):
+    """since 가 같은 알림 묶음에서 강한 알림(soft 아닌 것, 복귀 알림 포함)이 처음 온 시각과, 정답 끝 전에 찾았는지."""
+    from engine.deviation import Alert
+    from eval.deviation_eval import events_of, score
+    alerts = [(1.0, Alert("adlib", 500, None, soft=True)), (3.0, Alert("adlib", 500, None)), (5.0, Alert("adlib", 500, 107, soft=True)),
+              (21.0, Alert("adlib", 20000, None, soft=True)), (26.0, Alert("adlib", 20000, 109)),
+              (41.0, Alert("adlib", 40000, None, soft=True))]
+    ev = events_of(alerts)
+    assert [e["t_hard"] for e in ev] == [3.0, 26.0, None]
+    assert [e["soft"] for e in ev] == [False, False, True] and ev[0]["since"] == 0.5
+    truth = [{"type": "adlib", "start_sec": 0.0, "end_sec": 4.0, "return_cue_id": 107},
+             {"type": "adlib", "start_sec": 19.0, "end_sec": 20.0, "return_cue_id": 109},
+             {"type": "adlib", "start_sec": 39.0, "end_sec": 45.0, "return_cue_id": 111}]
+    rows = score(alerts, truth, sample_cues)["rows"]
+    assert all(r["found"] for r in rows)
+    assert [r["hard"] for r in rows] == [True, True, False] and rows[0]["hard_delay"] == 3.0
+    assert [r["before_end"] for r in rows] == [True, False, True]
+    assert rows[0]["since_err"] == 0.5 and rows[0]["ret_time"] == 1.0
+
+
+def test_script_deletion_written_and_caught(sample_cues):
+    """지운 줄이 인식 글자로 적힌 비율 (정답 구간과 겹치는 조각)과 '인식된 말' 칸에 담긴 비율 (since ~ 복귀 알림에 받은 조각)."""
+    from engine.deviation import Alert
+    from eval.script_deletion import rate
+    lines = {c.id: c for c in sample_cues}
+    gone = [105, 106]
+    records = [{"chunk_start": 0.0, "chunk_end": 2.5, "text": lines[105].text, "proc_sec": 1.0},
+               {"chunk_start": 2.5, "chunk_end": 5.0, "text": lines[106].text, "proc_sec": 1.0},
+               {"chunk_start": 5.0, "chunk_end": 7.5, "text": lines[107].text, "proc_sec": 1.0},
+               {"chunk_start": 30.0, "chunk_end": 32.5, "text": "전혀 상관없는 말을 길게 합니다", "proc_sec": 1.0}]
+    truth = [{"id": "#105", "type": "adlib", "start_sec": 0.0, "end_sec": 5.5, "return_cue_id": 107, "deleted": gone},
+             {"id": "#112", "type": "adlib", "start_sec": 30.0, "end_sec": 33.0, "return_cue_id": 113, "deleted": [112]}]
+    alerts = [(2.0, Alert("adlib", 1000, None)), (7.0, Alert("adlib", 1000, 107))]
+    jamo = lambda d: "".join(lines[x].jamo for x in d["deleted"])  # noqa: E731
+    first, second = rate(alerts, truth, sample_cues, records, jamo)["rows"]
+    assert first["found"] and first["before_end"] and first["hard"]
+    assert first["written"] == 1.0
+    assert first["caught"] == 1.0          # 1 ~ 7초에 받은 조각 (3.5초, 6초) 에 두 줄이 다 있음
+    assert not second["found"] and second["written"] < 0.3 and second["caught"] is None

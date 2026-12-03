@@ -883,6 +883,35 @@ button.send-desc-button {
   border-radius: 4px;
 }
 
+/* 복귀한 뒤 잠깐 열어 둘 때 (이탈 중 배지와 구분) */
+.adlib-ended {
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  border: 1px solid #4a4e5c;
+  border-radius: 4px;
+}
+
+/* ①을 고정한 뒤 새로 들린 말 (입력창 글자는 그대로 두고 따로 보여 줌) */
+.adlib-incoming {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  font-size: 13px;
+  border: 1px dashed #4a4e5c;
+  border-radius: 6px;
+}
+
+.adlib-incoming-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .adlib-cols {
   display: flex;
   flex-direction: column;

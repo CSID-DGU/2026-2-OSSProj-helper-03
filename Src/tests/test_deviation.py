@@ -368,3 +368,184 @@ def test_back_to_start_of_line_entered_midway_is_not_repeat():
     d.update(Step("move", Cue(2, 2, "dialogue", "", "x"), 90, head=13), 1, 1000)   # 2번 줄 중간으로 들어옴
     d.update(move(5), 4, 2000)                                                     # 짧은 말에 3줄 앞으로
     assert d.update(back(2, 0), 1, 3000) is None
+
+
+def test_early_soft_alert_then_same_deviation_alert():
+    """결과가 1초마다(chirp): 안 맞는 말이 두 번, 1초 이어지면 먼저 약한 알림('확인 필요'), 2초가 되면 같은 since 로 이탈 알림.
+    이탈 알림의 시각과 내용은 먼저 약한 알림을 끈 것(early_after_sec=0, 예전)과 같다."""
+    got = {}
+    for early in (1.0, 0.0):
+        d = DeviationDetector(early_after_sec=early)
+        got[early] = [d.update(move(1), 1, 0)] + [d.update(miss(), 1, t) for t in (1000, 2000, 3000)]
+        back = d.update(move(2), 2, 4000)
+        assert back.deviation_type == "adlib" and back.return_cue_id == 2 and back.since == 1000 and not back.soft
+    soft = got[1.0][2]
+    assert soft and soft.soft and soft.return_cue_id is None and soft.since == 1000
+    assert got[0.0][2] is None
+    for alerts in got.values():
+        assert alerts[3] and not alerts[3].soft and alerts[3].since == 1000 and alerts[3].return_cue_id is None
+
+
+def test_early_soft_alert_returns_softly_when_short():
+    """짧은 애드리브: 먼저 약한 알림을 낸 뒤 이탈 알림 기준 전에 대본으로 돌아오면 약한 복귀 알림 (화면 기록은 '(확인)')."""
+    d = DeviationDetector()
+    d.update(move(1), 1, 0)
+    d.update(miss(), 1, 1000)
+    start = d.update(miss(), 1, 2000)
+    assert start.soft and start.return_cue_id is None and start.since == 1000
+    back = d.update(move(2), 2, 2500)
+    assert back.soft and back.deviation_type == "adlib" and back.return_cue_id == 2 and back.since == 1000
+    assert d.update(move(3), 3, 3500) is None
+
+
+def test_slow_results_one_miss_gives_soft_alert():
+    """결과가 3초마다(whisper 3초 조각): 결과 하나가 이미 3초 분량이라 대본과 안 맞는 결과 한 번에 약한 알림,
+    다음 결과도 안 맞으면 같은 since 로 이탈 알림. 첫 줄을 맞추기 전, 먼 줄 후보를 확인하는 중(pending)인 결과,
+    slow_gap_sec=0 이면 약한 알림 없음."""
+    d = DeviationDetector()
+    for k, t in enumerate((0, 3000, 6000)):
+        assert d.update(move(k + 1), k, t) is None
+    start = d.update(miss(), 2, 9000)
+    assert start and start.soft and start.since == 9000 and start.return_cue_id is None
+    hard = d.update(miss(), 2, 12000)
+    assert hard and not hard.soft and hard.since == 9000
+
+    for kw, step in (({}, Step("pending", CUE, 30)), ({"slow_gap_sec": 0}, miss())):
+        other = DeviationDetector(**kw)
+        for k, t in enumerate((0, 3000, 6000)):
+            other.update(move(k + 1), k, t)
+        assert other.update(step, 2, 9000) is None
+    first = DeviationDetector()
+    for t in (0, 3000, 6000):
+        first.update(quiet(), 0, t)
+    assert first.update(miss(), 0, 9000) is None
+
+
+def test_early_soft_alert_when_second_miss_comes_just_under_a_second():
+    """결과가 1초마다라도 처리 시각이 흔들려 두 번째 안 맞는 결과가 0.95초 만에 올 수 있다. 기준 0.8초면 그때 약한 알림
+    (1.0초였을 때는 한 박자 밀려 이탈 알림 때까지 아무것도 안 떴음)."""
+    d = DeviationDetector()
+    d.update(move(1), 1, 0)
+    d.update(miss(), 1, 1000)
+    soft = d.update(miss(), 1, 1950)
+    assert soft and soft.soft and soft.since == 1000 and soft.return_cue_id is None
+    old = DeviationDetector(early_after_sec=1.0)
+    old.update(move(1), 1, 0)
+    old.update(miss(), 1, 1000)
+    assert old.update(miss(), 1, 1950) is None
+
+
+def test_early_soft_alert_closes_after_quiet():
+    """먼저 보낸 약한 알림 뒤 5초(early_ttl) 동안 안 맞는 말이 없으면(조용해짐) 약한 복귀로 닫는다. 안 닫으면 화면 카드가
+    떠 있고 자동 넘기기가 멈춘 채로 남았음. early_ttl_sec=0 이면 안 닫음.
+    (keep_on_quiet 가 켜져 있으면 빈 결과가 이어질 때 2초에 이탈 알림으로 바뀜. 예전과 같은 동작이라 여기서는 끄고 만료만 봄)"""
+    for ttl, closes in ((5.0, True), (0.0, False)):
+        d = DeviationDetector(early_ttl_sec=ttl, silence_sec=0, keep_on_quiet=False)
+        d.update(move(1), 1, 0)
+        d.update(miss(), 1, 1000)
+        assert d.update(miss(), 1, 2000).soft
+        assert d.update(quiet(), 1, 5000) is None                # 3초: 아직
+        back = d.update(quiet(), 1, 7100)
+        if closes:
+            assert back and back.soft and back.since == 1000 and back.return_cue_id == CUE.id
+            assert d.early_since is None and d.update(quiet(), 1, 9000) is None
+        else:
+            assert back is None and d.early_since == 1000
+
+
+def test_detector_settings_from_env_text():
+    """HELPER_DETECT: 감지기 설정 덮어쓰기. 참 · 거짓은 1 / 0, 모르는 이름은 오류."""
+    from engine.aligner import parse_settings
+    kw = parse_settings("early_after_sec=0, keep_on_quiet=0, min_misses=3", DeviationDetector)
+    assert kw == {"early_after_sec": 0.0, "keep_on_quiet": False, "min_misses": 3}
+    d = DeviationDetector(**kw)
+    assert d.early_after_ms == 0 and d.keep_on_quiet is False and d.min_misses == 3
+    with pytest.raises(ValueError, match="HELPER_DETECT"):
+        parse_settings("early_after=0", DeviationDetector)
+
+
+def long_miss(extra=0, size=20, status="miss"):
+    return Step(status, CUE, 30, extra=extra, size=size)
+
+
+def test_one_miss_with_long_unexplained_text_gives_soft_alert():
+    """결과가 1초마다(chirp)여도 안 맞는 결과 한 번의 글자 중 대본으로 설명 안 되는 구간이 extra_jamo(14) 이상이면 먼저 약한 알림.
+    짧으면(13) 예전처럼 두 번째 안 맞는 결과를 기다리고, 노래 구간 · 먼 줄 후보 확인 중(pending) · extra_jamo=0 이면 안 뜸."""
+    d = DeviationDetector()
+    d.update(move(1), 1, 0)
+    soft = d.update(long_miss(extra=14), 1, 1000)
+    assert soft and soft.soft and soft.since == 1000 and soft.return_cue_id is None
+    hard = d.update(long_miss(extra=14), 1, 3000)
+    assert hard and not hard.soft and hard.since == 1000          # 이탈 알림은 예전 기준(두 번, 2초) 그대로
+    for kw, step, hold in (({}, long_miss(extra=13), False), ({"extra_jamo": 0}, long_miss(extra=30), False),
+                           ({}, long_miss(extra=30, status="pending"), False), ({}, long_miss(extra=30), True)):
+        other = DeviationDetector(**kw)
+        other.update(move(1), 1, 0)
+        assert other.update(step, 1, 1000, hold=hold) is None
+
+
+def test_long_unlike_speech_in_song_does_not_wait():
+    """노래 구간에서 가사와 안 비슷한 긴 말(song_long_jamo 18 자모 이상)이 두 번 이어지면 4초(song_after)를 안 기다리고 약한 알림.
+    짧은 엉뚱한 가사(노래를 잘못 알아들음)는 예전처럼 4초를 기다리고, song_long_jamo=0 이면 긴 말도 4초를 기다린다.
+    결과가 드물면(whisper 3초마다) 안 본다."""
+    d = DeviationDetector()
+    assert d.update(long_miss(size=20), 0, 0, hold=True) is None
+    alert = d.update(long_miss(size=20), 0, 1000, hold=True)
+    assert alert and alert.soft and alert.since == 0 and alert.return_cue_id is None
+    ret = d.update(move(2, ctype="lyric"), 1, 3000, hold=True)
+    assert ret and ret.soft and ret.return_cue_id == 2
+    for kw, size in (({}, 10), ({"song_long_jamo": 0}, 20)):
+        other = DeviationDetector(**kw)
+        assert all(other.update(long_miss(size=size), 0, t, hold=True) is None for t in (0, 1000, 2000, 3000))
+        late = other.update(long_miss(size=size), 0, 4000, hold=True)
+        assert late and late.soft and late.since == 0
+    slow = DeviationDetector()
+    for k, t in enumerate((0, 3000, 6000)):
+        slow.update(move(k + 1, ctype="lyric"), k, t, hold=True)
+    assert slow.update(long_miss(size=20), 2, 9000, hold=True) is None
+    assert slow.update(long_miss(size=20), 2, 12000, hold=True) is None   # 3초 뒤 두 번째: 아직 4초가 안 됨
+
+
+def _random_steps(seed, extra_size=True, n=400):
+    """시험용 결과 열: 맞음 · 머묾 · 안 맞음 · 빈 결과 · 먼 줄 후보 · 놓침. 노래 구간은 지금 줄이 가사일 때 (줄이 바뀔 때만 바뀜)."""
+    import random
+    rnd = random.Random(seed)
+    out, idx, lyric, t = [], 1, False, 0
+    for _ in range(n):
+        t += rnd.choice((900, 1000, 1000, 1100, 1500))
+        r = rnd.random()
+        if r < 0.3:
+            idx += rnd.choice((0, 1, 1, 1, 2, 3))
+            lyric = rnd.random() < 0.3
+            step = Step("move" if r < 0.25 else "stay", Cue(idx, idx, "lyric" if lyric else "dialogue", "", "x"), 90,
+                        size=rnd.randint(6, 30) if extra_size else 0)
+        elif r < 0.75:
+            near = rnd.random() < 0.15
+            cand = Cue(idx + 1, idx + 1, "dialogue", "", "x") if near else None
+            step = Step(rnd.choice(("miss", "miss", "miss", "pending", "lost")), CUE, 75 if near else 30, cand,
+                        extra=rnd.randint(0, 30) if extra_size else 0, size=rnd.randint(6, 40) if extra_size else 0)
+        else:
+            step = quiet()
+        out.append((step, idx, t, lyric))
+    return out
+
+
+def _alerts(kw, steps):
+    d = DeviationDetector(**kw)
+    return [(t, a.deviation_type, a.since, a.return_cue_id, a.soft) for step, idx, t, lyric in steps
+            if (a := d.update(step, idx, t, hold=lyric))]
+
+
+def test_extra_and_long_song_rules_leave_hard_alerts_alone():
+    """두 규칙(extra_jamo, song_long_jamo)은 약한 알림만 더한다: 켜도 이탈 알림(강한 알림)의 시각 · 유형 · since · 복귀 큐는
+    끈 것과 같다. 글자 길이를 모르는 결과(extra · size 0, 예전 Step)는 알림 전부가 끈 것과 같다."""
+    off = {"extra_jamo": 0, "song_long_jamo": 0}
+    soft_more = 0
+    for seed in range(20):
+        steps = _random_steps(seed)
+        on_alerts, off_alerts = _alerts({}, steps), _alerts(off, steps)
+        assert [a for a in on_alerts if not a[4]] == [a for a in off_alerts if not a[4]]
+        soft_more += len(on_alerts) - len(off_alerts)
+        plain = _random_steps(seed, extra_size=False)
+        assert _alerts({}, plain) == _alerts(off, plain)
+    assert soft_more > 0                       # 시험 열에서 두 규칙이 실제로 약한 알림을 더했음

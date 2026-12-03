@@ -25,7 +25,7 @@
 - 잘못 띄움: 지나간 줄로 보였는데 그 무렵(15초 안) 말하지 않은 줄
 - 불확실 표시: 화면이 '불확실'을 띄운 시간 비율 (괄호 안은 그때 / 아닐 때 ±1큐). 표시가 틀린 화면을 가려내는지 본다
 - 이탈 찾음, 유형 맞음, 복귀 큐 맞음, 감지 중앙: eval/deviation_eval.py 와 같은 기준 (복귀 뒤 10초까지 온 알림)
-- 잘못된 알림: 정답 이탈에 안 걸린 알림 (괄호 안은 10분당)
+- 잘못된 알림: 정답 이탈에 안 걸린 알림 (괄호 안은 10분당). 약한: 그중 끝까지 약한 알림(화면 '확인 필요')이었던 것
 """
 import argparse
 import json
@@ -60,7 +60,7 @@ def run_group(group: dict, base: Path, aligner_kw: dict, detector_kw: dict, cach
     """묶음 하나를 다시 돌려 표 한 줄에 들어갈 값을 모은다."""
     cues = load_cues(base / group["cues"])
     only = set(group["only_cues"]) if group.get("only_cues") else None
-    hit = same = samples = missed = unseen = screen = wrong = false = 0
+    hit = same = samples = missed = unseen = screen = wrong = false = false_soft = 0
     flagged = [0, 0, 0, 0]          # 불확실 [맞음, 표본], 아닐 때 [맞음, 표본]
     reach, rows, minutes, tracked = [], [], 0.0, False
     for run in group["runs"]:
@@ -98,6 +98,7 @@ def run_group(group: dict, base: Path, aligner_kw: dict, detector_kw: dict, cach
         res = score(alerts, truth.get("deviations", []), cues, 10.0, labels)
         rows += res["rows"]
         false += len(res["false"])
+        false_soft += sum(e["soft"] for e in res["false"])
     found = [r for r in rows if r["found"]]
     delays = sorted(reach)
     return {
@@ -114,7 +115,7 @@ def run_group(group: dict, base: Path, aligner_kw: dict, detector_kw: dict, cach
         "deviations": len(rows), "found": len(found),
         "type_ok": sum(r["type_ok"] for r in found), "ret_ok": sum(r["ret_ok"] for r in found),
         "detect_median": statistics.median(r["delay"] for r in found) if found else None,
-        "false": false,
+        "false": false, "false_soft": false_soft,
     }
 
 
@@ -128,7 +129,8 @@ def row_text(g: dict) -> list[str]:
             "-" if g["unsure"] is None else f"{g['unsure']:.0%} ({pct(g['unsure_acc'])} / {pct(g['sure_acc'])})",
             f"{g['found']}/{dev}" if dev else "-", f"{g['type_ok']}/{g['found']}" if dev else "-",
             f"{g['ret_ok']}/{g['found']}" if dev else "-", sec(g["detect_median"]) if dev else "-",
-            f"{g['false']}건 ({10 * g['false'] / g['minutes']:.1f})" if g["minutes"] else str(g["false"])]
+            (f"{g['false']}건 ({10 * g['false'] / g['minutes']:.1f})" if g["minutes"] else str(g["false"]))
+            + (f" 약한 {g['false_soft']}" if g.get("false_soft") else "")]
 
 
 def markdown(groups: list[dict]) -> str:

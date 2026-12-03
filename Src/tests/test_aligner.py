@@ -572,3 +572,20 @@ def test_saying_a_heard_line_again_in_new_sound_is_again_at_once():
     assert step.status == "pending" and not step.again and al.current.id == 2
     al, step = run(5.5, reheard=0)
     assert step.status == "pending" and al.current.id == 2
+
+
+def test_step_extra_is_longest_unexplained_part(sample_cues):
+    """Step.extra: 인식 글자 중 근처 대본으로 설명 안 되는 가장 긴 이어진 구간의 자모 수 (머묾 · 이동 · 안 맞음).
+    대본대로 말하면 거의 0, 대본에 없는 긴 말이면 그 길이. size 는 들은 말의 자모 수. extra_check=0 이면 안 셈."""
+    lines = dialogue(sample_cues)
+    al = Aligner(sample_cues)
+    step = al.update(lines[0].text, 3.0)
+    assert step.matched and step.extra < 4 and step.size == len(lines[0].jamo)
+    tail = al.update(lines[1].text + " 오늘 저녁에는 맛있는 국수를 먹으러 갈까", 6.0)
+    assert tail.extra >= 20                     # 대본 줄 뒤에 붙은 대본에 없는 말
+    adlib = al.update("오늘 저녁에는 맛있는 국수를 먹으러 갈까", 9.0)
+    assert adlib.status == "miss" and adlib.extra >= 20 and adlib.size == adlib.extra
+    assert al.update("네", 10.0).extra == 0     # 짧은 글자는 skip
+    off = Aligner(sample_cues, extra_check=0)
+    off.update(lines[0].text, 3.0)
+    assert off.update("오늘 저녁에는 맛있는 국수를 먹으러 갈까", 6.0).extra == 0

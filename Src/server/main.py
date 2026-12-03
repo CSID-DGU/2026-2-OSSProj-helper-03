@@ -41,6 +41,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
 from engine.aligner import parse_settings
+from engine.deviation import DeviationDetector
 from engine.audio_input import MicSource, PushSource, TextSource, load_wav
 from engine.config import SRC, env, env_float, env_path
 from engine.cue_loader import load_cues, parse_cues
@@ -160,19 +161,21 @@ def start_session(msg: dict, emit) -> Pipeline:
         speed = env_float("HELPER_SPEED", 1.0)
     _audio_file = audio_path if mode == "file" else None
     align = parse_settings(env("HELPER_ALIGN"))
-    log.info("큐 %s, %s, 음성인식 %s%s", cue_name, src, stt.label, f", 추적기 {align}" if align else "")
+    detect = parse_settings(env("HELPER_DETECT"), DeviationDetector)
+    log.info("큐 %s, %s, 음성인식 %s%s%s", cue_name, src, stt.label, f", 추적기 {align}" if align else "",
+             f", 이탈 감지 {detect}" if detect else "")
     pipe = Pipeline(cues, audio, stt, emit,
                     hints=env("HELPER_HINTS", "1") != "0",
                     chunk_sec=env_float("HELPER_CHUNK_SEC", stt.chunk_sec),   # 비우면 음성인식 엔진의 권장값
                     hop_sec=env_float("HELPER_HOP_SEC", stt.hop_sec) or None,
                     deviate_after=env_float("DEVIATE_AFTER_SEC", 2.0),
-                    speed=speed, aligner_kw=align)
+                    speed=speed, aligner_kw=align, detector_kw=detect)
     record = open_session_log(str(msg.get("show_id") or ""))
     if record:
         pipe.record = record
         record("start", show_id=msg.get("show_id"), cue_file=cue_name, input=mode, source=src,
                stt=stt.label, hints=pipe.hints, chunk_sec=pipe.chunk_sec, hop_sec=pipe.hop_sec, workers=pipe.workers,
-               align=align, cues=len(pipe.aligner.items))
+               align=align, detect=detect, cues=len(pipe.aligner.items))
         log.info("회차 기록: %s", record.path)
     pipe.start()
     return pipe

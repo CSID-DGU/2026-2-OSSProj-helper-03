@@ -68,12 +68,14 @@ class Pipeline:
                  hints: bool = True, chunk_sec: float = 3.0, hop_sec: float | None = None,
                  deviate_after: float = 2.0,
                  speed: float = 1.0, song_segment: bool = True, stt_workers: int | None = None,
-                 aligner_kw: dict | None = None, record: Callable[..., None] | None = None):
+                 aligner_kw: dict | None = None, record: Callable[..., None] | None = None,
+                 detector_kw: dict | None = None):
         self.aligner = Aligner(cues, **(aligner_kw or {}))
         self.cues = {c.id: c for c in cues}   # 전체 큐 (추적하지 않는 음향 · 암전 · 안내 포함. 송출 신호를 고를 때 유형을 봄)
         # 회차 기록 (engine/session_log.SessionLog). record(kind, **내용). 인식 스레드가 끝날 때 닫는다
         self.record = record or (lambda kind, **fields: None)
-        self.detector = DeviationDetector(deviate_after)
+        # detector_kw = HELPER_DETECT (deviate_after_sec 를 거기 적으면 DEVIATE_AFTER_SEC 보다 먼저)
+        self.detector = DeviationDetector(**{"deviate_after_sec": deviate_after, **(detector_kw or {})})
         if stt.mode == "text":           # 입력 사이 조용한 시간은 정상 → '입력 없음'으로 이탈 의심을 지우지 않음
             self.detector.silence_ms = 0
         # 녹음(ndarray)이면 파일 재생, 아니면 받은 소리 원천(MicSource 등)을 그대로 쓴다
@@ -127,12 +129,14 @@ class Pipeline:
         with self.lock:
             if not self.aligner.jump_to(cue_id):
                 return False
-            since = self.detector.since if self.detector.deviating else None
-            self.detector.reset(self.aligner.pos)
+            det = self.detector
+            # 이탈 중이었거나 먼저 약한 알림을 보낸 뒤면 맞춘 곳을 복귀로 알린다 (화면 알림 카드가 닫히고 자동 넘기기가 다시 돔)
+            since, soft = (det.since, det.soft_open) if det.deviating else (det.early_since, True)
+            det.reset(self.aligner.pos)
             cue = self.aligner.current
         self.emit(position_update(cue.id, 1.0, 0, ""))
-        if since is not None:     # 이탈 중이었으면 맞춘 곳을 복귀로 알린다 (화면 알림 카드가 닫히게)
-            self.emit(deviation_alert(START_TYPE, since, cue.id))
+        if since is not None:
+            self.emit(deviation_alert(START_TYPE, since, cue.id, soft))
         self.record("jump", t=round(self.source.now_audio(), 3), cue=cue.id, requested=cue_id)
         log.info("위치 맞추기: #%s", cue.id)
         return True
@@ -141,9 +145,11 @@ class Pipeline:
         """오퍼레이터가 이탈 알림을 잘못된 알림으로 닫음: 그 이탈이 아직 이어지는 중이면 이탈 판단을 지금 위치에서
         다시 시작한다 (복귀 알림은 안 보냄. 화면은 그 알림을 숨김). 회차 기록에 남겨서 실제 공연의 잘못된 알림을 셀 수 있게 함."""
         with self.lock:
-            active = self.detector.deviating and self.detector.since == since
+            det = self.detector
+            # 먼저 보낸 약한 알림을 닫은 것도: 이어지는 이탈은 새 since 로 다시 알린다 (화면은 닫은 since 의 알림을 숨김)
+            active = (det.deviating and det.since == since) or det.early_since == since
             if active:
-                self.detector.reset(self.aligner.pos)
+                det.reset(self.aligner.pos)
         self.record("dismiss", t=round(self.source.now_audio(), 3), since=since, active=active)
         log.info("오퍼레이터가 이탈 알림을 닫음%s", "" if active else " (이미 끝난 알림)")
         return active
