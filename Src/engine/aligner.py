@@ -181,6 +181,8 @@ class Step:
     again: bool = False    # 이미 들었던 앞 큐로 되돌아감 (반복 근거)
     passed: tuple[Cue, ...] = ()   # 이번 이동으로 지나친 줄 중 누락 근거가 없는 것 (화면이 송출 칸에 지나간 줄로 보여 줌)
     head: int = 0          # 맞은 말이 현재 줄 처음에서 몇 자모 뒤부터인가 (0 = 줄을 처음부터 말함). 이탈 감지기가 반복과 추적기 보정을 가르는 데 씀
+    size: int = 0          # 이번 인식 글자 자모 수 (들은 말일 때). 이탈 감지기가 노래 중 긴 말을 가르는 데 씀
+    extra: int = 0         # 이번 인식 글자 중 근처 대본으로 설명 안 되는 가장 긴 이어진 구간의 자모 수 (stay · move · miss 일 때, extra_check)
 
     @property
     def matched(self) -> bool:
@@ -200,7 +202,8 @@ class Aligner:
                  scene_limit=1, lost_window=30, recent=3, heard_score=60.0, prefer_near=1,
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
                  hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3, short_pace=5.0,
-                 pending_results=6, reheard=12, reheard_gap=1.0, reheard_max_gap=1.2, copy_skip=1, copy_jamo=12):
+                 pending_results=6, reheard=12, reheard_gap=1.0, reheard_max_gap=1.2, copy_skip=1, copy_jamo=12,
+                 extra_check=1):
         self.items = [c for c in cues if c.type in track_types and c.jamo]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
@@ -244,6 +247,8 @@ class Aligner:
         self.short_skip = int(short_skip)         # 안 들린 줄을 건너뛰는 작은 이동인데 인식 글자가 이 자모 수보다 짧으면 한 번 더 확인
         self.copy_skip = int(copy_skip)           # 인식 글자가 2줄 넘게 앞 짧은 줄 원문뿐이고 사이 가사를 못 들었으면 한 번 더 확인
         self.copy_jamo = int(copy_jamo)           # copy_skip 을 이 자모 수 이하 줄에만 (0 = 길이 상관없이)
+        self.extra_check = int(extra_check)       # 대본으로 설명 안 되는 글자 길이(Step.extra)를 셈 (이탈 감지기의 먼저 약한 알림)
+        self._last_t = ""                         # 이번 인식 자모 (echo_filter 뒤)
         self.reheard = int(reheard)       # 앞 줄 글자를 이만큼(자모) 넘게 '다시' 들으면 반복 (0 = 안 봄)
         self.reheard_gap = reheard_gap    # 다시 들은 글자는 이 조각 시작보다 이만큼(초) 넘게 먼저 끝난 조각에서 들었어야 함
         self.reheard_max_gap = reheard_max_gap   # 결과 간격 중앙값이 이보다 길면(whisper) 안 봄 (0 = 늘 봄)
@@ -349,6 +354,34 @@ class Aligner:
 
     def update(self, text: str, end: float | None = None, start: float | None = None,
                loud: bool | None = None) -> Step:
+        """인식 글자 하나를 반영 (_update). 들은 말이면 글자 자모 수(size)와, 머묾 · 이동 · 안 맞음이면 근처 대본으로
+        설명 안 되는 가장 긴 구간(extra)을 Step 에 채운다 (힌트를 통째로 베낀 조각 · 짧은 감탄사는 skip 이라 0)."""
+        step = self._update(text, end, start, loud)
+        if step.heard:
+            step.size = len(self._last_t)
+            if self.extra_check and step.status in ("stay", "move", "miss"):
+                step.extra = self._extra(self._last_t)
+        return step
+
+    def _extra(self, t: str) -> int:
+        """t 중 지금 위치 근처 대본(앞 3줄 ~ 뒤 3줄)에서 맞은 자리 주변으로 설명 안 되는 가장 긴 이어진 구간의 자모 수.
+        창 전체와 비교하면 근처 여러 줄의 낱말 조각이 우연히 맞아 애드리브도 설명되는 것처럼 보여서, 맞은 자리 주변만 본다."""
+        if not t:
+            return 0
+        n = len(self.items)
+        lo, hi = max(0, self.pos - 3), min(n, self.pos + 4)
+        w = self.text[self.starts[lo]:self.starts[hi] if hi < n else len(self.text)]
+        al = fuzz.partial_ratio_alignment(t, w)
+        half = len(t) // 2
+        hit = _blocks(t, w[max(0, al.dest_start - half):al.dest_end + half])
+        longest = run = 0
+        for i in range(len(t)):
+            run = 0 if i in hit else run + 1
+            longest = max(longest, run)
+        return longest
+
+    def _update(self, text: str, end: float | None = None, start: float | None = None,
+                loud: bool | None = None) -> Step:
         """인식 글자 하나를 반영. end / start = 그 조각 소리의 끝 / 시작 시각 (초). end 를 안 주면 한 번에 1초씩
         흐른 것으로 본다. start 를 안 주면 앞 결과와 소리가 겹치지 않는 것으로 본다 (대사 입력 · 스트리밍 · 시험처럼
         결과 하나가 따로 들은 말일 때). 겹쳐 보내는 조각 방식은 파이프라인이 조각 시작 시각을 넘긴다.
@@ -363,12 +396,13 @@ class Aligner:
             self.pending = [p for p in self.pending if end - p[1] <= window]
             self.back_cands = [p for p in self.back_cands if end - p[1] <= self.pending_sec]   # 반복 후보는 그대로 9초
             # (같이 늘리면 whisper 가 한 줄에 오래 머물 때 오래된 후보로 잘못된 반복 알림이 났음)
-        t = to_jamo(text)
+        t, dumped = to_jamo(text), False
         if self.echo_filter:
             t, dumped = self._strip_echo(t)
-            if dumped:
-                self.stale += 1
-                return Step("skip", self.current)   # 힌트를 통째로 베낌: 들은 말로 쓰지 않음
+        self._last_t = t
+        if dumped:
+            self.stale += 1
+            return Step("skip", self.current)   # 힌트를 통째로 베낌: 들은 말로 쓰지 않음
         self._check_new_line(t)
         if len(t) < self.min_jamo and self._next_line_head(t):
             self.recent.append(t)
@@ -660,13 +694,20 @@ class Aligner:
             self.seen[i] = (first_end, self.clock, max(old, far))
 
 
+def _blocks(a: str, b: str) -> set[int]:
+    """a 의 자리 중 b 와 HEARD_BLOCK 자모 넘게 이어서 같은 곳."""
+    hit: set[int] = set()
+    for op in Indel.opcodes(a, b):
+        if op.tag == "equal" and op.src_end - op.src_start >= HEARD_BLOCK:
+            hit.update(range(op.src_start, op.src_end))
+    return hit
+
+
 def _covered(jamo: str, texts: list[str]) -> float:
     """대사 자모 중 인식 글자 어느 하나와 HEARD_BLOCK 자모 넘게 이어서 같은 부분의 비율."""
-    hit = set()
+    hit: set[int] = set()
     for t in texts:
-        for op in Indel.opcodes(jamo, t):
-            if op.tag == "equal" and op.src_end - op.src_start >= HEARD_BLOCK:
-                hit.update(range(op.src_start, op.src_end))
+        hit |= _blocks(jamo, t)
     return len(hit) / len(jamo)
 
 

@@ -53,11 +53,14 @@ def test_deviation_start_and_return(sample_cues, silence):
     off = ["아 오늘 비 진짜 많이 오네 여러분", "근데 이 차 너무 뜨거운데 정말로", "잠깐만 내가 무슨 말 하려고 했지"]
     texts = [lines[0].text, lines[1].text] + off + [lines[4].text]
     msgs, _ = run(sample_cues, silence, texts, deviate_after=0.1)
-    alerts = of(msgs, "deviation.alert")
+    every = of(msgs, "deviation.alert")
+    alerts = [a for a in every if not a.get("soft")]
     assert len(alerts) == 2
     assert alerts[0]["return_cue_id"] is None
     assert alerts[1]["return_cue_id"] == lines[4].id and alerts[1]["since"] == alerts[0]["since"]
     assert alerts[1]["deviation_type"] == "skip"           # 2번째 줄 → 5번째 줄 = 건너뜀
+    # 대본에 없는 긴 말은 안 맞는 결과 한 번에 먼저 약한 알림 (extra_jamo), 같은 since 로 이탈 알림이 덮어씀
+    assert every[0].get("soft") and every[0]["since"] == alerts[0]["since"] and len(every) == 3
 
 
 def test_implausible_filter():
@@ -340,7 +343,7 @@ def test_operator_dismiss_restarts_deviation_check(sample_cues, silence):
     pipe.start()
     pipe.source.done.wait(timeout=10)
     time.sleep(0.3)
-    [start] = of(msgs, "deviation.alert")
+    [start] = [a for a in of(msgs, "deviation.alert") if not a.get("soft")]   # 먼저 보낸 약한 알림은 같은 since
     assert pipe.detector.deviating
     assert pipe.dismiss(start["since"]) is True
     assert not pipe.detector.deviating

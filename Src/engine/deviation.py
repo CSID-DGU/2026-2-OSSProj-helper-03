@@ -54,6 +54,20 @@
   whisper 2차 1줄 3 → 15/23, 2줄 11 → 20/22, 1차 1줄 2 → 6/10, 2줄 5 → 7/8, 알림까지 중앙 5.9 → 4.2초
   강한 알림은 찾음 · 잘못된 알림 모두 그대로. 약한 잘못된 알림은 저장 기록 전부에서 chirp 등 62벌(320분) 40 → 49건,
   whisper 등 92벌(471분) 32 → 150건 (지금 whisper 설정 기록은 1차 3.5분 +1, 2차 5.9분 +1, 예전 2차 16.6분 +5)
+- 12/3 더함 (약한 알림만 더하고 이탈 알림 길은 그대로):
+  extra_jamo: 결과가 1초마다여도 안 맞는 결과 한 번의 글자 중 근처 대본으로 설명 안 되는 가장 긴 구간(Step.extra, 추적기가
+  맞은 자리 주변과 견줘 셈)이 14자모 이상이면 먼저 약한 알림. 한 줄짜리 애드리브는 안 맞는 결과가 두 번 나오기 전에 끝나는 일이 많았음
+  song_long_jamo: 노래 구간에서 가사와 안 비슷한 긴 말(18자모 이상)이 두 번 이어지면 song_after(4초)를 안 기다리고 노래 구간
+  약한 알림. 짧은 엉뚱한 가사(노래를 잘못 알아들음)는 그대로 4초. 결과가 드물면(whisper) 안 봄 (켜도 찾음은 그대로)
+  저장 기록 239벌에서 켜기 전후 이탈 알림의 시각 · 유형 · since · 복귀 큐가 같음
+  힌트까지 지운 실시간 기록(chirp 대본 지움 8벌 37건 + 애드리브 소리를 끼운 녹음 2벌 9건, 61분): 찾음 29 → 34/46, 강한 알림으로
+  찾음 17 그대로, 끝나기 전 21 → 25, 첫 알림까지 중앙 4.1 → 3.6초. 노래 줄 위 5 → 10/14 (7.2 → 3.9초), 대사 줄 위 24/32 그대로
+  (4.0 → 3.6초). 정답 밖 알림 약한 2 · 강한 1 그대로. 늘어난 찾음 5건은 song_long_jamo 몫이고, extra_jamo 만으로는 대사 줄 위
+  첫 알림이 0.4초 빨라짐 (계획한 0.5초에 조금 못 미침). 약한 알림만 바꾸고 정답 밖 알림이 안 늘어서 켜 둠
+  저장 기록 대본 삭제 시험 chirp 2차 1줄 대사 18 → 19/23, 노래 옆 1 → 3/7, 1차 1줄 2 → 5/10, whisper 는 그대로.
+  약한 잘못된 알림: 빠른 결과 기록 62벌(320분) 51 → 56건, 느린 92벌 156 그대로, 강한 48 · 60 그대로
+  extra_jamo 12 는 찾음 · 끝나기 전이 14 와 같고 첫 알림이 조금 빠르지만, 실시간 새 기록에 잘못된 약한 알림 +2 (2차 같은 녹음
+  같은 자리), 저장 기록 62벌 +19 (대부분 예전 3초 조각 기록)라 14 로 정함
 - 해 봤지만 뺀 것: 안 맞는 결과 한 번에 바로 이탈 알림 (whisper 강한 잘못된 알림 60 → 241건), chirp 이탈 기준 1초
   (강한 잘못된 알림 48 → 57건), whisper 약한 알림을 마지막으로 맞은 지 결과 두 개 안으로 좁히기 (잘못된 약한 알림
   150 → 134건이지만 2차 찾음도 1건씩 줄어 뺌)
@@ -94,7 +108,7 @@ class DeviationDetector:
                  bounce_sec: float = 6.0, bounce_head: int = 6, keep_on_quiet: bool = True,
                  overrun_rate: float = 4.0, overrun_margin_sec: float = 4.0, song_after_sec: float = 4.0,
                  song_misses: int = 2, skip_confirm: bool = False, early_after_sec: float = 0.8, slow_gap_sec: float = 2.0,
-                 early_ttl_sec: float = 5.0):
+                 early_ttl_sec: float = 5.0, extra_jamo: int = 14, song_long_jamo: int = 18):
         self.after_ms = int(deviate_after_sec * 1000)
         self.min_misses = min_misses
         self.skip_min = skip_min                 # 안 들린 대사를 이만큼 지나치면 누락 (0 = 누락 바로 알림 안 함)
@@ -119,6 +133,9 @@ class DeviationDetector:
         self.early_since: int | None = None      # 먼저 보낸 약한 알림의 since (이탈 알림으로 바뀌거나 복귀하면 None)
         self.early_ttl_ms = int(early_ttl_sec * 1000)   # 먼저 보낸 약한 알림 뒤 안 맞는 말이 이만큼 없으면 약한 복귀로 닫음 (0 = 안 닫음)
         self.early_last: int | None = None       # 먼저 보낸 약한 알림 뒤 마지막으로 안 맞는 말이 들린 시각
+        self.extra_jamo = extra_jamo             # 결과가 1초마다일 때 안 맞는 결과 한 번이어도 대본으로 설명 안 되는 글자가 이만큼(자모) 넘으면 먼저 약한 알림 (0 = 안 씀)
+        self.song_long_jamo = song_long_jamo     # 노래 구간: 이만큼(자모) 넘는 안 맞는 말이 두 번 이어지면 song_after 를 안 기다림 (0 = 안 씀)
+        self.long_run = 0                        # 들은 말 중 안 맞는 긴 말(song_long_jamo 이상)이 이어진 수
         self.state = "normal"
         self.since: int | None = None            # 처음 안 맞기 시작한 시각
         self.misses = 0
@@ -148,6 +165,7 @@ class DeviationDetector:
         self.line_idx, self.line_heard_ms, self.overrun_dev, self.song_dev = idx, 0, False, False
         self.pending_skip = None
         self.early_since = self.early_last = None
+        self.long_run = 0
 
     @property
     def soft_open(self) -> bool:
@@ -169,6 +187,9 @@ class DeviationDetector:
     def update(self, step: Step, idx: int, now_ms: int, hold: bool = False) -> Alert | None:
         """인식 결과 하나를 반영. idx = 이 단계 뒤 aligner.pos. hold = 노래 구간 등 알림 보류."""
         self.nows.append(now_ms)
+        if step.heard:
+            long = self.song_long_jamo and not step.matched and step.size >= self.song_long_jamo
+            self.long_run = self.long_run + 1 if long else 0
         overrun = self._overrun(step, idx, now_ms, hold)
         if overrun:
             return overrun
@@ -219,20 +240,26 @@ class DeviationDetector:
         return alert
 
     def _due(self, now_ms: int, hold: bool) -> bool:
-        """이탈로 볼 만큼 안 맞는 말이 이어졌나. 노래 구간이면 더 오래 (song_after), 더 여러 번 (song_misses)."""
+        """이탈로 볼 만큼 안 맞는 말이 이어졌나. 노래 구간이면 더 오래 (song_after), 더 여러 번 (song_misses).
+        노래 구간이어도 가사와 안 비슷한 긴 말(song_long_jamo)이 두 번 이어지면 song_after 를 안 기다림 (결과가 1초마다일 때)."""
         if hold:
+            if (self.song_long_jamo and self.long_run >= 2 and self.misses >= 2 and not self._slow_gap()):
+                return True
             return self.misses >= self.song_misses and now_ms - self.since >= self.song_after_ms
         return self.misses >= self.min_misses and now_ms - self.since >= self.after_ms
 
     def _early(self, step: Step, now_ms: int, hold: bool) -> bool:
         """먼저 약한 알림을 낼 만한가 (이탈 알림 기준보다 먼저). 대본대로 한 번이라도 맞은 뒤, 노래 구간 밖에서만.
         결과가 1초마다면 안 맞는 말이 min_misses 번, early_after 초 이어질 때. 결과가 드물면(whisper 3초 조각을 3초마다)
-        결과 하나가 이미 간격만큼의 말이라 안 맞는 결과 한 번으로 (먼 줄 후보를 확인하는 중인 결과는 빼고)."""
+        결과 하나가 이미 간격만큼의 말이라 안 맞는 결과 한 번으로 (먼 줄 후보를 확인하는 중인 결과는 빼고).
+        결과가 1초마다여도 안 맞는 결과의 글자 중 대본으로 설명 안 되는 구간이 extra_jamo 넘으면 한 번으로."""
         if hold or self.last_match is None:
             return False
         gap = self._slow_gap()
         if gap:
             return step.status == "miss" and now_ms - self.since + gap >= self.after_ms
+        if self.extra_jamo and step.status == "miss" and step.extra >= self.extra_jamo:
+            return True                        # 한 번이어도 대본으로 설명 안 되는 말이 길게 들림
         return (bool(self.early_after_ms) and self.misses >= self.min_misses
                 and now_ms - self.since >= self.early_after_ms)
 
