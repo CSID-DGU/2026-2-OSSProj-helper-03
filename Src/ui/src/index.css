@@ -8,11 +8,32 @@
   --ok: #3fbf8a;
   --warn: #e0a43a;
   --danger: #e0605a;
+  --line: #4a4e5c;
 
   color-scheme: dark;
   font-family: 'Pretendard', 'Noto Sans KR', system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
+}
+
+/* 밝은 화면 (오퍼레이터 팝업 · 시작 화면, 12/3 피드백: 어두운 개발자 화면이 무겁고 무섭게 느껴짐).
+   어두운 화면은 '팀 화면'에만 쓴다. App.tsx 가 <html data-theme> 을 바꾼다 */
+:root[data-theme='light'] {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --text: #1f2430;
+  --muted: #6b7280;
+  --accent: #2f6fed;
+  --ok: #1f9d63;
+  --warn: #b7791f;
+  --danger: #d14343;
+  --line: #d5d9e0;
+
+  color-scheme: light;
+}
+
+:root[data-theme='light'] .start button:not(.link) {
+  color: #fff;
 }
 
 * {
@@ -57,7 +78,7 @@ button:disabled {
   gap: 12px;
   max-width: 480px;
   margin: 0 auto;
-  padding: 32px 16px;
+  padding: 16px;
 }
 
 .start h1 {
@@ -81,7 +102,7 @@ button:disabled {
   font: inherit;
   color: var(--text);
   background: var(--panel);
-  border: 1px solid #4a4e5c;
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 8px 10px;
 }
@@ -92,7 +113,7 @@ button:disabled {
   gap: 8px;
   margin: 0;
   padding: 12px;
-  border: 1px solid #4a4e5c;
+  border: 1px solid var(--line);
   border-radius: 6px;
 }
 
@@ -217,4 +238,41 @@ button.link {
 .qr-save {
   color: var(--text);
   font-size: 13px;
+}
+
+/* 시작 화면 (오퍼레이터용: 공연 이름 · 대본 파일 · 시작만. 소리 입력은 접힌 '시험용 설정') */
+.start-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.start button.secondary {
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--accent);
+}
+
+:root[data-theme='light'] .start button.secondary {
+  color: var(--accent);
+}
+
+.start .start-go {
+  padding: 12px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.start-more {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.start-more summary {
+  cursor: pointer;
+}
+
+.start-more .modes {
+  margin-top: 8px;
 }

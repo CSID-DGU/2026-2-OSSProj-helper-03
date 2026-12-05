@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AssistScreen } from './assist/AssistScreen'
+import { PopupScreen } from './popup/PopupScreen'
 import { captureErrorMessage, startCapture, type Capture } from './browserAudio'
 import type { Cue } from './cues'
 import { isBrowserInput, wireInput, type InputChoice } from './inputs'
@@ -34,6 +35,11 @@ export default function App() {
   const { state, send, sendAudio, reset } = useEngine(engineUrl(code))
   const [show, setShow] = useState<Show | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
+  /** 팀 화면(예전 넓은 보조 화면). 기본은 오퍼레이터 팝업 화면 */
+  const [teamView, setTeamView] = useState(false)
+  /** 음성인식 중인지. 오퍼레이터가 멈추면 소리를 보내지 않는다 (요금 절약) */
+  const [listening, setListening] = useState(true)
+  const listeningRef = useRef(true)
   const capture = useRef<Capture | null>(null)
   /** 회차 번호. 소리 받기 준비가 끝나기 전에 회차를 끝냈으면 늦게 준비된 것을 바로 멈춘다 */
   const run = useRef(0)
@@ -52,9 +58,25 @@ export default function App() {
     setCode(next)
   }
 
+  // 팝업 · 시작 화면은 밝게, 팀 화면만 어둡게
+  const dark = show !== null && teamView
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  }, [dark])
+
+  /** 음성인식 멈춤 / 다시 듣기. 브라우저 소리는 여기서 보내기를 멈추고, 서버 마이크 · 녹음은 엔진이 멈춘다 */
+  const listen = (on: boolean) => {
+    listeningRef.current = on
+    setListening(on)
+    capture.current?.setPaused(!on)
+    send({ type: 'listen.set', on })
+  }
+
   const start = (req: StartRequest) => {
     reset()
     setStartError(null)
+    listeningRef.current = true
+    setListening(true)
     const id = ++run.current
     const sent = send({
       type: 'session.start',
@@ -70,8 +92,10 @@ export default function App() {
       // 버튼을 누른 그 순간에 시작해야 브라우저가 소리 재생 · 마이크를 허락한다
       startCapture(source, sendAudio)
         .then((c) => {
-          if (run.current === id) capture.current = c
-          else c.stop()
+          if (run.current === id) {
+            capture.current = c
+            c.setPaused(!listeningRef.current) // 준비되는 사이에 멈춤을 눌렀으면
+          } else c.stop()
         })
         .catch((e) => {
           if (run.current !== id) return
@@ -104,8 +128,27 @@ export default function App() {
     )
   }
 
+  if (!teamView) {
+    return (
+      <PopupScreen
+        showName={show.name}
+        cues={show.cues}
+        input={show.input}
+        startedAt={show.startedAt}
+        engine={state}
+        listening={listening}
+        onListen={listen}
+        onSendSubtitle={(text, source) => send({ type: 'subtitle.send', text, source })}
+        onSay={(text) => send({ type: 'test.say', text })}
+        onEnd={end}
+        onTeamView={() => setTeamView(true)}
+      />
+    )
+  }
+
   return (
     <AssistScreen
+      onSimpleView={() => setTeamView(false)}
       showName={show.name}
       cues={show.cues}
       input={show.input}

@@ -1,4 +1,6 @@
-// 임시 시작 패널. 준비 화면(그림 5)을 만들기 전까지 공연 이름과 큐 파일만 받아 회차를 시작한다.
+// 시작 화면. 공연 이름 · 대본 파일 · 소리 입력만 받아 회차를 시작한다 (12/3 피드백으로 밝고 단순하게).
+// 오퍼레이터는 오롯플래닛 송출 화면 옆에 이 화면을 작은 창으로 띄워 쓴다: '작은 창으로 열기'가 같은 주소를 작은 창으로 연다.
+// 마이크 · 소리 재생은 버튼을 누른 그 창에서만 허락되므로, 회차 시작은 작은 창 안에서 누른다.
 // 마지막으로 시작한 설정(공연 이름 · 큐 파일 내용 · 소리 입력)을 브라우저에 기억해 다음에 다시 채운다
 // (회차를 끝내고 돌아올 때마다 샘플 대본으로 돌아가 다른 대본으로 시작하던 실수 방지).
 // 인터넷 서버로 빌드하면(VITE_INPUTS, VITE_NEED_CODE) 브라우저 소리 입력과 접속 코드 칸이 보인다.
@@ -7,17 +9,33 @@ import { useState } from 'react'
 import sampleCsv from '../mock/sample_cues.csv?raw'
 import { parseCueFile, type Cue } from './cues'
 import { AudienceQrButton } from './AudienceQr'
-import { AVAILABLE_INPUTS, INPUT_OPTIONS, type InputChoice } from './inputs'
+import { AVAILABLE_INPUTS, INPUT_LABEL, INPUT_OPTIONS, type InputChoice } from './inputs'
 import { ENGINE_URL, NEED_CODE, type Connection } from './useEngine'
 
 const CONNECTION_LABEL: Record<Connection, string> = {
-  connecting: '연결 중',
-  open: '연결됨',
-  closed: '끊김 (다시 연결하는 중)',
+  connecting: '엔진 연결 중',
+  open: '엔진 연결됨',
+  closed: '엔진 연결 끊김 (다시 연결하는 중)',
   denied: '접속 코드가 맞지 않음',
 }
 
-const DEFAULT_INPUT: InputChoice = AVAILABLE_INPUTS.includes('file') ? 'file' : AVAILABLE_INPUTS[0]
+/** 작은 창 크기 (오롯플래닛 송출 화면 옆에 둠) */
+const POPUP_FEATURES = 'popup,width=380,height=620'
+const POPUP_NAME = 'helper-popup'
+
+/** 지금 창이 '작은 창으로 열기'로 연 창인지 */
+const inPopup = () => window.name === POPUP_NAME
+
+function openPopup(): boolean {
+  const w = window.open(window.location.href, POPUP_NAME, POPUP_FEATURES)
+  if (!w) return false
+  w.focus()
+  return true
+}
+
+// 오퍼레이터 기본은 마이크 (이 브라우저 마이크가 있으면 그것, 없으면 서버 마이크). 녹음 · 대사 입력은 시험용 설정에서
+const DEFAULT_INPUT: InputChoice =
+  (['browser-mic', 'mic'] as InputChoice[]).find((c) => AVAILABLE_INPUTS.includes(c)) ?? AVAILABLE_INPUTS[0]
 const SAMPLE = { name: '샘플 공연', cueFile: 'sample_cues.csv', csv: sampleCsv, input: DEFAULT_INPUT }
 const STORAGE_KEY = 'helper.start'
 
@@ -81,6 +99,7 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
   const [input, setInput] = useState<InputChoice>(initial.input)
   const [audioFile, setAudioFile] = useState<File | null>(null)
   const [codeDraft, setCodeDraft] = useState(code)
+  const [popupBlocked, setPopupBlocked] = useState(false)
 
   const applyCsv = (fileName: string, text: string) => {
     setCues(parseCueFile(text))
@@ -108,13 +127,22 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
 
   return (
     <main className="start">
-      <h1>회차 시작</h1>
-      <p className="muted">
-        엔진 {ENGINE_URL} · <span className={`conn conn-${connection}`}>{CONNECTION_LABEL[connection]}</span>
-      </p>
-      <p className="muted small">
-        관객은 휴대폰으로 QR 을 찍어 자막을 봅니다 (공연 전 로비 화면 · 인쇄용) <AudienceQrButton />
-      </p>
+      <header className="start-head">
+        <h1>Helper</h1>
+        <span className={`small conn conn-${connection}`} title={ENGINE_URL}>
+          ● {CONNECTION_LABEL[connection]}
+        </span>
+      </header>
+      <p className="muted">송출 프로그램 옆에 작게 띄워 두고 쓰세요.</p>
+
+      {!inPopup() && (
+        <>
+          <button className="secondary" onClick={() => setPopupBlocked(!openPopup())}>
+            작은 창으로 열기
+          </button>
+          {popupBlocked && <p className="error small">팝업이 막혀 있습니다. 주소창 오른쪽에서 팝업을 허용해 주세요</p>}
+        </>
+      )}
 
       {showCode && (
         <form
@@ -140,11 +168,11 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
       </label>
 
       <label>
-        자막 큐 파일 (CSV 또는 자막 JSON)
+        대본 파일
         <input type="file" accept=".csv,text/csv,.json,application/json" onChange={(e) => loadFile(e.target.files?.[0])} />
       </label>
-      <p className={error ? 'error' : 'muted'}>
-        {error ?? `${cueFile} · 큐 ${cues.length}개`}
+      <p className={`small ${error ? 'error' : 'muted'}`}>
+        {error ?? `${cueFile} · ${cues.length}줄`}
         {!error && cueFile !== SAMPLE.cueFile && (
           <button className="link small" onClick={() => applyCsv(SAMPLE.cueFile, SAMPLE.csv)}>
             샘플 대본으로
@@ -152,37 +180,10 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
         )}
       </p>
 
-      <fieldset className="modes">
-        <legend>소리 입력</legend>
-        {options.map((opt) => (
-          <label key={opt.choice} className="mode">
-            <input
-              type="radio"
-              name="input"
-              value={opt.choice}
-              checked={input === opt.choice}
-              onChange={() => setInput(opt.choice)}
-            />
-            <span>
-              {opt.label}
-              <span className="muted small">{opt.hint}</span>
-            </span>
-          </label>
-        ))}
-        {input === 'browser-file' && (
-          <label>
-            녹음 파일
-            <input type="file" accept="audio/*" onChange={(e) => setAudioFile(e.target.files?.[0] ?? null)} />
-          </label>
-        )}
-        {(input === 'browser-mic' || input === 'browser-file') && (
-          <p className="muted small">소리는 저장하지 않고, 음성인식(Google)에만 보냅니다.</p>
-        )}
-      </fieldset>
-
       {startError && <p className="error">{startError}</p>}
 
       <button
+        className="start-go"
         disabled={
           connection !== 'open' ||
           cues.length === 0 ||
@@ -191,9 +192,42 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
         }
         onClick={start}
       >
-        보조 화면 시작
+        시작
       </button>
-      <p className="muted small">준비 화면이 만들어지면 이 패널은 준비 화면으로 바뀝니다.</p>
+
+      {/* 팀 시험용: 소리 입력 고르기 · 관객 QR. 오퍼레이터는 열지 않아도 됨 */}
+      <details className="start-more">
+        <summary>시험용 설정 · 소리: {INPUT_LABEL[input]}</summary>
+        <fieldset className="modes">
+          {options.map((opt) => (
+            <label key={opt.choice} className="mode">
+              <input
+                type="radio"
+                name="input"
+                value={opt.choice}
+                checked={input === opt.choice}
+                onChange={() => setInput(opt.choice)}
+              />
+              <span>
+                {opt.label}
+                <span className="muted small">{opt.hint}</span>
+              </span>
+            </label>
+          ))}
+          {input === 'browser-file' && (
+            <label>
+              녹음 파일
+              <input type="file" accept="audio/*" onChange={(e) => setAudioFile(e.target.files?.[0] ?? null)} />
+            </label>
+          )}
+          {(input === 'browser-mic' || input === 'browser-file') && (
+            <p className="muted small">소리는 저장하지 않고, 음성인식(Google)에만 보냅니다.</p>
+          )}
+        </fieldset>
+        <p className="muted small">
+          관객 휴대폰 자막 QR <AudienceQrButton className="link small" />
+        </p>
+      </details>
     </main>
   )
 }

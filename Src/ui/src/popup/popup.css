@@ -1,0 +1,388 @@
+/* 오퍼레이터 팝업 화면: 밝고 단순하게. 작은 창(약 380 x 620)에 맞추고, 넓은 창에서도 좁은 한 줄로 둔다 */
+
+.pp {
+  --pp-bg: #f4f5f7;
+  --pp-card: #ffffff;
+  --pp-line: #e3e6eb;
+  --pp-text: #1f2430;
+  --pp-sub: #6b7280;
+  --pp-blue: #2f6fed;
+  --pp-blue-soft: #eaf1fe;
+  --pp-adlib: #1d7fd1;
+  --pp-green: #1f9d63;
+  --pp-red: #d14343;
+
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 400px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 8px;
+  color: var(--pp-text);
+  background: var(--pp-bg);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.pp p {
+  margin: 0;
+}
+
+.pp button {
+  color: inherit;
+  background: none;
+  border-radius: 10px;
+  padding: 0;
+}
+
+.pp-muted {
+  color: var(--pp-sub);
+}
+
+/* 위: 공연 이름 · 음성인식 */
+.pp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pp-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pp-title h1 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-title .pp-muted {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-listen {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px !important;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--pp-line) !important;
+  background: var(--pp-card) !important;
+}
+
+.pp-listen .pp-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--pp-green);
+}
+
+.pp-listen.off {
+  color: var(--pp-sub);
+}
+
+.pp-listen.off .pp-dot {
+  background: #b9bec8;
+}
+
+/* 알림 줄 */
+.pp-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  border-radius: 10px;
+}
+
+.pp-banner.warn {
+  color: #7a5200;
+  background: #fff4d6;
+}
+
+.pp-banner.error {
+  color: #8a1f1f;
+  background: #fde8e8;
+}
+
+/* 카드 */
+.pp-card {
+  padding: 10px;
+  background: var(--pp-card);
+  border: 1px solid var(--pp-line);
+  border-radius: 14px;
+}
+
+/* 지금 대사 · 다음 대사 */
+.pp-script {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pp-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.pp-tag {
+  flex: none;
+  padding: 2px 8px;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--pp-blue);
+  background: var(--pp-blue-soft);
+  border-radius: 6px;
+}
+
+.pp-tag-next {
+  color: var(--pp-sub);
+  background: #eef0f3;
+}
+
+.pp-now {
+  font-size: 16px;
+  font-weight: 600;
+  word-break: keep-all;
+}
+
+.pp-next {
+  font-size: 13px;
+  color: var(--pp-sub);
+  word-break: keep-all;
+}
+
+.pp-speaker {
+  margin-right: 6px;
+  font-weight: 700;
+  color: var(--pp-sub);
+}
+
+.pp-speaker::before {
+  content: '[';
+}
+
+.pp-speaker::after {
+  content: ']';
+}
+
+/* 애드리브 카드 */
+.pp-adlib-idle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--pp-sub);
+}
+
+.pp-adlib {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 2px solid var(--pp-adlib);
+  box-shadow: 0 4px 14px rgba(29, 127, 209, 0.12);
+}
+
+.pp-adlib-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pp-adlib-head h2 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--pp-adlib);
+}
+
+.pp-chip {
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--pp-adlib);
+  background: #e6f3fc;
+  border-radius: 999px;
+}
+
+.pp-adlib-text {
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--pp-text);
+  resize: vertical;
+  background: #fbfcfd;
+  border: 1px solid var(--pp-line);
+  border-radius: 10px;
+}
+
+.pp-adlib-text:focus {
+  outline: 2px solid var(--pp-adlib);
+  outline-offset: 1px;
+}
+
+.pp-incoming {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--pp-sub);
+}
+
+/* 관객 화면 미리보기 (실제 관객 화면처럼 검은 바탕) */
+.pp-preview,
+.pp-last {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pp-preview {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: #f2f2f2;
+  background: #15171c;
+  border-radius: 10px;
+}
+
+.pp-preview .pp-muted {
+  color: #8b8f99;
+}
+
+.pp-preview-label {
+  font-size: 12px;
+  color: #8b8f99;
+}
+
+.pp .sub-line {
+  display: block;
+}
+
+/* 오퍼레이터 화면의 애드리브 줄: 파란색으로 구별 (관객에게는 표시 없이 나감) */
+.pp-adlib-line {
+  color: var(--pp-adlib);
+}
+
+.pp-preview .pp-adlib-line {
+  color: #7cc8ff;
+}
+
+.pp-script .pp-adlib-line {
+  margin-top: 2px;
+  font-size: 15px;
+}
+
+.pp-last p {
+  font-size: 13px;
+}
+
+/* 애드리브 메모 */
+.pp-memo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pp-memo input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--pp-text);
+  background: #fbfcfd;
+  border: 1px solid var(--pp-line);
+  border-radius: 8px;
+}
+
+.pp-memo-ok {
+  font-size: 12px;
+  color: var(--pp-green);
+}
+
+.pp-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--pp-sub);
+}
+
+.pp-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pp-actions .pp-ghost {
+  flex: 1;
+}
+
+.pp-send {
+  flex: 2;
+  padding: 9px !important;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff !important;
+  background: var(--pp-blue) !important;
+}
+
+.pp-send:disabled {
+  opacity: 0.35;
+}
+
+.pp-send kbd {
+  margin-left: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.pp-ghost {
+  padding: 8px 12px !important;
+  font-size: 14px;
+  border: 1px solid var(--pp-line) !important;
+  background: var(--pp-card) !important;
+}
+
+.pp-link {
+  padding: 4px 6px !important;
+  font-size: 14px;
+  color: var(--pp-blue) !important;
+  background: none !important;
+}
+
+.pp-link.danger {
+  color: var(--pp-red) !important;
+}
+
+/* 아래 */
+.pp-test {
+  font-size: 13px;
+  color: var(--pp-sub);
+}
+
+.pp-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-top: auto;
+}
+
+.pp-foot .pp-link {
+  font-size: 13px;
+}

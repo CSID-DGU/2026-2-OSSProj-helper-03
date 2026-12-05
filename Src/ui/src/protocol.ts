@@ -116,7 +116,19 @@ export interface AudienceSubtitle {
   at: number
 }
 
+/**
+ * (추가) 음성인식 멈춤 / 다시 듣기. 음성인식은 쓸수록 요금이 나와서, 오퍼레이터가 필요 없는 구간(노래 가사를 몇 줄 한 번에 보낸 뒤,
+ * 쉬는 시간 등)에 멈춘다 (12/3 사회혁신가 피드백).
+ * 브라우저 소리 회차는 화면이 소리 보내기를 멈추므로 엔진은 따로 할 일이 없다. 서버 마이크 · 녹음 회차는 엔진이 받아서
+ * 음성인식 요청을 멈춰야 한다 (엔진 담당 확인 필요).
+ */
+export interface ListenSet {
+  type: 'listen.set'
+  on: boolean
+}
+
 export type ClientMessage =
+  | ListenSet
   | SessionStart
   | SessionEnd
   | SettingsUpdate

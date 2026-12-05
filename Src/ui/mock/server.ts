@@ -90,6 +90,8 @@ interface MockSession {
   stop(): void
   say?(text: string): void
   jump?(cueId: number): void
+  /** 음성인식 멈춤 / 다시 듣기 (시나리오 재생만 흉내 냄) */
+  listen?(on: boolean): void
 }
 
 class Session implements MockSession {
@@ -112,6 +114,17 @@ class Session implements MockSession {
 
   stop() {
     clearInterval(this.timer)
+    this.timer = undefined
+  }
+
+  /** 멈추면 시나리오를 그 자리에서 세우고 입력 없음을 보낸다. 다시 들으면 이어서 재생 */
+  listen(on: boolean) {
+    if (!on) {
+      this.stop()
+      this.send({ type: 'input.status', audio_level: 0, segment: 'dialogue' })
+    } else if (this.timer === undefined) {
+      this.start()
+    }
   }
 
   private send(msg: ServerMessage) {
@@ -428,6 +441,10 @@ wss.on('connection', (ws) => {
         break
       case 'deviation.dismiss':
         console.log('[mock] 오퍼레이터가 이탈 알림을 닫음:', msg.since)
+        break
+      case 'listen.set':
+        console.log(`[mock] 음성인식 ${msg.on ? '다시 듣기' : '멈춤'}`)
+        session?.listen?.(msg.on)
         break
       case 'test.say':
         if (session?.say) session.say(msg.text)

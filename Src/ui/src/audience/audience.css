@@ -27,6 +27,11 @@
   overflow-wrap: anywhere;
 }
 
+/* 한 번에 두 줄: 원래 대사 아래에 애드리브 대사 (관객에게는 따로 표시하지 않음) */
+.audience-line .sub-line {
+  display: block;
+}
+
 /* 음향 같은 상황 설명 (실제 관객 화면처럼 주황) */
 .audience-desc {
   color: #ffb25b;

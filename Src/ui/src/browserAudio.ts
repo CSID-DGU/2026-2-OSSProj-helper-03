@@ -8,6 +8,8 @@ type Samples = Float32Array<ArrayBufferLike>
 
 export interface Capture {
   stop: () => void
+  /** 음성인식 멈춤: 소리 받기는 그대로 두고 엔진으로 보내기만 멈춘다 (녹음 파일은 계속 재생) */
+  setPaused: (paused: boolean) => void
 }
 
 const TARGET_RATE = 16000
@@ -106,7 +108,12 @@ export async function startCapture(
 
     const resampler = new Resampler(ctx.sampleRate)
     let pending: Samples = new Float32Array(0)
+    let paused = false
     tap.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      if (paused) {
+        pending = new Float32Array(0)
+        return
+      }
       pending = concat(pending, resampler.push(e.data))
       while (pending.length >= CHUNK) {
         send(toPcm16(pending.subarray(0, CHUNK)))
@@ -132,6 +139,9 @@ export async function startCapture(
     await ctx.resume()
 
     return {
+      setPaused: (p: boolean) => {
+        paused = p
+      },
       stop: () => {
         tap.port.onmessage = null
         if (player) {
