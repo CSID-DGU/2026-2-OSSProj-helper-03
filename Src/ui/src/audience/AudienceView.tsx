@@ -4,6 +4,7 @@
 
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { AudienceSubtitle } from '../protocol'
+import { SubtitleLines } from '../SubtitleLines'
 import { AUDIENCE_URL } from '../useEngine'
 import './audience.css'
 
@@ -101,7 +102,9 @@ export function AudienceView() {
     <main className="audience" style={{ '--audience-scale': size } as CSSProperties}>
       <div className="audience-stage" aria-live="polite">
         {kind === 'line' && sub ? (
-          <p className={`audience-line${sub.tone === 'desc' ? ' audience-desc' : ''}`}>{sub.text}</p>
+          <p className={`audience-line${sub.tone === 'desc' ? ' audience-desc' : ''}`}>
+            <SubtitleLines text={sub.text} />
+          </p>
         ) : kind === 'none' ? (
           <p className="audience-wait">자막이 여기에 나옵니다</p>
         ) : kind === 'end' ? (

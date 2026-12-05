@@ -56,6 +56,8 @@ interface Props {
   onClearScreen: () => void
   /** 이탈 알림을 잘못된 알림으로 닫음 (since = 그 알림의 since) */
   onDismissDeviation: (since: number) => void
+  /** 오퍼레이터 팝업 화면으로 돌아가기 (이 화면은 팀 시험 · 발표용) */
+  onSimpleView?: () => void
 }
 
 export function AssistScreen(props: Props) {
@@ -239,6 +241,11 @@ export function AssistScreen(props: Props) {
           </button>
           <BrightnessSlider level={brightness.level} onChange={brightness.set} />
           <AudienceQrButton />
+          {props.onSimpleView && (
+            <button className="ghost small" onClick={props.onSimpleView}>
+              팝업 화면
+            </button>
+          )}
           <button className="ghost small" onClick={onEnd}>
             회차 종료
           </button>

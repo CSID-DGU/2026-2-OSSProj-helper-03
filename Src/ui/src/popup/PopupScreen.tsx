@@ -1,0 +1,180 @@
+// 오퍼레이터 팝업 화면 (12/3 사회혁신가 피드백으로 새로 만듦).
+// 오퍼레이터는 오롯플래닛 송출 프로그램을 그대로 쓰고, 이 화면은 그 옆에 작은 창으로 띄워 애드리브만 돕는다.
+// 꼭 봐야 하는 것만: 지금 대사 · 다음 대사(애드리브가 어디 붙는지 확인용), 애드리브 카드, 음성인식 멈춤.
+// 밝고 단순하게: 깜빡임 · 지연 숫자 · 기록 목록 같은 개발용 정보는 빼고 '팀 화면'에만 둔다.
+
+import { useMemo, useState } from 'react'
+import { AudienceQrButton } from '../AudienceQr'
+import type { Cue } from '../cues'
+import type { InputChoice } from '../inputs'
+import type { SubtitleSource } from '../protocol'
+import { STALE_MS } from '../settings'
+import { TestInput } from '../assist/TestInput'
+import { formatElapsed } from '../time'
+import type { EngineState } from '../useEngine'
+import { useNow } from '../useNow'
+import { AdlibCard } from './AdlibCard'
+import { AdlibLines } from './AdlibLines'
+import { saveAdlibLog } from './adlibLog'
+import { MemoField } from './MemoField'
+import './popup.css'
+
+interface Props {
+  showName: string
+  cues: Cue[]
+  input: InputChoice
+  startedAt: number
+  engine: EngineState
+  /** 음성인식 중인지 (멈춤 버튼) */
+  listening: boolean
+  onListen: (on: boolean) => void
+  onSendSubtitle: (text: string, source: SubtitleSource) => void
+  onSay: (text: string) => void
+  onEnd: () => void
+  /** 팀용 전체 화면(예전 보조 화면)으로 */
+  onTeamView: () => void
+}
+
+interface SentAdlib {
+  at: number
+  adlib: string
+  /** 함께 보낸 원래 대사 (없으면 애드리브만) */
+  anchorId: number | null
+  /** 오퍼레이터 메모 (예: 관객이 웃음) */
+  memo: string
+}
+
+const spoken = (c: Cue) => c.type === 'dialogue' || c.type === 'lyric'
+
+export function PopupScreen(props: Props) {
+  const { showName, cues, input: inputMode, startedAt, engine, listening, onListen, onSendSubtitle, onSay, onEnd, onTeamView } =
+    props
+  const now = useNow()
+  const { position, deviation, deviationLog, recognitionLog, connection, lastMessageAt, error } = engine
+  const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
+  const [sent, setSent] = useState<SentAdlib[]>([])
+  const [dismissedErrorAt, setDismissedErrorAt] = useState<number | null>(null)
+
+  // 애드리브 카드는 애드리브 알림(약한 알림 포함)에만 뜬다. 누락 · 반복은 오퍼레이터가 기존 송출 화면에서 처리
+  const adlibAlert = deviation?.deviation_type === 'adlib' ? deviation : null
+
+  const current = position ? cueById.get(position.cue_id) : undefined
+  const next = useMemo(() => {
+    const at = current ? cues.indexOf(current) : -1
+    return at < 0 ? undefined : cues.slice(at + 1).find(spoken)
+  }, [cues, current])
+
+  const send = (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null) => {
+    onSendSubtitle(subtitle, source)
+    const entry = { at: Date.now(), adlib, anchorId, memo: '' }
+    setSent((list) => [...list, entry])
+    saveAdlibLog(showName, entry.at, adlib, anchorId !== null ? cueById.get(anchorId)?.text : undefined, '')
+  }
+  const setMemo = (at: number, memo: string) => {
+    const item = sent.find((s) => s.at === at)
+    if (!item) return
+    setSent((list) => list.map((s) => (s.at === at ? { ...s, memo } : s)))
+    saveAdlibLog(showName, at, item.adlib, item.anchorId !== null ? cueById.get(item.anchorId)?.text : undefined, memo)
+  }
+  const lastSent = sent[sent.length - 1]
+  // 지금 대사 아래에 그 대사 뒤에 보낸 애드리브를 파란색으로 함께 보여 준다 (원래 대본에 함께 띄우기)
+  const adlibsHere = current ? sent.filter((s) => s.anchorId === current.id).slice(-2) : []
+
+  const stale = connection === 'open' && lastMessageAt !== null && now - lastMessageAt > STALE_MS
+  const shownError = error && error.at !== dismissedErrorAt ? error : null
+
+  return (
+    <div className="pp">
+      <header className="pp-head">
+        <div className="pp-title">
+          <h1>{showName}</h1>
+          <span className="pp-muted">{formatElapsed(now - startedAt)}</span>
+        </div>
+        <button
+          className={`pp-listen ${listening ? 'on' : 'off'}`}
+          onClick={() => onListen(!listening)}
+          aria-pressed={!listening}
+          title={listening ? '음성인식을 멈춥니다 (요금이 나가지 않음)' : '음성인식을 다시 켭니다'}
+        >
+          <span className="pp-dot" aria-hidden />
+          {listening ? '음성인식 멈추기' : '음성인식 다시 켜기'}
+        </button>
+      </header>
+
+      {connection !== 'open' && <p className="pp-banner warn">엔진과 연결이 끊겼어요. 다시 연결하는 중…</p>}
+      {connection === 'open' && stale && listening && <p className="pp-banner warn">엔진 응답이 늦어요</p>}
+      {shownError && (
+        <p className="pp-banner error">
+          {shownError.message}
+          <button className="pp-link" onClick={() => (shownError.during === 'recognize' ? setDismissedErrorAt(shownError.at) : onEnd())}>
+            {shownError.during === 'recognize' ? '닫기' : '처음으로'}
+          </button>
+        </p>
+      )}
+
+      <section className="pp-card pp-script" aria-label="지금 대사">
+        <div className="pp-row">
+          <span className="pp-tag">지금</span>
+          <div>
+            <p className="pp-now">{current ? <Line cue={current} /> : <span className="pp-muted">대사를 기다리는 중</span>}</p>
+            {adlibsHere.map((s) => (
+              <p key={s.at} className="pp-adlib-line">
+                {s.adlib}
+              </p>
+            ))}
+          </div>
+        </div>
+        <div className="pp-row">
+          <span className="pp-tag pp-tag-next">다음</span>
+          <p className="pp-next">{next ? <Line cue={next} /> : <span className="pp-muted">-</span>}</p>
+        </div>
+      </section>
+
+      <AdlibCard
+        deviation={adlibAlert}
+        deviationLog={deviationLog}
+        recognitionLog={listening ? recognitionLog : []}
+        now={now}
+        currentId={position?.cue_id ?? null}
+        cueById={cueById}
+        onSend={send}
+      />
+
+      {lastSent && (
+        <section className="pp-card pp-last" aria-label="마지막으로 보낸 애드리브">
+          <span className="pp-preview-label">방금 보낸 자막</span>
+          <p>
+            <AdlibLines anchor={lastSent.anchorId !== null ? cueById.get(lastSent.anchorId) : undefined} adlib={lastSent.adlib} />
+          </p>
+          <MemoField key={lastSent.at} initial={lastSent.memo} onSave={(memo) => setMemo(lastSent.at, memo)} />
+        </section>
+      )}
+
+      {inputMode === 'text' && (
+        <details className="pp-test">
+          <summary>시험용 대사 입력</summary>
+          <TestInput cues={cues} currentId={position?.cue_id ?? null} onSay={onSay} />
+        </details>
+      )}
+
+      <footer className="pp-foot">
+        <AudienceQrButton className="pp-link" />
+        <button className="pp-link" onClick={onTeamView}>
+          팀 화면
+        </button>
+        <button className="pp-link danger" onClick={onEnd}>
+          회차 종료
+        </button>
+      </footer>
+    </div>
+  )
+}
+
+function Line({ cue }: { cue: Cue }) {
+  return (
+    <>
+      {cue.speaker && <span className="pp-speaker">{cue.speaker}</span>}
+      {cue.type === 'lyric' ? `♪ ${cue.text.replace(/^♪\s*|\s*♪$/g, '')}` : cue.text}
+    </>
+  )
+}
