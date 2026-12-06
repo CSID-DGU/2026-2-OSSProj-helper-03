@@ -168,13 +168,14 @@ def start_session(msg: dict, emit) -> Pipeline:
                     hints=env("HELPER_HINTS", "1") != "0",
                     chunk_sec=env_float("HELPER_CHUNK_SEC", stt.chunk_sec),   # 비우면 음성인식 엔진의 권장값
                     hop_sec=env_float("HELPER_HOP_SEC", stt.hop_sec) or None,
+                    song_hop_sec=env_float("HELPER_SONG_HOP_SEC", 0.0) or None,   # 노래 구간 간격 (비우면 끔)
                     deviate_after=env_float("DEVIATE_AFTER_SEC", 2.0),
                     speed=speed, aligner_kw=align, detector_kw=detect)
     record = open_session_log(str(msg.get("show_id") or ""))
     if record:
         pipe.record = record
         record("start", show_id=msg.get("show_id"), cue_file=cue_name, input=mode, source=src,
-               stt=stt.label, hints=pipe.hints, chunk_sec=pipe.chunk_sec, hop_sec=pipe.hop_sec, workers=pipe.workers,
+               stt=stt.label, hints=pipe.hints, chunk_sec=pipe.chunk_sec, hop_sec=pipe.hop_sec, song_hop_sec=pipe.song_hop_sec, workers=pipe.workers,
                align=align, detect=detect, cues=len(pipe.aligner.items))
         log.info("회차 기록: %s", record.path)
     pipe.start()

@@ -400,3 +400,24 @@ def test_detector_settings_reach_pipeline(sample_cues, silence):
     pipe = Pipeline(sample_cues, silence, FakeSTT([]), print, deviate_after=2.0,
                     detector_kw={"early_after_sec": 0, "deviate_after_sec": 3.0})
     assert pipe.detector.early_after_ms == 0 and pipe.detector.after_ms == 3000
+
+
+def test_song_hop_sends_fewer_chunks_on_lyric_lines(sample_cues, silence):
+    """노래 구간 간격 (HELPER_SONG_HOP_SEC): 추적 위치가 가사 줄이면 그 간격으로만 보낸다. 대사 줄이면 원래 간격."""
+    lyric = next(c for c in sample_cues if c.type == "lyric")
+    dialogue = next(c for c in sample_cues if c.type == "dialogue")
+
+    def sent(start_id, song_hop):
+        stt = FakeSTT([])
+        pipe = Pipeline(sample_cues, silence[:16000 * 12], stt, [].append, speed=30, chunk_sec=3.0, hop_sec=1.5,
+                        song_hop_sec=song_hop, aligner_kw={"start_id": start_id})
+        pipe.start()
+        pipe.source.done.wait(timeout=5)
+        time.sleep(0.3)
+        pipe.stop()
+        pipe.join(timeout=5)
+        return len(pipe.records)
+
+    assert sent(lyric.id, 3.0) < sent(lyric.id, None) - 2         # 12초: 1.5초마다 8번 → 3초마다 4번 안팎
+    assert sent(dialogue.id, 3.0) == sent(dialogue.id, None)       # 대사 줄에서는 그대로
+    assert Pipeline(sample_cues, silence, FakeSTT([]), print, hop_sec=1.5, song_hop_sec=1.0).song_hop_sec is None

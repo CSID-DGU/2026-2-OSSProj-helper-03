@@ -66,6 +66,7 @@ class Pipeline:
     def __init__(self, cues: list[Cue], audio: np.ndarray | FileSource | MicSource | TextSource, stt: STTEngine,
                  emit: Callable[[dict], None], *,
                  hints: bool = True, chunk_sec: float = 3.0, hop_sec: float | None = None,
+                 song_hop_sec: float | None = None,
                  deviate_after: float = 2.0,
                  speed: float = 1.0, song_segment: bool = True, stt_workers: int | None = None,
                  aligner_kw: dict | None = None, record: Callable[..., None] | None = None,
@@ -83,6 +84,10 @@ class Pipeline:
         self.stt, self.emit = stt, emit
         self.hints, self.chunk_sec, self.speed = hints, chunk_sec, speed
         self.hop_sec = hop_sec or chunk_sec    # 조각을 보내는 간격. chunk_sec 보다 짧으면 겹쳐 보냄
+        # 노래 구간 간격 (HELPER_SONG_HOP_SEC, 기본 끔): 추적 위치가 가사 줄이면 이 간격으로만 보내 인식 비용을 줄인다.
+        # 12/3 회의 (노래에는 애드리브가 없음). 저장 기록 모의 계산 (개발/results/song_hop_1207): 2초면 요청 21~25% 줄고
+        # ±1큐는 1차 -1.4~-2.1점 · 받아쓰기 녹음 그대로, 노래 뒤 첫 대사 도달이 받아쓰기 녹음 에서 1초 늦음. 3초는 1차 가사 -11점
+        self.song_hop_sec = song_hop_sec if song_hop_sec and song_hop_sec > self.hop_sec else None
         self.workers = max(1, stt_workers or stt.workers)   # 동시에 보내는 인식 요청 수 (없으면 엔진 기본값)
         self.song_segment = song_segment
         self.stopped = threading.Event()
@@ -262,7 +267,7 @@ class Pipeline:
                 self.records.append(rec)
                 pending.append((rec, fut))
                 busy.append(fut)
-                end += self.hop_sec
+                end += self._next_hop()
             while (pending or late) and not self.stopped.is_set():   # 녹음 끝: 남은 결과까지 처리
                 self._collect(pending, late)
                 time.sleep(0.02)
@@ -272,6 +277,14 @@ class Pipeline:
             log.info("인식 끝: 요청 %d, 밀려서 건너뜀 %d, 늦게 옴 %d (그중 버림 %d), 실패 %d", len(self.records),
                      self.stats["skipped"], self.stats["late"], self.stats["late_dropped"], failed)
             self._finish(sent=len(self.records), **self.stats, failed=failed)
+
+    def _next_hop(self) -> float:
+        """다음 조각까지 간격. 노래 구간 간격을 켜 두면 추적 위치가 가사 줄일 때만 그 간격 (끄면 늘 hop_sec)."""
+        if self.song_hop_sec:
+            with self.lock:
+                if self.aligner.current.type == "lyric":
+                    return self.song_hop_sec
+        return self.hop_sec
 
     def _recognize(self, seg: np.ndarray, hints: list[str] | None, rec: dict) -> str:
         """인식 요청 하나 (작업 스레드). 실패는 건너뛰고 계속 (끊김은 로그로 남김)."""
