@@ -86,7 +86,7 @@ class Pipeline:
         self.hop_sec = hop_sec or chunk_sec    # 조각을 보내는 간격. chunk_sec 보다 짧으면 겹쳐 보냄
         # 노래 구간 간격 (HELPER_SONG_HOP_SEC, 기본 끔): 추적 위치가 가사 줄이면 이 간격으로만 보내 인식 비용을 줄인다.
         # 12/3 회의 (노래에는 애드리브가 없음). 저장 기록 모의 계산 (개발/results/song_hop_1207): 2초면 요청 21~25% 줄고
-        # ±1큐는 1차 -1.4~-2.1점 · 받아쓰기 녹음 그대로, 노래 뒤 첫 대사 도달이 받아쓰기 녹음 에서 1초 늦음. 3초는 1차 가사 -11점
+        # ±1큐는 1차 -1.4~-2.1점 · 받아쓰기 녹음 그대로, 노래 뒤 첫 대사 도달이 받아쓰기 녹음에서 1초 늦음. 3초는 1차 가사 -11점
         self.song_hop_sec = song_hop_sec if song_hop_sec and song_hop_sec > self.hop_sec else None
         self.workers = max(1, stt_workers or stt.workers)   # 동시에 보내는 인식 요청 수 (없으면 엔진 기본값)
         self.song_segment = song_segment
