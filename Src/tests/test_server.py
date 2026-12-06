@@ -157,3 +157,24 @@ def test_session_uses_engine_chunk_defaults(monkeypatch):
         assert (pipe.chunk_sec, pipe.hop_sec) == (2.5, 2.0)
     finally:
         pipe.stop()
+
+
+def test_listen_set_pauses_typed_session(sample_cues, monkeypatch, tmp_path):
+    """화면의 음성인식 멈춤(listen.set)을 엔진이 받는다 (예전에는 '모르는 메시지'로 버려서 서버 마이크 · 녹음 회차는 계속 인식했음).
+    멈춘 동안 들어온 글자는 추적하지 않고, 다시 켜면 이어서 추적한다."""
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    monkeypatch.setenv("HELPER_LOG_DIR", str(tmp_path))
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "session.start", "show_id": "멈춤", "cue_file": "sample_cues.csv", "input": "text"})
+        ws.send_json({"type": "listen.set", "on": False})
+        ws.send_json({"type": "test.say", "text": lines[0].text})
+        ws.send_json({"type": "listen.set", "on": True})
+        ws.send_json({"type": "test.say", "text": lines[1].text})
+        got, deadline = [], time.time() + 5
+        while time.time() < deadline and not any(m["type"] == "position.update" for m in got):
+            got.append(ws.receive_json())
+        ws.send_json({"type": "session.end", "show_id": "멈춤"})
+    assert [m["cue_id"] for m in got if m["type"] == "position.update"] == [lines[1].id]
+    [path] = list(tmp_path.glob("*_멈춤.jsonl"))
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    assert [r["on"] for r in rows if r["kind"] == "listen"] == [False, True]

@@ -25,9 +25,11 @@ interface Props {
   sentIds: number[]
   /** 위치 맞추기: 이 큐로 추정 위치를 옮긴다 */
   onJump: (cueId: number) => void
+  /** 화면에 보이는지. 팝업을 보는 동안 숨어 있으면 목록 높이가 0이라 따라가지 못해서, 다시 보일 때 지금 줄로 옮긴다 */
+  visible?: boolean
 }
 
-export function ScriptList({ cues, currentId, confidence, threshold, returnId, paused, followerIds, sentIds, onJump }: Props) {
+export function ScriptList({ cues, currentId, confidence, threshold, returnId, paused, followerIds, sentIds, onJump, visible = true }: Props) {
   const listRef = useRef<HTMLOListElement>(null)
   const rowRefs = useRef(new Map<number, HTMLLIElement>())
   const [manualUntil, setManualUntil] = useState(0)
@@ -58,12 +60,12 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
   useEffect(() => {
     const list = listRef.current
     const row = currentId === null ? undefined : rowRefs.current.get(currentId)
-    if (!following || !list || !row) return
+    if (!following || !visible || !list || !row) return
     const view = list.clientHeight
     const at = row.offsetTop - list.scrollTop // 지금 줄이 보이는 자리 (목록 위에서부터 px)
     if (at >= view * FOLLOW_BAND[0] && at + row.offsetHeight <= view * FOLLOW_BAND[1]) return // 보기 좋은 구간 안: 그대로
     list.scrollTo({ top: Math.max(0, row.offsetTop - view * FOLLOW_AT), behavior: 'smooth' })
-  }, [currentId, following])
+  }, [currentId, following, visible])
 
   const pauseFollowing = () => setManualUntil(Date.now() + MANUAL_SCROLL_PAUSE_MS)
   const resumeFollowing = () => setManualUntil(0)

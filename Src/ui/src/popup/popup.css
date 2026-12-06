@@ -116,6 +116,12 @@
   background: #fde8e8;
 }
 
+/* 팀 화면에서 켠 자막 자동 넘기기가 켜져 있음 */
+.pp-banner.auto {
+  color: var(--pp-blue);
+  background: var(--pp-blue-soft);
+}
+
 /* 카드 */
 .pp-card {
   padding: 10px;

@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
+import type { SentSubtitle } from './assist/AdlibPanel'
 import { AssistScreen } from './assist/AssistScreen'
+import type { SendMode } from './assist/SendPanel'
 import { PopupScreen } from './popup/PopupScreen'
 import { captureErrorMessage, startCapture, type Capture } from './browserAudio'
 import type { Cue } from './cues'
 import { isBrowserInput, wireInput, type InputChoice } from './inputs'
+import type { SubtitleSource } from './protocol'
 import { DEFAULT_ALERT_THRESHOLD } from './settings'
+import { teamShortcuts } from './shortcuts'
 import { StartPanel, type StartRequest } from './StartPanel'
 import { engineUrl, useEngine } from './useEngine'
 
@@ -41,6 +45,14 @@ export default function App() {
   const [listening, setListening] = useState(true)
   const listeningRef = useRef(true)
   const capture = useRef<Capture | null>(null)
+  // 두 화면이 같이 쓰는 것 (회차마다 처음으로). 예전에는 팀 화면 안에 있어서 팝업에 다녀오면 자동 넘기기가 수동으로 돌아가고
+  // 송출 기록이 지워졌음 (↓ 다음 줄이 첫 줄로 돌아감). 이제 두 화면을 같이 켜 두고 보이는 쪽만 바꾼다
+  /** 자막 넘기기 수동 / 자동 (팀 화면에서 켬. 팝업을 보는 동안에도 자동 송출은 계속) */
+  const [sendMode, setSendMode] = useState<SendMode>('manual')
+  /** 이번 회차에 보낸 임시 자막 (어느 화면에서 보냈든) */
+  const [subtitles, setSubtitles] = useState<SentSubtitle[]>([])
+  /** 인식된 애드리브를 송출한 때의 마지막 인식 시각. 다른 화면의 애드리브 칸도 그 전 인식은 뺀다 (두 번 송출 막기) */
+  const [adlibConsumedAt, setAdlibConsumedAt] = useState(0)
   /** 회차 번호. 소리 받기 준비가 끝나기 전에 회차를 끝냈으면 늦게 준비된 것을 바로 멈춘다 */
   const run = useRef(0)
 
@@ -58,11 +70,18 @@ export default function App() {
     setCode(next)
   }
 
-  // 팝업 · 시작 화면은 밝게, 팀 화면만 어둡게
+  // 팝업 · 시작 화면은 밝게, 팀 화면만 어둡게. 팀 화면 단축키는 팀 화면이 보일 때만
   const dark = show !== null && teamView
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    teamShortcuts.on = dark
   }, [dark])
+
+  const sendSubtitle = (text: string, source: SubtitleSource) => {
+    send({ type: 'subtitle.send', text, source })
+    setSubtitles((list) => [...list, { at: Date.now(), text, source }])
+    if (source === 'recognized') setAdlibConsumedAt(state.recognitionLog[state.recognitionLog.length - 1]?.at ?? Date.now())
+  }
 
   /** 음성인식 멈춤 / 다시 듣기. 브라우저 소리는 여기서 보내기를 멈추고, 서버 마이크 · 녹음은 엔진이 멈춘다 */
   const listen = (on: boolean) => {
@@ -77,6 +96,9 @@ export default function App() {
     setStartError(null)
     listeningRef.current = true
     setListening(true)
+    setSendMode('manual')
+    setSubtitles([])
+    setAdlibConsumedAt(0)
     const id = ++run.current
     const sent = send({
       type: 'session.start',
@@ -128,40 +150,52 @@ export default function App() {
     )
   }
 
-  if (!teamView) {
-    return (
-      <PopupScreen
-        showName={show.name}
-        cues={show.cues}
-        input={show.input}
-        startedAt={show.startedAt}
-        engine={state}
-        listening={listening}
-        onListen={listen}
-        onSendSubtitle={(text, source) => send({ type: 'subtitle.send', text, source })}
-        onSay={(text) => send({ type: 'test.say', text })}
-        onEnd={end}
-        onTeamView={() => setTeamView(true)}
-      />
-    )
-  }
-
+  // 두 화면을 같이 켜 두고 보이는 쪽만 바꾼다 (display: contents 라서 감싼 div 가 배치에 끼지 않음)
   return (
-    <AssistScreen
-      onSimpleView={() => setTeamView(false)}
-      showName={show.name}
-      cues={show.cues}
-      input={show.input}
-      startedAt={show.startedAt}
-      engine={state}
-      threshold={DEFAULT_ALERT_THRESHOLD}
-      onEnd={end}
-      onSay={(text) => send({ type: 'test.say', text })}
-      onSendSubtitle={(text, source) => send({ type: 'subtitle.send', text, source })}
-      onJump={(cueId) => send({ type: 'position.set', cue_id: cueId })}
-      onSendCue={(cueId, auto) => send({ type: 'cue.send', cue_id: cueId, auto })}
-      onClearScreen={() => send({ type: 'screen.clear' })}
-      onDismissDeviation={(since) => send({ type: 'deviation.dismiss', since })}
-    />
+    <>
+      <div style={{ display: teamView ? 'none' : 'contents' }}>
+        <PopupScreen
+          showName={show.name}
+          cues={show.cues}
+          input={show.input}
+          startedAt={show.startedAt}
+          engine={state}
+          listening={listening}
+          onListen={listen}
+          onSendSubtitle={sendSubtitle}
+          onSay={(text) => send({ type: 'test.say', text })}
+          onEnd={end}
+          onTeamView={() => setTeamView(true)}
+          autoSend={sendMode === 'auto'}
+          onAutoOff={() => setSendMode('manual')}
+          adlibConsumedAt={adlibConsumedAt}
+        />
+      </div>
+      <div style={{ display: teamView ? 'contents' : 'none' }}>
+        <AssistScreen
+          onSimpleView={() => setTeamView(false)}
+          showName={show.name}
+          cues={show.cues}
+          input={show.input}
+          startedAt={show.startedAt}
+          engine={state}
+          threshold={DEFAULT_ALERT_THRESHOLD}
+          onEnd={end}
+          onSay={(text) => send({ type: 'test.say', text })}
+          onSendSubtitle={sendSubtitle}
+          onJump={(cueId) => send({ type: 'position.set', cue_id: cueId })}
+          onSendCue={(cueId, auto) => send({ type: 'cue.send', cue_id: cueId, auto })}
+          onClearScreen={() => send({ type: 'screen.clear' })}
+          onDismissDeviation={(since) => send({ type: 'deviation.dismiss', since })}
+          mode={sendMode}
+          onMode={setSendMode}
+          sent={subtitles}
+          listening={listening}
+          onListen={listen}
+          adlibConsumedAt={adlibConsumedAt}
+          active={teamView}
+        />
+      </div>
+    </>
   )
 }

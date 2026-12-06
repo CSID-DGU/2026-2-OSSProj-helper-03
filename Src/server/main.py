@@ -366,6 +366,13 @@ async def ws_endpoint(ws: WebSocket):
                     continue
                 if pipe:
                     pipe.dismiss(since)
+            elif kind == "listen.set":
+                # 음성인식 멈춤 / 다시 듣기 (화면 버튼). 서버 마이크 · 녹음 파일 회차도 인식 요청을 멈춘다
+                on = msg.get("on", True) is not False
+                if pipe:
+                    pipe.set_listening(on)
+                else:
+                    log.warning("listen.set: 진행 중인 회차가 없음")
             elif kind == "settings.update":
                 log.info("설정 변경: %s", msg)
                 if pipe:

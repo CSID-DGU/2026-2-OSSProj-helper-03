@@ -33,6 +33,11 @@ interface Props {
   onEnd: () => void
   /** 팀용 전체 화면(예전 보조 화면)으로 */
   onTeamView: () => void
+  /** 팀 화면에서 켠 자막 자동 넘기기가 켜져 있는지. 팝업을 보는 동안에도 자동 송출은 계속되므로 여기서도 보이고 끌 수 있게 */
+  autoSend: boolean
+  onAutoOff: () => void
+  /** 어느 화면에서든 인식된 애드리브를 송출한 때의 마지막 인식 시각 (두 번 송출 막기) */
+  adlibConsumedAt: number
 }
 
 interface SentAdlib {
@@ -49,6 +54,7 @@ const spoken = (c: Cue) => c.type === 'dialogue' || c.type === 'lyric'
 export function PopupScreen(props: Props) {
   const { showName, cues, input: inputMode, startedAt, engine, listening, onListen, onSendSubtitle, onSay, onEnd, onTeamView } =
     props
+  const { autoSend, onAutoOff, adlibConsumedAt } = props
   const now = useNow()
   const { position, deviation, deviationLog, recognitionLog, connection, lastMessageAt, error } = engine
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
@@ -101,6 +107,14 @@ export function PopupScreen(props: Props) {
         </button>
       </header>
 
+      {autoSend && (
+        <p className="pp-banner auto">
+          자막 자동 넘기기가 켜져 있어요 (팀 화면에서 켬)
+          <button className="pp-link" onClick={onAutoOff}>
+            끄기
+          </button>
+        </p>
+      )}
       {connection !== 'open' && <p className="pp-banner warn">엔진과 연결이 끊겼어요. 다시 연결하는 중…</p>}
       {connection === 'open' && stale && listening && <p className="pp-banner warn">엔진 응답이 늦어요</p>}
       {shownError && (
@@ -138,6 +152,7 @@ export function PopupScreen(props: Props) {
         currentId={position?.cue_id ?? null}
         cueById={cueById}
         onSend={send}
+        consumedFloor={adlibConsumedAt}
       />
 
       {lastSent && (

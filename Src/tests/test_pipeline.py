@@ -149,7 +149,7 @@ def test_concurrent_requests_keep_up_in_order(sample_cues):
     pipe, shown = run_slow(sample_cues, stt, workers=3)
     assert stt.peak >= 2                                                   # 실제로 동시에 보냄
     assert [r["chunk_end"] for r in pipe.records] == ends
-    assert pipe.stats == {"skipped": 0, "late": 0, "late_dropped": 0}
+    assert pipe.stats == {"skipped": 0, "late": 0, "late_dropped": 0, "paused": 0}
     assert shown == lines[:6]                                              # 처리는 조각 순서대로
 
 
@@ -421,3 +421,28 @@ def test_song_hop_sends_fewer_chunks_on_lyric_lines(sample_cues, silence):
     assert sent(lyric.id, 3.0) < sent(lyric.id, None) - 2         # 12초: 1.5초마다 8번 → 3초마다 4번 안팎
     assert sent(dialogue.id, 3.0) == sent(dialogue.id, None)       # 대사 줄에서는 그대로
     assert Pipeline(sample_cues, silence, FakeSTT([]), print, hop_sec=1.5, song_hop_sec=1.0).song_hop_sec is None
+
+
+def test_paused_listening_sends_no_chunks(sample_cues, silence):
+    """음성인식 멈춤 (listen.set on=false): 소리는 받아도 인식 요청을 보내지 않는다 (서버 마이크 · 녹음 파일 회차의 요금).
+    다시 켜면 그때부터 보낸다."""
+    stt = FakeSTT([])
+    pipe = Pipeline(sample_cues, silence[:16000 * 12], stt, [].append, speed=30, chunk_sec=3.0, hop_sec=1.5)
+    pipe.set_listening(False)
+    pipe.start()
+    pipe.source.done.wait(timeout=5)
+    time.sleep(0.3)
+    pipe.stop()
+    pipe.join(timeout=5)
+    assert pipe.records == [] and pipe.stats["paused"] >= 6
+
+    stt = FakeSTT([])
+    pipe = Pipeline(sample_cues, silence[:16000 * 12], stt, [].append, speed=30, chunk_sec=3.0, hop_sec=1.5)
+    pipe.set_listening(False)
+    pipe.set_listening(True)
+    pipe.start()
+    pipe.source.done.wait(timeout=5)
+    time.sleep(0.3)
+    pipe.stop()
+    pipe.join(timeout=5)
+    assert len(pipe.records) >= 7 and pipe.stats["paused"] == 0

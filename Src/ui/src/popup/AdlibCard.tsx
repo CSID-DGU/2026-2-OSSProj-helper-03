@@ -28,9 +28,11 @@ interface Props {
   cueById: Map<number, Cue>
   /** subtitle = 관객 화면에 나갈 글자, adlib · anchorId = 오퍼레이터 화면에 파란색으로 표시할 것 */
   onSend: (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null) => void
+  /** 다른 화면(팀 화면)에서 인식된 애드리브를 송출한 때의 마지막 인식 시각. 그 전 인식은 이미 보낸 것으로 보고 뺀다 */
+  consumedFloor?: number
 }
 
-export function AdlibCard({ deviation, deviationLog, recognitionLog, now, currentId, cueById, onSend }: Props) {
+export function AdlibCard({ deviation, deviationLog, recognitionLog, now, currentId, cueById, onSend, consumedFloor = 0 }: Props) {
   const [manual, setManual] = useState(false) // '직접 쓰기'로 열었음
   const [edited, setEdited] = useState<string | null>(null) // 고치기 시작하면 고정한 글자
   const [frozenAt, setFrozenAt] = useState<number | null>(null)
@@ -68,7 +70,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     from = lastSince
     if (endedAt !== null) to = endedAt - RETURN_MSG_MARGIN_MS
   }
-  from = Math.max(from, consumedAt)
+  from = Math.max(from, consumedAt, consumedFloor)
   const heard = recognitionLog.filter((e) => e.at > from && e.at < to)
   const recognized = mergeTranscripts(heard.map((e) => e.transcript))
   const text = edited ?? recognized

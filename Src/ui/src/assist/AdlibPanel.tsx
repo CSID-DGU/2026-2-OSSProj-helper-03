@@ -35,6 +35,8 @@ interface Props {
   recognitionLog: RecognitionEntry[]
   sent: SentSubtitle[]
   now: number
+  /** 다른 화면(팝업)에서 인식된 애드리브를 송출한 때의 마지막 인식 시각. 그 전 인식은 이미 보낸 것으로 보고 뺀다 */
+  consumedFloor?: number
   onSend: (text: string, source: SubtitleSource) => void
 }
 
@@ -43,7 +45,7 @@ const clock = (ms: number) =>
 
 const SOURCE_LABEL: Record<SubtitleSource, string> = { recognized: '인식 수정', manual: '직접 작성' }
 
-export function AdlibPanel({ deviationSince, deviationLog, recognitionLog, sent, now, onSend }: Props) {
+export function AdlibPanel({ deviationSince, deviationLog, recognitionLog, sent, now, consumedFloor = 0, onSend }: Props) {
   const [openedAt, setOpenedAt] = useState<number | null>(null) // 직접 연 시각
   const [edited, setEdited] = useState<string | null>(null) // ①을 누르거나 고치면 고정한 글자
   const [frozenAt, setFrozenAt] = useState<number | null>(null) // ①을 고정할 때 들어 있던 마지막 인식의 받은 시각
@@ -82,7 +84,7 @@ export function AdlibPanel({ deviationSince, deviationLog, recognitionLog, sent,
     from = lastSince
     if (endedAt !== null) to = endedAt - RETURN_MSG_MARGIN_MS
   }
-  from = Math.max(from, consumedAt)
+  from = Math.max(from, consumedAt, consumedFloor)
   const heard = recognitionLog.filter((e) => e.at > from && e.at < to)
   const recognized = mergeTranscripts(heard.map((e) => e.transcript))
   const text1 = edited ?? recognized
