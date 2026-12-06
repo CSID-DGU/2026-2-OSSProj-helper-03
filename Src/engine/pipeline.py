@@ -175,7 +175,7 @@ class Pipeline:
             return self.aligner.hint_cues()
 
     def _hint_texts(self) -> list[str] | None:
-        return [c.text for c in self._hint_cues()] or None
+        return [c.spoken for c in self._hint_cues() if c.spoken] or None
 
     def _handle(self, text: str, audio_end: float, transcript: str | None = None, start: float | None = None,
                 loud: bool | None = None):
@@ -258,7 +258,7 @@ class Pipeline:
                 rec = {"chunk_start": max(0.0, end - self.chunk_sec), "chunk_end": end,
                        "hints": [c.id for c in hints]}
                 seg = self.source.segment(rec["chunk_start"], end)
-                fut = pool.submit(self._recognize, seg, [c.text for c in hints] or None, rec)
+                fut = pool.submit(self._recognize, seg, [c.spoken for c in hints if c.spoken] or None, rec)
                 self.records.append(rec)
                 pending.append((rec, fut))
                 busy.append(fut)

@@ -589,3 +589,13 @@ def test_step_extra_is_longest_unexplained_part(sample_cues):
     off = Aligner(sample_cues, extra_check=0)
     off.update(lines[0].text, 3.0)
     assert off.update("오늘 저녁에는 맛있는 국수를 먹으러 갈까", 6.0).extra == 0
+
+
+def test_speaking_time_ignores_markup():
+    """말하는 시간(음절 수)은 괄호 안 인물 이름을 빼고 센다."""
+    from engine.aligner import Aligner
+    from engine.cue_loader import parse_cues
+
+    cues = parse_cues("id,order,type,speaker,text\n1,1,dialogue,,(김민수) 안녕하세요\n2,2,dialogue,,반갑습니다\n")
+    al = Aligner(cues)
+    assert al.syl[1] - al.syl[0] == 5

@@ -94,7 +94,7 @@ def live(cues, audio_path, args, kw) -> tuple[list[tuple[float, int]], list[dict
     end = min(hop, args.chunk)
     while end <= len(audio) / SR + 1e-6:
         seg = audio[int(max(0.0, end - args.chunk) * SR):int(end * SR)]
-        hints = None if args.no_hints else ([c.text for c in al.hint_cues()] or None)
+        hints = None if args.no_hints else ([c.spoken for c in al.hint_cues() if c.spoken] or None)
         t0 = time.perf_counter()
         try:
             raw = stt.transcribe(seg, hints)

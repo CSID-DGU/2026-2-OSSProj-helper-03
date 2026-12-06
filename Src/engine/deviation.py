@@ -293,7 +293,7 @@ class DeviationDetector:
             self.line_heard_ms += dt
         if not self.overrun_rate or self.deviating or hold or step.cue.type != "dialogue":
             return None
-        expected = int(syllables(step.cue.text) / self.overrun_rate * 1000)
+        expected = int(syllables(step.cue.spoken) / self.overrun_rate * 1000)
         if self.line_heard_ms <= expected + self.overrun_margin_ms:
             return None
         self.overrun_dev = True
