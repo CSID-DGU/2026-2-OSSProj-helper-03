@@ -1,11 +1,12 @@
 // ③ 대본 목록 + ① 현재 위치와 신뢰도.
-// 전체 큐를 그리고 엔진이 추정한 줄을 가운데로 따라간다. 손으로 스크롤하면 잠시 따라가기를 멈춘다.
+// 전체 큐를 그리고 엔진이 추정한 줄을 따라간다. 지금 줄이 목록의 보기 좋은 구간(FOLLOW_BAND)에 있으면 그대로 두고,
+// 벗어날 때만 한 번에 옮긴다 (줄마다 목록이 움직이지 않게). 손으로 스크롤하면 잠시 따라가기를 멈춘다.
 // 위치 맞추기: 줄을 누르거나 이전/다음 버튼, 큐 번호 칸(단축키 G)으로 추정 위치를 고친다 (엔진에 position.set, 송출 아님).
 // 실제 공연은 큐가 1,000개쯤이라 위치를 잃으면 스크롤로 찾기 어려워서 번호로 바로 간다.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CUE_TYPE_LABEL, type Cue } from '../cues'
-import { MANUAL_SCROLL_PAUSE_MS } from '../settings'
+import { FOLLOW_AT, FOLLOW_BAND, MANUAL_SCROLL_PAUSE_MS } from '../settings'
 import { shortcutEvent } from '../shortcuts'
 
 interface Props {
@@ -58,8 +59,10 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
     const list = listRef.current
     const row = currentId === null ? undefined : rowRefs.current.get(currentId)
     if (!following || !list || !row) return
-    const top = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2
-    list.scrollTo({ top, behavior: 'smooth' })
+    const view = list.clientHeight
+    const at = row.offsetTop - list.scrollTop // 지금 줄이 보이는 자리 (목록 위에서부터 px)
+    if (at >= view * FOLLOW_BAND[0] && at + row.offsetHeight <= view * FOLLOW_BAND[1]) return // 보기 좋은 구간 안: 그대로
+    list.scrollTo({ top: Math.max(0, row.offsetTop - view * FOLLOW_AT), behavior: 'smooth' })
   }, [currentId, following])
 
   const pauseFollowing = () => setManualUntil(Date.now() + MANUAL_SCROLL_PAUSE_MS)
