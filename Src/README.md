@@ -17,7 +17,7 @@ Src/
 │   ├── protocol         엔진 → 화면 메시지 (ui/src/protocol.ts 와 같은 필드)
 │   ├── output           ⑧ 송출 연동: 오퍼레이터 송출 → 오롯플래닛 관객 화면 신호
 │   └── pipeline         ②~⑤ 연결 (재생 · 인식 · 상태 스레드)
-├── server/          로컬 서버 (FastAPI, WebSocket ws://localhost:8000/ws). 인터넷에 올리는 방법은 DEPLOY.md
+├── server/          로컬 서버 (FastAPI, WebSocket ws://localhost:8000/ws). 인터넷에 올리는 방법은 DEPLOY.md, 인터넷 없이 노트북 한 대로는 OFFLINE.md
 ├── ui/              보조 화면 (React, Vite, TypeScript)
 ├── eval/            성능 측정 (정답 라벨로 ±1큐 정확도 · 도달 지연, suite.py 는 고정 시험 세트를 한 번에 돌려 표로)
 ├── tools/           convert_cues.py (큐 CSV → 화면 형식)
