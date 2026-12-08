@@ -60,6 +60,8 @@ const RECOGNITION_LOG_MAX = 300
 
 export interface EngineState {
   connection: Connection
+  /** 연결이 열린 횟수. 회차 중에 늘면 끊겼다 다시 붙은 것 (App 이 회차를 이어서 연다) */
+  opens: number
   position: PositionUpdate | null
   /** 지나간 줄: 지금 위치로 오면서 화면에 안 뜨고 지나간 줄. 위치가 다시 바뀌면 그 이동의 것으로 바뀐다 */
   passedIds: number[]
@@ -82,6 +84,7 @@ export interface EngineState {
 
 const initialState: EngineState = {
   connection: 'connecting',
+  opens: 0,
   position: null,
   passedIds: [],
   deviation: null,
@@ -98,13 +101,22 @@ type Action =
   | { kind: 'connection'; connection: Connection }
   | { kind: 'message'; msg: ServerMessage; at: number }
   | { kind: 'reset' }
+  | { kind: 'resumed'; at: number }
 
 function reducer(state: EngineState, action: Action): EngineState {
   switch (action.kind) {
     case 'connection':
-      return { ...state, connection: action.connection }
+      return { ...state, connection: action.connection, opens: state.opens + (action.connection === 'open' ? 1 : 0) }
     case 'reset':
-      return { ...initialState, connection: state.connection }
+      return { ...initialState, connection: state.connection, opens: state.opens }
+    case 'resumed': {
+      // 이어서 연 회차는 끊기기 전 이탈을 모르므로 화면에서 닫는다 (약한 알림으로 닫아 복귀 강조 · 추천 고정은 안 함)
+      const open = state.deviation !== null && state.deviation.return_cue_id === null
+      if (!open || !state.deviation) return state
+      if (!state.position) return { ...state, deviation: null, deviationAt: null }
+      const closed: DeviationAlert = { ...state.deviation, return_cue_id: state.position.cue_id, soft: true }
+      return { ...state, deviation: closed, deviationAt: action.at, deviationLog: logDeviation(state.deviationLog, closed, action.at) }
+    }
     case 'message': {
       const { msg, at } = action
       const next = { ...state, lastMessageAt: at }
@@ -227,5 +239,8 @@ export function useEngine(url: string = ENGINE_URL) {
   /** 회차를 새로 시작할 때 이전 회차 상태를 비운다 */
   const reset = useCallback(() => dispatch({ kind: 'reset' }), [])
 
-  return { state, send, sendAudio, reset }
+  /** 끊긴 회차를 이어서 열었을 때: 그 전에 열려 있던 이탈 알림을 닫는다 */
+  const resumed = useCallback((at: number) => dispatch({ kind: 'resumed', at }), [])
+
+  return { state, send, sendAudio, reset, resumed }
 }

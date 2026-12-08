@@ -82,7 +82,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
    - `--build-service-account`: 2번에서 만든 빌드용 계정으로 이미지를 만듭니다.
    - `--service-account`: 엔진은 음성인식 권한만 있는 계정으로 실행합니다.
    - `--allow-unauthenticated`: 테스터 브라우저가 바로 연결해야 해서 Google 로그인은 끕니다. 대신 접속 코드로 막습니다.
-   - `--timeout 3600`: WebSocket 연결을 최대 1시간 유지합니다 (기본 5분이면 회차 중간에 끊김).
+   - `--timeout 3600`: WebSocket 연결을 최대 1시간 유지합니다 (기본 5분이면 회차 중간에 끊김). Cloud Run 은 1시간보다 길게는 못 둡니다. 1시간이 지나 끊기면 화면이 바로 다시 붙어 같은 회차를 마지막 위치에서 이어서 엽니다 (`session.start`의 `resume`, 끊긴 1 ~ 2초 소리만 빠짐).
    - `--max-instances 1`: 회차 상태를 서버 메모리에 두기 때문에 서버는 한 대만 띄웁니다.
 
 4. 끝나면 나오는 `Service URL` 뒤에 `/health`를 붙여 열어 봅니다. `{"ok":true,"stt":"google","inputs":["browser","text"]}`가 보이면 됩니다. 화면에 넣을 엔진 주소는 `https`를 `wss`로 바꾸고 `/ws`를 붙인 것입니다 (예: `wss://helper-engine-353331924752.asia-northeast3.run.app/ws`).

@@ -94,6 +94,30 @@ def test_typed_input_session_over_websocket(sample_cues, monkeypatch, tmp_path):
         <= next(r for r in rows if r["kind"] == "subtitle").items()
 
 
+def test_resume_session_after_reconnect(sample_cues, monkeypatch):
+    """끊겼다 다시 붙은 화면이 resume 으로 회차를 열면 마지막 위치에서 이어서 추적한다. 녹음 재생 회차는 이어서 못 염."""
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    monkeypatch.setenv("HELPER_LOG_DIR", "off")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "session.start", "show_id": "이어서", "cue_file": "sample_cues.csv", "input": "text",
+                      "resume": True, "resume_cue_id": lines[4].id})
+        first = ws.receive_json()
+        while first["type"] != "position.update":   # 소리 상태(input.status)는 건너뜀
+            first = ws.receive_json()
+        assert first["cue_id"] == lines[4].id
+        ws.send_json({"type": "test.say", "text": lines[5].text})   # 이어서 다음 줄
+        msg = ws.receive_json()
+        while msg["type"] != "position.update":
+            msg = ws.receive_json()
+        assert msg["cue_id"] == lines[5].id
+        ws.send_json({"type": "session.start", "show_id": "녹음", "cue_file": "sample_cues.csv", "input": "file",
+                      "resume": True, "resume_cue_id": lines[4].id})
+        err = ws.receive_json()
+        while err["type"] != "engine.error":
+            err = ws.receive_json()
+        assert err["during"] == "session.start" and "처음부터" in err["message"]
+
+
 def test_unknown_input_mode_does_not_start(monkeypatch):
     msgs = []
     import pytest

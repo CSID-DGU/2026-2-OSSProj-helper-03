@@ -31,6 +31,13 @@ export interface SessionStart {
    * 녹음 재생(file)은 큐 파일 옆 녹음을 틀어야 해서 서버 폴더에서 찾는다.
    */
   cue_csv?: string
+  /**
+   * (추가) 연결이 끊겼다 다시 붙은 화면이 같은 회차를 이어서 연다. 배포본(Cloud Run --timeout 3600)은 WebSocket 을
+   * 1시간에 끊고, 끊기면 서버가 회차를 닫는다. 서버는 resume_cue_id(마지막 위치)에서 추적을 다시 시작하고 관객 화면은 그대로 둔다.
+   * 녹음 재생(file)은 녹음이 처음부터 다시 돌아서 이어서 못 연다 (engine.error)
+   */
+  resume?: boolean
+  resume_cue_id?: number | null
 }
 
 /** 회차 종료 */

@@ -7,6 +7,9 @@
       input = file(녹음 파일 재생) / mic(마이크) / text(대사 입력 테스트) / browser(브라우저가 보낸 소리).
       없으면 .env 의 HELPER_INPUT. 큐는 cue_csv(화면이 보낸 큐 파일 내용, CSV 또는 자막 JSON)가 있으면 그것을, 없으면
       cue_file 이름을 HELPER_DATA_DIR 에서 찾는다 (녹음 재생은 큐 파일 옆 녹음을 틀어야 해서 항상 폴더에서)
+      resume = true, resume_cue_id = 마지막 위치: 연결이 끊겼다 다시 붙은 화면이 같은 회차를 이어서 연다.
+      배포본(Cloud Run --timeout 3600)은 WebSocket 을 1시간에 끊고, 끊기면 서버는 회차를 닫으므로 1시간 넘는 공연에 필요.
+      추적은 그 큐에서 다시 시작하고, 관객 화면은 비우지 않는다. 녹음 재생(file)은 녹음이 처음부터 다시 돌아서 안 됨
 - (바이너리)                         : browser 회차에서 브라우저가 보낸 소리 (16kHz 모노 PCM16 조각)
 - session.end   {show_id}           : 멈춤
 - test.say {text}                   : 대사 입력 테스트 회차에서, 친 글자를 음성인식 결과 한 번으로 보고 추적
@@ -142,6 +145,8 @@ def start_session(msg: dict, emit) -> Pipeline:
         raise ValueError(f"모르는 소리 입력: {mode} ({' / '.join(INPUT_MODES)})")
     if mode not in allowed_inputs():
         raise ValueError(f"이 서버에서는 '{mode}' 입력을 쓸 수 없습니다 ({' / '.join(allowed_inputs())})")
+    if msg.get("resume") and mode == "file":
+        raise ValueError("엔진 연결이 끊겨 녹음 재생 회차가 멈췄습니다. 녹음은 이어서 틀 수 없어 처음부터 다시 시작해야 합니다")
     cues, cue_path, cue_name = read_cues(msg, mode)
     if mode == "text":        # 대사 입력 테스트: 소리 · 음성인식 없이 화면이 보낸 글자를 쓴다
         stt, audio, src, speed = TypedInput(), TextSource(), "대사 입력", 1.0
@@ -304,7 +309,14 @@ async def ws_endpoint(ws: WebSocket):
                     _starting -= 1
                 _live.add(pipe)
                 show_id = msg.get("show_id")
-                audience.publish(audience_message("none", show_id))
+                if msg.get("resume"):   # 끊겼다 다시 붙은 화면: 마지막 위치에서 이어서. 관객 화면은 그대로 둔다
+                    cue_id = msg.get("resume_cue_id")
+                    pipe.record("resume", cue=cue_id)
+                    log.info("연결이 다시 붙어 회차를 이어서 엶 (#%s)", cue_id)
+                    if isinstance(cue_id, int) and not pipe.jump_to(cue_id):
+                        log.warning("이어서 열 위치를 모름: #%s", cue_id)
+                else:
+                    audience.publish(audience_message("none", show_id))
                 if limit_sec > 0:
                     limit_task = asyncio.create_task(time_limit(pipe))
             elif kind == "session.end":

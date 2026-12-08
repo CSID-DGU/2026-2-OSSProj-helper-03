@@ -396,10 +396,11 @@ wss.on('connection', (ws) => {
         } catch {
           showCues = cues
         }
-        publish('none', showId)
+        if (!msg.resume) publish('none', showId)   // 이어서 연 회차는 관객 화면을 그대로
         if (msg.input === 'text') {
           const text = new TextSession(ws, msg.show_id)
           text.start()
+          if (msg.resume && msg.resume_cue_id != null) text.jump(msg.resume_cue_id)
           session = text
         } else {
           if (msg.input === 'mic' || msg.input === 'browser') console.log('[mock] 마이크 · 브라우저 소리는 흉내만 냄: 시나리오를 재생')
