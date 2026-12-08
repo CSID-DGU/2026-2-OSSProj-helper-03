@@ -126,7 +126,17 @@ class Pipeline:
         여기서 인식 요청을 멈춘다. 스트리밍 엔진은 받은 결과만 버린다 (요청은 계속, 지금 배포 · 로컬 기본은 조각 방식)."""
         if on == self.listening.is_set():
             return
-        (self.listening.set if on else self.listening.clear)()
+        with self.lock:
+            (self.listening.set if on else self.listening.clear)()
+            det = self.detector
+            # 멈출 때 열려 있던 이탈 · 먼저 보낸 약한 알림은 닫는다 (멈춘 동안 결과가 안 와서 화면 카드가 계속 떠 있었음).
+            # 정말 돌아온 것은 아니라 약한 복귀로 (화면이 복귀 강조 · 추천 고정을 안 함)
+            since = det.since if det.deviating else det.early_since
+            # 멈출 때와 다시 켤 때 모두 이탈 판단을 지금 위치에서 다시 시작 (멈춘 동안 흐른 시간을 이탈 · 줄 길이 초과로 세지 않게)
+            det.reset(self.aligner.pos)
+            cue = self.aligner.current
+        if not on and since is not None:
+            self.emit(deviation_alert(START_TYPE, since, cue.id, True))
         self.record("listen", on=on, t=round(self.source.now_audio(), 3))
         log.info("음성인식 %s", "다시 켬" if on else "멈춤")
 
@@ -316,7 +326,8 @@ class Pipeline:
                 self.fail_streak += 1
                 alert = self.fail_streak == FAIL_ALERT_AFTER
             if alert:                    # 연달아 실패하면 한 번 알린다 (성공하면 다시 셈)
-                self.emit(engine_error(f"음성인식 요청이 {FAIL_ALERT_AFTER}번 연달아 실패했습니다: {ex}", "recognize"))
+                self.emit(engine_error(f"음성인식 요청이 {FAIL_ALERT_AFTER}번 연달아 실패했습니다 (인터넷 연결을 확인하세요. "
+                                       f"돌아오면 다음 조각부터 다시 인식합니다): {ex}", "recognize"))
         else:
             with self.lock:
                 self.fail_streak = 0
