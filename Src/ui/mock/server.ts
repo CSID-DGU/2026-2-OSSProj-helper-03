@@ -14,7 +14,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { parseCueCsv, parseCueFile } from '../src/cues.ts'
 import type { Cue } from '../src/cues.ts'
 import type { AudienceSubtitle, ClientMessage, DeviationType, ServerMessage } from '../src/protocol.ts'
-import { subtitleText, subtitleTone } from '../src/subtitleText.ts'
+import { blockText, songBlock, subtitleText, subtitleTone } from '../src/subtitleText.ts'
 
 const PORT = Number(process.env.MOCK_PORT ?? 8000)
 const TICK_MS = Number(process.env.MOCK_TICK_MS ?? 1500)
@@ -423,6 +423,7 @@ wss.on('connection', (ws) => {
         {
           const cue = showCues.find((c) => c.id === msg.cue_id)
           if (cue?.type === 'blackout') publish('blank', showId)
+          else if (cue?.type === 'lyric') publish('line', showId, blockText(songBlock(showCues, cue.id)))   // 가사는 3 ~ 4줄 묶음
           else if (cue) publish('line', showId, subtitleText(cue), subtitleTone(cue))
         }
         break

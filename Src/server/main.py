@@ -337,7 +337,8 @@ async def ws_endpoint(ws: WebSocket):
                     send_signal(text_signal(text))
                     audience.publish(audience_message("line", show_id, text))
             elif kind == "cue.send":
-                # 대본 큐 송출: 오퍼레이터가 확인하고 누른 줄 하나 → 그 줄 번호 신호 (암전 줄은 화면 끄기)
+                # 대본 큐 송출: 오퍼레이터가 확인하고 누른 줄 하나 → 그 줄 번호 신호 (암전 줄은 화면 끄기).
+                # 가사는 화면이 묶음 첫 줄 번호를 보내고, 관객 화면에는 3 ~ 4줄 묶음을 한 번에 띄운다
                 auto = bool(msg.get("auto"))
                 log.info("큐 송출: #%s%s", msg.get("cue_id"), " (자동)" if auto else "")
                 if pipe:
@@ -350,7 +351,7 @@ async def ws_endpoint(ws: WebSocket):
                 cue = pipe.cues.get(cue_id) if pipe else None
                 send_signal(cue_signal(cue_id, cue.type if cue else None))
                 if cue:
-                    audience.publish(cue_message(cue, show_id))
+                    audience.publish(cue_message(cue, show_id, list(pipe.cues.values())))
             elif kind == "screen.clear":
                 # 관객 화면 비우기: 잘못 보낸 줄을 바로 내리거나 비상일 때 → 화면 끄기 신호
                 log.info("관객 화면 비우기")

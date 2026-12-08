@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Cue } from '../cues'
+import { songBlock } from '../subtitleText'
 import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
 import { AUTO_SEND_MAX_STEP, NEXT_LINES_SHOWN, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
@@ -135,18 +136,24 @@ export function AssistScreen(props: Props) {
         : [],
     [suggestId, position?.cue_id, passedIds, sentIds, cueById],
   )
-  // 송출: 추천 큐, 곧 나올 짧은 줄, 다음 상황 자막 모두 누른 줄 하나만 보낸다
+  // 송출: 추천 큐, 곧 나올 짧은 줄, 다음 상황 자막 모두 누른 줄 하나만 보낸다.
+  // 노래 가사는 3 ~ 4줄 묶음으로: 묶음 첫 줄 번호를 보내고 관객 화면에 묶음 전체를 띄운다. 묶음 줄은 모두 송출한 것으로
   const sendCue = (cue: Cue, auto = false) => {
-    onSendCue(cue.id, auto)
-    setSentCue({ id: cue.id, at: Date.now() })
-    setSentIds((ids) => [...ids, cue.id])
+    const block = songBlock(cues, cue.id)
+    const first = block[0] ?? cue
+    onSendCue(first.id, auto)
+    setSentCue({ id: first.id, at: Date.now() })
+    setSentIds((ids) => [...ids, ...(block.length > 0 ? block : [cue]).map((c) => c.id)])
   }
 
-  // ↓ ↑ 손 송출: 마지막으로 송출한 대본 큐의 다음 줄 / 앞 줄 (대본 목록 순서, 상황 설명 줄 포함)
+  // ↓ ↑ 손 송출: 마지막으로 송출한 대본 큐의 다음 줄 / 앞 줄 (대본 목록 순서, 상황 설명 줄 포함).
+  // 가사 묶음을 보냈으면 묶음 끝 다음 줄 / 묶음 앞 줄 (노래는 ↓ 한 번에 다음 묶음). 자동 넘기기도 묶음 안에서는 다시 안 보냄
   const indexById = useMemo(() => new Map(cues.map((c, i) => [c.id, i])), [cues])
-  const lastIndex = sentCue ? (indexById.get(sentCue.id) ?? -1) : -1
+  const sentBlock = useMemo(() => (sentCue ? songBlock(cues, sentCue.id) : []), [cues, sentCue])
+  const firstIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[0].id) ?? -1) : -1
+  const lastIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[sentBlock.length - 1].id) ?? -1) : -1
   const nextLine = cues[lastIndex + 1]
-  const prevLine = lastIndex > 0 ? cues[lastIndex - 1] : undefined
+  const prevLine = firstIndex > 0 ? cues[firstIndex - 1] : undefined
   // 그다음 줄들: 다음 줄(↓) 뒤로 몇 줄을 미리 보여 준다 (손 송출할 때 앞으로 올 줄을 보며 준비)
   const afterLines = cues.slice(lastIndex + 2, lastIndex + 2 + NEXT_LINES_SHOWN)
 
@@ -324,6 +331,7 @@ export function AssistScreen(props: Props) {
             mode={mode}
             autoHold={auto.hold}
             onSend={sendCue}
+            blockSize={(cue) => songBlock(cues, cue.id).length}
           />
           <AdlibPanel
             deviationSince={deviating && deviation ? deviation.since : null}
@@ -335,7 +343,7 @@ export function AssistScreen(props: Props) {
             onSend={sendSubtitle}
           />
           <PhonePreview
-            cue={!showTemp && sentCue ? cueById.get(sentCue.id) : undefined}
+            cues={!showTemp ? sentBlock : []}
             temp={showTemp ? lastTemp.text : undefined}
             cleared={cleared}
             onClear={clearScreen}
