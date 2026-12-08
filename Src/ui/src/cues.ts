@@ -27,6 +27,17 @@ const TYPE_ALIASES: Record<string, CueType> = {
   notice: 'notice', 안내: 'notice',
 }
 
+// 자막 서식 (12/3 회의): 괄호 안 인물 이름(휴대폰에서 파란색) · 꺾쇠 안 글자(주황색)는 배우가 말하지 않는 글자.
+// 엔진 engine/cue_loader.py spoken_text 와 같은 규칙. 화면에 보이는 글자(text)는 그대로 둔다.
+const MARKUP = /\([^()]*\)|（[^（）]*）|<[^<>]*>|＜[^＜＞]*＞|〈[^〈〉]*〉/g
+
+/** 배우가 말하는 글자만 (괄호 · 꺾쇠 안 서식을 뺌). "(민수) 안녕" → "안녕" */
+export const spokenText = (text: string) => text.replace(MARKUP, ' ').replace(/\s+/g, ' ').trim()
+
+/** 대사 · 가사인데 서식을 빼면 말할 글자가 없는 줄(예: "<음악: 제목>")은 안내로 (엔진도 추적하지 않음) */
+const trackedType = (type: CueType, text: string): CueType =>
+  (type === 'dialogue' || type === 'lyric') && !/[0-9A-Za-z가-힣]/.test(spokenText(text)) ? 'notice' : type
+
 /** 큐 CSV 열 (임시). 데이터 담당과 열이 확정되면 여기를 고친다. */
 export const CUE_CSV_COLUMNS = ['id', 'order', 'type', 'speaker', 'text'] as const
 
@@ -92,7 +103,7 @@ export function parseCueCsv(source: string): Cue[] {
       if (!Number.isInteger(id)) throw new Error(`${line}번째 줄: id가 숫자가 아닙니다.`)
       if (!Number.isInteger(order)) throw new Error(`${line}번째 줄: order가 숫자가 아닙니다.`)
       if (!type) throw new Error(`${line}번째 줄: 알 수 없는 유형 "${get('type')}"`)
-      return { id, order, type, speaker: get('speaker'), text: get('text') }
+      return { id, order, type: trackedType(type, get('text')), speaker: get('speaker'), text: get('text') }
     })
     .sort((a, b) => a.order - b.order)
 }
@@ -138,7 +149,7 @@ export function parseSubtitleJson(source: string, lang = 'kor'): Cue[] {
     const rawType = String(item.type ?? '').trim()
     const type = rawType ? TYPE_ALIASES[rawType] : text ? 'dialogue' : 'notice'
     if (!type) throw new Error(`${n}번째 자막 (idx ${idx}): 알 수 없는 유형 "${rawType}"`)
-    return { id: idx, order: n, type, speaker: String(item.speaker ?? '').trim(), text }
+    return { id: idx, order: n, type: trackedType(type, text), speaker: String(item.speaker ?? '').trim(), text }
   })
   if (!cues.some((c) => c.text)) throw new Error(`자막 파일에 ${lang} 문장이 없습니다 (위치 추적에 쓰는 언어).`)
   return cues

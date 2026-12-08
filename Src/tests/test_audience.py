@@ -4,7 +4,7 @@ import time
 from fastapi.testclient import TestClient
 
 import server.main as srv
-from server.audience import cue_message, hub, subtitle_text
+from server.audience import cue_message, hub, song_block, subtitle_text
 from engine.cue_loader import Cue
 
 
@@ -15,6 +15,38 @@ def test_subtitle_text_format():
     assert subtitle_text(Cue(3, 3, "lyric", "지영", "♪ 창밖에 비가")) == "♪ 창밖에 비가 ♪"
     assert cue_message(Cue(4, 4, "sound", "", "(빗소리)"), "t")["tone"] == "desc"
     assert cue_message(Cue(5, 5, "blackout", "", "(암전)"), "t")["kind"] == "blank"
+
+
+def lyrics(n: int, start: int = 1) -> list[Cue]:
+    return [Cue(start + i, start + i, "lyric", "", f"가사 {i + 1}") for i in range(n)]
+
+
+def test_song_block_sizes():
+    """이어진 가사는 3 ~ 4줄씩 고르게 (5줄은 3 · 2), 대사 줄에서 끊김, 가사가 아니면 한 줄."""
+    def sizes(n):
+        cues, out, i = lyrics(n), [], 0
+        while i < n:
+            block = song_block(cues, cues[i].id)
+            out.append(len(block))
+            i += len(block)
+        return out
+
+    assert [sizes(n) for n in range(1, 12)] == [
+        [1], [2], [3], [4], [3, 2], [3, 3], [4, 3], [4, 4], [3, 3, 3], [4, 3, 3], [4, 4, 3]]
+    line = Cue(10, 10, "dialogue", "민수", "안녕")
+    cues = lyrics(2) + [line] + lyrics(3, start=11)
+    assert [c.id for c in song_block(cues, 2)] == [1, 2]          # 대사 앞에서 끊김
+    assert [c.id for c in song_block(cues, 12)] == [11, 12, 13]
+    assert song_block(cues, 10) == [line]
+    assert song_block(cues, 99) == []
+
+
+def test_cue_message_song_block():
+    """가사를 보내면 묶음 줄을 줄바꿈으로 한 번에. 전체 큐가 없으면 그 줄만."""
+    cues = lyrics(7)
+    assert cue_message(cues[5], "t", cues)["text"] == "♪ 가사 5 ♪\n♪ 가사 6 ♪\n♪ 가사 7 ♪"
+    assert cue_message(cues[0], "t", cues)["text"].count("\n") == 3
+    assert cue_message(cues[5], "t")["text"] == "♪ 가사 6 ♪"
 
 
 def next_kind(ws, kind, timeout=5.0):

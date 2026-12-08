@@ -769,6 +769,18 @@ button:disabled {
   font-weight: 600;
 }
 
+/* 가사 묶음: 이 줄을 보내면 관객 화면에 함께 뜨는 줄 수 */
+.send-block {
+  align-self: flex-start;
+  margin-left: 6px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c9c3ff;
+  border: 1px solid #5b5390;
+  border-radius: 999px;
+}
+
 /* 지나간 줄: 지금 줄 위에 참고로만 보이는 줄 (송출하지 않음) */
 .send-passed {
   font-size: 13px;
@@ -1041,6 +1053,11 @@ button.send-desc-button {
   line-height: 1.4;
   color: #fff;
   text-align: center;
+}
+
+/* 여러 줄 (가사 묶음, 원래 대사 아래 애드리브): 줄마다 */
+.phone-sub .sub-line {
+  display: block;
 }
 
 /* 상황 설명 자막 (음향 · 암전): 실제 관객 화면처럼 주황색 */

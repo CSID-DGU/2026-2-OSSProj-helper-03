@@ -17,19 +17,27 @@ const MIN_SHIFTED_CHARS = 5
 const ONE_WORD_SIMILAR = 0.65
 
 export function mergeTranscripts(parts: string[]): string {
+  return mergeWords(parts).words.join(' ')
+}
+
+/** 이어 붙인 단어들과, 단어마다 처음 들어온 조각 번호 (parts 안 위치). 번호는 앞에서 뒤로 줄지 않는다 */
+export function mergeWords(parts: string[]): { words: string[]; from: number[] } {
   let words: string[] = []
-  for (const part of parts) {
+  let from: number[] = []
+  parts.forEach((part, i) => {
     const next = part.split(/\s+/).filter(Boolean)
     const end = overlapEnd(words, next)
-    // 앞 조각 끝에서 잘린 단어("움직이")는 뒤 조각의 온전한 단어("움직이세요.")로 바꾼다
+    // 앞 조각 끝에서 잘린 단어("움직이")는 뒤 조각의 온전한 단어("움직이세요.")로 바꾼다 (처음 들어온 조각 번호는 그대로)
     if (end > 0 && words.length > 0) {
       const last = key([words[words.length - 1]])
       const full = key([next[end - 1]])
       if (last && full.length > last.length && full.startsWith(last)) words = [...words.slice(0, -1), next[end - 1]]
     }
-    words = [...words, ...next.slice(end)]
-  }
-  return words.join(' ')
+    const added = next.slice(end)
+    words = [...words, ...added]
+    from = [...from, ...added.map(() => i)]
+  })
+  return { words, from }
 }
 
 /** next 중 앞 글자(prev)와 겹치는 부분이 끝나는 위치 (그 앞은 버린다). 안 겹치면 0 */

@@ -4,6 +4,7 @@
 // 단축키 (입력칸에 쓰는 중이 아닐 때): Space = 추천 큐, ↓ = 마지막으로 송출한 줄의 다음 줄, ↑ = 그 앞 줄.
 // ↓ ↑ 는 추적과 상관없이 대본 순서대로 한 줄씩 넘기는 손 송출용 (클릭 → 송출을 키 하나로).
 // 오롯플래닛 관객 화면은 신호 하나에 한 줄만 띄워서, 송출 버튼 한 번에 그 줄 하나만 보낸다.
+// 노래 가사만 3 ~ 4줄 묶음을 한 번에 띄운다 (묶음 첫 줄 번호를 보냄. '가사 N줄 함께' 표시).
 // 추천 큐 바로 뒤의 짧은 대사는 '곧 나올 짧은 줄'로 미리 보여 주고 줄마다 따로 송출한다 (추적이 건너뛰기 쉬움).
 // 추천 큐 바로 뒤에 상황 설명 줄(음향 · 암전 · 안내)이 있으면 '다음 상황 자막'으로 함께 보여 준다.
 // 엔진은 대사 · 가사만 따라가서 이 줄은 추천되지 않으므로, 오퍼레이터가 소리를 듣고 따로 누른다.
@@ -38,13 +39,22 @@ interface Props {
   mode: SendMode
   /** 자동인데 지금 보내지 않고 기다리는 까닭 (없으면 null) */
   autoHold: string | null
-  /** 그 줄 하나를 송출 */
+  /** 그 줄 하나를 송출 (가사는 그 줄이 든 묶음) */
   onSend: (cue: Cue) => void
+  /** 그 줄을 보내면 관객 화면에 함께 뜨는 줄 수 (가사 묶음. 나머지는 1) */
+  blockSize?: (cue: Cue) => number
+}
+
+/** 가사 묶음이면 '가사 N줄 함께' 표시 */
+function BlockTag({ size }: { size: number }) {
+  return size > 1 ? <span className="send-block">가사 {size}줄 함께</span> : null
 }
 
 const KEY_TARGET = { Space: 'cue', ArrowDown: 'next', ArrowUp: 'prev' } as const
 
-export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, next, after, prev, mode, autoHold, onSend }: Props) {
+export function SendPanel(props: Props) {
+  const { cue, followers, passed, desc, sentIds, deviating, next, after, prev, mode, autoHold, onSend } = props
+  const blockSize = props.blockSize ?? (() => 1)
   // 단축키 처리는 최신 값으로 (매번 리스너를 다시 달지 않게)
   const latest = useRef({ cue, next, prev, onSend })
   useEffect(() => {
@@ -97,6 +107,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
                   </span>
                 ))}
                 {cue.text}
+                <BlockTag size={blockSize(cue)} />
               </span>
             </>
           ) : (
@@ -114,6 +125,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
             <span className="send-desc-label">마지막으로 송출한 줄의 다음 줄 (한 줄 뒤로는 ↑)</span>
             <span className="send-desc-text">
               #{next.id} {next.text}
+              <BlockTag size={blockSize(next)} />
             </span>
           </div>
           <button className="send-next-button" onClick={() => onSend(next)}>
@@ -139,7 +151,7 @@ export function SendPanel({ cue, followers, passed, desc, sentIds, deviating, ne
 
       {next && after.length > 0 && (
         <div className="send-after">
-          <span className="send-desc-label">그다음 (미리 보기, ↓ 를 누를 때마다 한 줄씩)</span>
+          <span className="send-desc-label">그다음 (미리 보기, ↓ 를 누를 때마다 한 줄씩. 가사는 묶음씩)</span>
           <ol>
             {after.map((c) => (
               <li key={c.id}>

@@ -116,6 +116,12 @@
   background: #fde8e8;
 }
 
+/* 팀 화면에서 켠 자막 자동 넘기기가 켜져 있음 */
+.pp-banner.auto {
+  color: var(--pp-blue);
+  background: var(--pp-blue-soft);
+}
+
 /* 카드 */
 .pp-card {
   padding: 10px;
@@ -163,6 +169,48 @@
   font-size: 13px;
   color: var(--pp-sub);
   word-break: keep-all;
+}
+
+/* 큐 번호 (송출 프로그램의 자막 번호와 같음) */
+.pp-num {
+  margin-right: 6px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--pp-blue);
+}
+
+.pp-next .pp-num {
+  font-weight: 700;
+  color: var(--pp-sub);
+}
+
+/* 방금 대본으로 돌아옴 · 건너뜀 · 반복: 지금 줄 강조 (높이는 그대로) */
+.pp-script.returned {
+  border-color: var(--pp-green);
+  box-shadow: inset 0 0 0 1px var(--pp-green);
+  background: #effaf4;
+}
+
+.pp-script.returned.skip,
+.pp-script.returned.repeat {
+  --pp-return: #d9822b;
+  border-color: var(--pp-return);
+  box-shadow: inset 0 0 0 1px var(--pp-return);
+  background: #fff6ec;
+}
+
+.pp-tag.pp-tag-returned {
+  color: #fff;
+  background: var(--pp-green);
+}
+
+.pp-script.skip .pp-tag-returned,
+.pp-script.repeat .pp-tag-returned {
+  background: var(--pp-return);
+}
+
+.pp-script.returned .pp-num {
+  color: var(--pp-text);
 }
 
 .pp-speaker {
@@ -385,4 +433,53 @@
 
 .pp-foot .pp-link {
   font-size: 13px;
+}
+
+/* 애드리브 후보: 두 번 누르면 바로 송출, 한 번 누르면 고르기 */
+.pp-pieces-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pp-hint {
+  font-size: 12px;
+  color: var(--pp-sub);
+}
+
+/* 아래에서부터 쌓음 (DOM 은 새 것부터): 후보가 많아 넘치면 새로 들린 것이 보이는 채로 위로 밀린다 */
+.pp-pieces {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 4px;
+  max-height: 176px;
+  overflow-y: auto;
+}
+
+.pp .pp-piece {
+  flex: none;
+  padding: 7px 10px;
+  font-size: 15px;
+  text-align: left;
+  user-select: none;
+  background: #fbfcfd;
+  border: 1px solid var(--pp-line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.pp .pp-piece:not(:disabled):hover {
+  border-color: var(--pp-adlib);
+}
+
+.pp .pp-piece:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.pp .pp-piece.picked {
+  color: var(--pp-adlib);
+  background: #e6f3fc;
+  border-color: var(--pp-adlib);
+  box-shadow: inset 0 0 0 1px var(--pp-adlib);
 }

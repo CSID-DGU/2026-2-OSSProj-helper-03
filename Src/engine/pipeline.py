@@ -66,6 +66,7 @@ class Pipeline:
     def __init__(self, cues: list[Cue], audio: np.ndarray | FileSource | MicSource | TextSource, stt: STTEngine,
                  emit: Callable[[dict], None], *,
                  hints: bool = True, chunk_sec: float = 3.0, hop_sec: float | None = None,
+                 song_hop_sec: float | None = None,
                  deviate_after: float = 2.0,
                  speed: float = 1.0, song_segment: bool = True, stt_workers: int | None = None,
                  aligner_kw: dict | None = None, record: Callable[..., None] | None = None,
@@ -83,9 +84,16 @@ class Pipeline:
         self.stt, self.emit = stt, emit
         self.hints, self.chunk_sec, self.speed = hints, chunk_sec, speed
         self.hop_sec = hop_sec or chunk_sec    # 조각을 보내는 간격. chunk_sec 보다 짧으면 겹쳐 보냄
+        # 노래 구간 간격 (HELPER_SONG_HOP_SEC, 기본 끔): 추적 위치가 가사 줄이면 이 간격으로만 보내 인식 비용을 줄인다.
+        # 12/3 회의 (노래에는 애드리브가 없음). 저장 기록 모의 계산 (개발/results/song_hop_1207): 2초면 요청 21~25% 줄고
+        # ±1큐는 1차 -1.4~-2.1점 · 받아쓰기 녹음 그대로, 노래 뒤 첫 대사 도달이 받아쓰기 녹음에서 1초 늦음. 3초는 1차 가사 -11점
+        self.song_hop_sec = song_hop_sec if song_hop_sec and song_hop_sec > self.hop_sec else None
         self.workers = max(1, stt_workers or stt.workers)   # 동시에 보내는 인식 요청 수 (없으면 엔진 기본값)
         self.song_segment = song_segment
         self.stopped = threading.Event()
+        # 음성인식 중인지 (화면의 '음성인식 멈추기', listen.set). 멈추면 소리는 받되 인식 요청을 보내지 않는다 (요금 없음)
+        self.listening = threading.Event()
+        self.listening.set()
         self.lock = threading.Lock()
         self.fail_streak = 0            # 연달아 실패한 음성인식 요청 수
         self.threads: list[threading.Thread] = []
@@ -113,11 +121,22 @@ class Pipeline:
         self.stopped.set()
         self.source.stop()
 
+    def set_listening(self, on: bool):
+        """음성인식 멈춤 / 다시 듣기 (오퍼레이터 버튼). 브라우저 소리는 화면이 보내기를 멈추고, 서버 마이크 · 녹음 파일은
+        여기서 인식 요청을 멈춘다. 스트리밍 엔진은 받은 결과만 버린다 (요청은 계속, 지금 배포 · 로컬 기본은 조각 방식)."""
+        if on == self.listening.is_set():
+            return
+        (self.listening.set if on else self.listening.clear)()
+        self.record("listen", on=on, t=round(self.source.now_audio(), 3))
+        log.info("음성인식 %s", "다시 켬" if on else "멈춤")
+
     def say(self, text: str):
         """대사 입력 테스트: 친 글자를 음성인식 결과 한 번으로 보고 추적한다 (input=text 회차만).
         걸러내기(너무 빠름 · 직전과 같음)는 하지 않는다 — 같은 대사를 다시 쳐서 반복을 시험할 수 있게."""
         if self.stt.mode != "text":
             raise ValueError("대사 입력은 input=text 회차에서만 받는다")
+        if not self.listening.is_set():
+            return
         now = self.source.now_audio()
         self.source.said()
         self.record("stt", chunk_start=round(now, 3), chunk_end=round(now, 3), text=text, typed=True)
@@ -175,7 +194,7 @@ class Pipeline:
             return self.aligner.hint_cues()
 
     def _hint_texts(self) -> list[str] | None:
-        return [c.text for c in self._hint_cues()] or None
+        return [c.spoken for c in self._hint_cues() if c.spoken] or None
 
     def _handle(self, text: str, audio_end: float, transcript: str | None = None, start: float | None = None,
                 loud: bool | None = None):
@@ -232,7 +251,7 @@ class Pipeline:
         workers=1 이면 예전처럼 한 번에 하나씩: 결과를 처리한 뒤 다음 조각을 보낸다.
         """
         self.records: list[dict] = []   # 요청마다 chunk_start · chunk_end · text · proc_sec (+ error · late · late_used)
-        self.stats = {"skipped": 0, "late": 0, "late_dropped": 0}  # 밀려서 안 보낸 조각 · 늦게 온 결과 · 그중 버린 것
+        self.stats = {"skipped": 0, "late": 0, "late_dropped": 0, "paused": 0}  # 밀려서 안 보낸 조각 · 늦게 온 결과 · 그중 버린 것 · 멈춤 중이라 안 보낸 조각
         self.newest = 0.0               # 처리한 조각 끝 시각 중 가장 늦은 것
         pool = ThreadPoolExecutor(self.workers, thread_name_prefix="helper-stt")
         pending: deque[tuple[dict, Future]] = deque()   # 보냈고 아직 처리 안 한 조각 (보낸 순서)
@@ -254,24 +273,36 @@ class Pipeline:
                     self.stats["skipped"] += n
                 if end > self.source.duration + 1e-6:
                     break
+                if not self.listening.is_set():   # 음성인식 멈춤: 이 조각은 보내지 않는다
+                    self.stats["paused"] += 1
+                    end += self._next_hop()
+                    continue
                 hints = self._hint_cues()
                 rec = {"chunk_start": max(0.0, end - self.chunk_sec), "chunk_end": end,
                        "hints": [c.id for c in hints]}
                 seg = self.source.segment(rec["chunk_start"], end)
-                fut = pool.submit(self._recognize, seg, [c.text for c in hints] or None, rec)
+                fut = pool.submit(self._recognize, seg, [c.spoken for c in hints if c.spoken] or None, rec)
                 self.records.append(rec)
                 pending.append((rec, fut))
                 busy.append(fut)
-                end += self.hop_sec
+                end += self._next_hop()
             while (pending or late) and not self.stopped.is_set():   # 녹음 끝: 남은 결과까지 처리
                 self._collect(pending, late)
                 time.sleep(0.02)
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
             failed = sum("error" in r for r in self.records)
-            log.info("인식 끝: 요청 %d, 밀려서 건너뜀 %d, 늦게 옴 %d (그중 버림 %d), 실패 %d", len(self.records),
-                     self.stats["skipped"], self.stats["late"], self.stats["late_dropped"], failed)
+            log.info("인식 끝: 요청 %d, 밀려서 건너뜀 %d, 멈춤 중 안 보냄 %d, 늦게 옴 %d (그중 버림 %d), 실패 %d", len(self.records),
+                     self.stats["skipped"], self.stats["paused"], self.stats["late"], self.stats["late_dropped"], failed)
             self._finish(sent=len(self.records), **self.stats, failed=failed)
+
+    def _next_hop(self) -> float:
+        """다음 조각까지 간격. 노래 구간 간격을 켜 두면 추적 위치가 가사 줄일 때만 그 간격 (끄면 늘 hop_sec)."""
+        if self.song_hop_sec:
+            with self.lock:
+                if self.aligner.current.type == "lyric":
+                    return self.song_hop_sec
+        return self.hop_sec
 
     def _recognize(self, seg: np.ndarray, hints: list[str] | None, rec: dict) -> str:
         """인식 요청 하나 (작업 스레드). 실패는 건너뛰고 계속 (끊김은 로그로 남김)."""
@@ -329,6 +360,8 @@ class Pipeline:
             for ev in self.stt.stream(self.source.frames(), self._hint_texts if self.hints else None):
                 if self.stopped.is_set():
                     break
+                if not self.listening.is_set():   # 멈춤 중 결과는 버림
+                    continue
                 text, now = ev["text"], self.source.now_audio()
                 if text == prev or (not ev["final"] and now - last_feed < 0.5):
                     continue

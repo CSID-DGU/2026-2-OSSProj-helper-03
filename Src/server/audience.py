@@ -5,6 +5,7 @@
 
 엔진 → 관객 메시지 하나: {"type": "audience.subtitle", "show_id", "kind", "text", "tone", "at"}
 - kind  : none(공연 전, 회차 시작) / line(자막 한 줄) / blank(화면 끔: 암전 줄, 관객 화면 비우기) / end(회차 끝)
+          노래 가사는 3 ~ 4줄 묶음을 한 번에 (text 에 줄바꿈으로, song_block)
 - tone  : line(대사 · 가사 · 안내 · 임시 자막, 흰색) / desc(음향 같은 상황 설명, 주황색)
 - 늦게 들어온 휴대폰에는 지금 화면 상태를 바로 한 번 보낸다.
 
@@ -35,15 +36,45 @@ def subtitle_text(cue: Cue) -> str:
     return cue.text
 
 
+SONG_BLOCK_MAX = 4   # 노래 가사는 이만큼까지 한 화면에 (12/3 회의: 오롯플래닛 자막은 노래 한 큐에 4줄)
+
+
+def song_block(cues: list[Cue], cue_id: int) -> list[Cue]:
+    """cue_id 가 든 가사 묶음 (대본 순서). 이어진 가사 줄을 3 ~ 4줄씩 고르게 나눈다: 5줄은 3 · 2, 6줄은 3 · 3, 7줄은 4 · 3.
+    가사가 아니면 그 줄 하나, 없는 번호면 빈 목록. 화면(ui/src/subtitleText.ts songBlock)도 같은 규칙."""
+    at = next((i for i, c in enumerate(cues) if c.id == cue_id), None)
+    if at is None:
+        return []
+    if cues[at].type != "lyric":
+        return [cues[at]]
+    start, end = at, at + 1
+    while start > 0 and cues[start - 1].type == "lyric":
+        start -= 1
+    while end < len(cues) and cues[end].type == "lyric":
+        end += 1
+    count = -(-(end - start) // SONG_BLOCK_MAX)
+    base, extra = divmod(end - start, count)
+    s = start
+    for b in range(count):
+        size = base + (1 if b < extra else 0)
+        if at < s + size:
+            return cues[s:s + size]
+        s += size
+    return [cues[at]]
+
+
 def message(kind: str, show_id: str | None = None, text: str = "", tone: str = "line") -> dict:
     return {"type": "audience.subtitle", "show_id": show_id, "kind": kind, "text": text, "tone": tone,
             "at": int(time.time() * 1000)}
 
 
-def cue_message(cue: Cue, show_id: str | None) -> dict:
-    """송출한 큐 → 관객 메시지. 암전 줄은 화면 끔, 음향은 상황 설명(주황)."""
+def cue_message(cue: Cue, show_id: str | None, cues: list[Cue] | None = None) -> dict:
+    """송출한 큐 → 관객 메시지. 암전 줄은 화면 끔, 음향은 상황 설명(주황). 전체 큐(cues)를 주면 가사는 묶음째."""
     if cue.type == "blackout":
         return message("blank", show_id)
+    if cue.type == "lyric" and cues:
+        block = song_block(cues, cue.id) or [cue]
+        return message("line", show_id, "\n".join(subtitle_text(c) for c in block))
     return message("line", show_id, subtitle_text(cue), "desc" if cue.type == "sound" else "line")
 
 

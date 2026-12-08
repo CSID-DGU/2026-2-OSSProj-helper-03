@@ -6,6 +6,10 @@
 - 자막 파일(JSON):           {"language": [...], "contents": [{"idx": 1, "subtitles": [{"lang": "kor", "text": ...}]}]}
                              (parse_subtitle_json 참고. 내용이 "{" 로 시작하면 자막 파일로 본다)
 유형은 dialogue/lyric/sound/blackout/notice 또는 대사/가사/음향/암전/안내.
+
+자막 서식 (12/3 회의): 오롯플래닛 자막은 괄호 안에 인물 이름을 넣고(휴대폰에서 파란색), 꺾쇠 안 글자는 주황색으로 보인다.
+배우가 말하지 않는 글자라 위치 추적 · 말하는 시간 · 음성인식 힌트에서는 뺀다 (spoken_text). 화면과 관객에게는 원래 글자 그대로.
+추적하는 유형(대사 · 가사)인데 빼고 나면 말할 글자가 없는 줄(예: "<음악: 제목>", "(웃음)")은 안내로 둬서 추적하지 않는다.
 """
 import csv
 import io
@@ -26,6 +30,13 @@ TYPE_ALIASES = {
 }
 # 소리로 위치를 알 수 있는 큐
 TRACK_TYPES = ("dialogue", "lyric")
+# 자막 서식: 괄호 · 꺾쇠 안 글자 (반각 · 전각). 겹친 괄호는 쓰지 않는다고 보고 한 겹만
+MARKUP = re.compile(r"\([^()]*\)|（[^（）]*）|<[^<>]*>|＜[^＜＞]*＞|〈[^〈〉]*〉")
+
+
+def spoken_text(text: str) -> str:
+    """배우가 말하는 글자만: 괄호 · 꺾쇠 안 글자(인물 이름 같은 자막 서식)를 뺀다. "(민수) 안녕" → "안녕"."""
+    return re.sub(r"\s+", " ", MARKUP.sub(" ", text or "")).strip()
 
 
 @dataclass
@@ -35,8 +46,18 @@ class Cue:
     type: str       # dialogue / lyric / sound / blackout / notice
     speaker: str
     text: str
-    jamo: str = ""  # 정규화 + 자모 분해 (추적용)
+    jamo: str = ""  # 정규화 + 자모 분해 (추적용, 서식 뺀 글자)
     scene: str = ""  # 막-장 ("1-2"). act · scene 열이 있을 때만 (놓친 뒤 다시 찾는 범위를 장면으로 제한)
+
+    @property
+    def spoken(self) -> str:
+        """배우가 말하는 글자 (서식 뺌). 말하는 시간 · 음성인식 힌트용"""
+        return spoken_text(self.text)
+
+
+def tracked_type(ctype: str, text: str) -> str:
+    """추적하는 유형인데 서식을 빼면 말할 글자가 없으면 안내로 (추적 안 함)."""
+    return "notice" if ctype in TRACK_TYPES and not normalize(spoken_text(text)) else ctype
 
 
 def normalize(text: str) -> str:
@@ -80,8 +101,9 @@ def parse_cues(source: str) -> list[Cue]:
         if ctype is None:
             raise ValueError(f'{line}번째 줄: 알 수 없는 유형 "{r.get("type")}"')
         text = (r.get(text_col) or "").strip()
+        ctype = tracked_type(ctype, text)
         act, scene = (r.get("act") or "").strip(), (r.get("scene") or "").strip()
-        cues.append(Cue(cid, order, ctype, (r.get("speaker") or "").strip(), text, to_jamo(text),
+        cues.append(Cue(cid, order, ctype, (r.get("speaker") or "").strip(), text, to_jamo(spoken_text(text)),
                         f"{act}-{scene}" if act or scene else ""))
     return sorted(cues, key=lambda c: c.order)
 
@@ -120,7 +142,8 @@ def parse_subtitle_json(source: str, lang: str = "kor") -> list[Cue]:
         ctype = TYPE_ALIASES.get(raw_type) if raw_type else ("dialogue" if text else "notice")
         if ctype is None:
             raise ValueError(f'{n}번째 자막 (idx {idx}): 알 수 없는 유형 "{raw_type}"')
-        cues.append(Cue(idx, n, ctype, str(item.get("speaker") or "").strip(), text, to_jamo(text)))
+        ctype = tracked_type(ctype, text)
+        cues.append(Cue(idx, n, ctype, str(item.get("speaker") or "").strip(), text, to_jamo(spoken_text(text))))
     if not any(c.text for c in cues):
         raise ValueError(f"자막 파일에 {lang} 문장이 없습니다 (위치 추적에 쓰는 언어).")
     return cues

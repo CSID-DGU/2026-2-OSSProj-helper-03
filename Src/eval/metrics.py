@@ -34,7 +34,7 @@ def short_followers(cues: list[Cue], cue_id: int) -> list[int]:
             break
         if c.type in ("sound", "blackout", "notice"):
             continue
-        if c.type != "dialogue" or len(re.findall(r"[가-힣]", c.text)) > SHORT_LINE_SYLLABLES:
+        if c.type != "dialogue" or len(re.findall(r"[가-힣]", c.spoken)) > SHORT_LINE_SYLLABLES:
             break
         out.append(c.id)
     return out

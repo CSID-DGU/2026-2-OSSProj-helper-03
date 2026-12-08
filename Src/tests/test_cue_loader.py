@@ -91,3 +91,27 @@ def test_server_reads_subtitle_json_from_screen():
 
     cues, path, name = srv.read_cues({"cue_file": "show.json", "cue_csv": subtitle_json([line(5, "안녕")])}, "browser")
     assert [c.id for c in cues] == [5] and path is None and name == "show.json"
+
+
+def test_markup_is_not_tracked():
+    """자막 서식 (12/3 회의): 괄호 안 인물 이름(휴대폰 파란색) · 꺾쇠 안 글자(주황색)는 배우가 말하지 않아 추적 글자에서 뺀다.
+    화면 · 관객에게 보이는 글자(text)는 그대로."""
+    cues = parse_cues(subtitle_json([
+        line(1, "(민수) 안녕하세요"),
+        line(2, "(민수) 가자\n(지영) 어디로?"),           # 한 큐에 두 사람
+        line(3, "＜1막＞ 바람이 부네", type="가사"),
+        line(4, "<음악: 바람의 노래>"),                     # 말할 글자가 없으면 안내 (추적 안 함)
+        line(5, "(웃음)", type="대사"),
+    ]))
+    assert cues[0].text == "(민수) 안녕하세요" and cues[0].spoken == "안녕하세요"
+    assert cues[0].jamo == to_jamo("안녕하세요")
+    assert cues[1].jamo == to_jamo("가자 어디로?")
+    assert cues[2].jamo == to_jamo("바람이 부네") and cues[2].type == "lyric"
+    assert [(c.id, c.type) for c in cues[3:]] == [(4, "notice"), (5, "notice")]
+
+
+def test_markup_in_csv_and_plain_text_unchanged():
+    src = "cue_id,act,scene,type,speaker,text_ko\n1,1,1,대사,민수,(민수) 세 시에 만나\n2,1,1,대사,,<효과음>\n3,1,1,대사,,그냥 대사\n"
+    cues = parse_cues(src)
+    assert cues[0].jamo == to_jamo("세 시에 만나") and [c.type for c in cues] == ["dialogue", "notice", "dialogue"]
+    assert cues[2].spoken == "그냥 대사" and cues[2].jamo == to_jamo("그냥 대사")

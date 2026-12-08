@@ -213,7 +213,7 @@ class Aligner:
             s += len(c.jamo)
         self.text = "".join(c.jamo for c in self.items)
         # 큐까지 누적 음절 수 (지나친 대사를 말하는 데 드는 최소 시간 계산용)
-        self.syl = [0, *accumulate(syllables(c.text) for c in self.items)]
+        self.syl = [0, *accumulate(syllables(c.spoken) for c in self.items)]
         self.min_jamo, self.accept = min_jamo, accept
         self.back, self.ahead, self.small_step = back, ahead, small_step
         self.confirm, self.lost_after = confirm, lost_after
@@ -596,7 +596,7 @@ class Aligner:
         (pace 음절/초). 위치를 한 번도 확인하기 전(공연 시작 전 무음)은 보지 않는다."""
         if not self.pace or since is None:
             return False
-        syl = sum(syllables(c.text) for c in skipped)
+        syl = sum(syllables(c.spoken) for c in skipped)
         quiet = sum(dt for e, dt, loud in self.gaps if e > since and loud)
         return quiet >= syl / self.pace
 

@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Cue } from '../cues'
+import { songBlock } from '../subtitleText'
 import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
 import { AUTO_SEND_MAX_STEP, NEXT_LINES_SHOWN, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
@@ -58,20 +59,30 @@ interface Props {
   onDismissDeviation: (since: number) => void
   /** 오퍼레이터 팝업 화면으로 돌아가기 (이 화면은 팀 시험 · 발표용) */
   onSimpleView?: () => void
+  /** 자막 넘기기 수동 / 자동. App 이 들고 있어서 팝업 화면에 다녀와도 그대로 (예전에는 이 화면이 다시 그려지면 수동으로 돌아감) */
+  mode: SendMode
+  onMode: (mode: SendMode) => void
+  /** 이번 회차에 보낸 임시 자막 (팝업에서 보낸 애드리브 포함) */
+  sent: SentSubtitle[]
+  /** 음성인식 중인지 / 멈춤 · 다시 켜기 (팝업 화면과 같은 상태) */
+  listening: boolean
+  onListen: (on: boolean) => void
+  /** 팝업에서 인식된 애드리브를 송출한 때의 마지막 인식 시각 (후보 하나만 보냈으면 그 후보가 끝나는 인식). 그 전 인식은 애드리브 칸에서 뺌 (두 번 송출 막기) */
+  adlibConsumedAt: number
+  /** 지금 보이는 화면인지. 팝업 화면을 보는 동안에는 숨겨 두고(자동 넘기기는 계속), 녹음 같이 듣기는 끈다 */
+  active: boolean
 }
 
 export function AssistScreen(props: Props) {
   const { showName, cues, input: inputMode, startedAt, engine, threshold, onEnd, onSay, onSendSubtitle, onJump, onSendCue, onClearScreen, onDismissDeviation } =
     props
+  const { mode, onMode, sent, listening, onListen, adlibConsumedAt, active } = props
   const now = useNow()
   const brightness = useBrightness()
-  const [sent, setSent] = useState<SentSubtitle[]>([])
   /** 마지막으로 송출한 대본 큐 */
   const [sentCue, setSentCue] = useState<{ id: number; at: number } | null>(null)
   /** 이번 회차에 송출한 대본 큐 전부 */
   const [sentIds, setSentIds] = useState<number[]>([])
-  /** 자막 넘기기: 수동(기본) / 자동 */
-  const [mode, setMode] = useState<SendMode>('manual')
   /** 관객 화면을 비운 시각. 그 뒤에 송출하면 다시 보인다 */
   const [clearedAt, setClearedAt] = useState<number | null>(null)
   /** 닫은 엔진 오류 (받은 시각). 같은 오류는 다시 띄우지 않는다 */
@@ -97,10 +108,7 @@ export function AssistScreen(props: Props) {
 
   const deviating = deviation !== null && deviation.return_cue_id === null
 
-  const sendSubtitle = (text: string, source: SubtitleSource) => {
-    onSendSubtitle(text, source)
-    setSent((list) => [...list, { at: Date.now(), text, source }])
-  }
+  const sendSubtitle = (text: string, source: SubtitleSource) => onSendSubtitle(text, source)   // 보낸 기록은 App 이 모음
 
   // 곧 나올 짧은 줄: 지금 줄 바로 뒤의 짧은 대사들 (대본 목록에 '곧 나옴' 표시)
   const followers = useMemo(() => shortFollowers(cues, position?.cue_id ?? null), [cues, position?.cue_id])
@@ -128,18 +136,24 @@ export function AssistScreen(props: Props) {
         : [],
     [suggestId, position?.cue_id, passedIds, sentIds, cueById],
   )
-  // 송출: 추천 큐, 곧 나올 짧은 줄, 다음 상황 자막 모두 누른 줄 하나만 보낸다
+  // 송출: 추천 큐, 곧 나올 짧은 줄, 다음 상황 자막 모두 누른 줄 하나만 보낸다.
+  // 노래 가사는 3 ~ 4줄 묶음으로: 묶음 첫 줄 번호를 보내고 관객 화면에 묶음 전체를 띄운다. 묶음 줄은 모두 송출한 것으로
   const sendCue = (cue: Cue, auto = false) => {
-    onSendCue(cue.id, auto)
-    setSentCue({ id: cue.id, at: Date.now() })
-    setSentIds((ids) => [...ids, cue.id])
+    const block = songBlock(cues, cue.id)
+    const first = block[0] ?? cue
+    onSendCue(first.id, auto)
+    setSentCue({ id: first.id, at: Date.now() })
+    setSentIds((ids) => [...ids, ...(block.length > 0 ? block : [cue]).map((c) => c.id)])
   }
 
-  // ↓ ↑ 손 송출: 마지막으로 송출한 대본 큐의 다음 줄 / 앞 줄 (대본 목록 순서, 상황 설명 줄 포함)
+  // ↓ ↑ 손 송출: 마지막으로 송출한 대본 큐의 다음 줄 / 앞 줄 (대본 목록 순서, 상황 설명 줄 포함).
+  // 가사 묶음을 보냈으면 묶음 끝 다음 줄 / 묶음 앞 줄 (노래는 ↓ 한 번에 다음 묶음). 자동 넘기기도 묶음 안에서는 다시 안 보냄
   const indexById = useMemo(() => new Map(cues.map((c, i) => [c.id, i])), [cues])
-  const lastIndex = sentCue ? (indexById.get(sentCue.id) ?? -1) : -1
+  const sentBlock = useMemo(() => (sentCue ? songBlock(cues, sentCue.id) : []), [cues, sentCue])
+  const firstIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[0].id) ?? -1) : -1
+  const lastIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[sentBlock.length - 1].id) ?? -1) : -1
   const nextLine = cues[lastIndex + 1]
-  const prevLine = lastIndex > 0 ? cues[lastIndex - 1] : undefined
+  const prevLine = firstIndex > 0 ? cues[firstIndex - 1] : undefined
   // 그다음 줄들: 다음 줄(↓) 뒤로 몇 줄을 미리 보여 준다 (손 송출할 때 앞으로 올 줄을 보며 준비)
   const afterLines = cues.slice(lastIndex + 2, lastIndex + 2 + NEXT_LINES_SHOWN)
 
@@ -154,18 +168,21 @@ export function AssistScreen(props: Props) {
     setClearedAt(Date.now())
   }
 
-  // X = 이탈 알림 닫기 (단축키 처리는 최신 값으로)
+  // X = 이탈 알림 닫기, A = 자동 켜기/끄기 (단축키 처리는 최신 값으로)
   const latestDismiss = useRef(dismissDeviation)
+  const latestMode = useRef({ mode, onMode })
   useEffect(() => {
     latestDismiss.current = dismissDeviation
+    latestMode.current = { mode, onMode }
   })
 
   // A = 자막 넘기기 자동 켜기/끄기, Esc = 자동 끄기 (자동이 잘못 갈 때 바로 멈춤), X = 이탈 알림 닫기
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!shortcutEvent(e)) return
-      if (e.code === 'KeyA') setMode((m) => (m === 'auto' ? 'manual' : 'auto'))
-      else if (e.code === 'Escape') setMode('manual')
+      const { mode: m, onMode: set } = latestMode.current
+      if (e.code === 'KeyA') set(m === 'auto' ? 'manual' : 'auto')
+      else if (e.code === 'Escape') set('manual')
       else if (e.code === 'KeyX') latestDismiss.current()
       else return
       e.preventDefault()
@@ -227,14 +244,22 @@ export function AssistScreen(props: Props) {
           <span className="mode-label">{INPUT_LABEL[inputMode]}</span>
         </div>
         <div className="status">
-          {inputMode === 'file' && <AudioPlayer session={startedAt} engineSec={input?.audio_sec ?? null} />}
-          <InputBadge hold={hold} level={input?.audio_level ?? null} />
+          {inputMode === 'file' && active && <AudioPlayer session={startedAt} engineSec={input?.audio_sec ?? null} />}
+          {listening ? <InputBadge hold={hold} level={input?.audio_level ?? null} /> : <span className="badge badge-warn">음성인식 멈춤</span>}
+          <button
+            className="ghost small"
+            aria-pressed={!listening}
+            onClick={() => onListen(!listening)}
+            title={listening ? '음성인식을 멈춥니다 (팝업 화면의 버튼과 같음, 요금이 나가지 않음)' : '음성인식을 다시 켭니다'}
+          >
+            {listening ? '음성인식 멈추기' : '음성인식 다시 켜기'}
+          </button>
           <span className={`badge ${song ? 'badge-song' : ''}`}>{song ? '노래 구간' : '대사 구간'}</span>
           {position && <span className="latency">지연 {(position.latency_ms / 1000).toFixed(1)}초</span>}
           <button
             className={`ghost small mode-toggle${mode === 'auto' ? ' mode-auto' : ''}`}
             aria-pressed={mode === 'auto'}
-            onClick={() => setMode((m) => (m === 'auto' ? 'manual' : 'auto'))}
+            onClick={() => onMode(mode === 'auto' ? 'manual' : 'auto')}
             title="자막 넘기기 (단축키 A, 끄기 Esc). 수동: 오퍼레이터가 Space(추천 큐) · ↓(다음 줄)로 송출. 자동: 추천 큐가 앞으로 바뀌면 바로 송출 (이탈 중 · 불확실 · 큰 이동이면 멈춤)"
           >
             자막 넘기기 {mode === 'auto' ? '자동' : '수동'}
@@ -279,6 +304,7 @@ export function AssistScreen(props: Props) {
           followerIds={followers.map((f) => f.id)}
           sentIds={sentIds}
           onJump={onJump}
+          visible={active}
         />
 
         {/* 오른쪽: 위에서부터 알림 → 자막 송출 → 애드리브 임시 자막 → 휴대폰 미리보기 → 이탈 기록. 순서 고정 */}
@@ -305,6 +331,7 @@ export function AssistScreen(props: Props) {
             mode={mode}
             autoHold={auto.hold}
             onSend={sendCue}
+            blockSize={(cue) => songBlock(cues, cue.id).length}
           />
           <AdlibPanel
             deviationSince={deviating && deviation ? deviation.since : null}
@@ -312,10 +339,11 @@ export function AssistScreen(props: Props) {
             recognitionLog={recognitionLog}
             sent={sent}
             now={now}
+            consumedFloor={adlibConsumedAt}
             onSend={sendSubtitle}
           />
           <PhonePreview
-            cue={!showTemp && sentCue ? cueById.get(sentCue.id) : undefined}
+            cues={!showTemp ? sentBlock : []}
             temp={showTemp ? lastTemp.text : undefined}
             cleared={cleared}
             onClear={clearScreen}
