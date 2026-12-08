@@ -171,6 +171,48 @@
   word-break: keep-all;
 }
 
+/* 큐 번호 (송출 프로그램의 자막 번호와 같음) */
+.pp-num {
+  margin-right: 6px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--pp-blue);
+}
+
+.pp-next .pp-num {
+  font-weight: 700;
+  color: var(--pp-sub);
+}
+
+/* 방금 대본으로 돌아옴 · 건너뜀 · 반복: 지금 줄 강조 (높이는 그대로) */
+.pp-script.returned {
+  border-color: var(--pp-green);
+  box-shadow: inset 0 0 0 1px var(--pp-green);
+  background: #effaf4;
+}
+
+.pp-script.returned.skip,
+.pp-script.returned.repeat {
+  --pp-return: #d9822b;
+  border-color: var(--pp-return);
+  box-shadow: inset 0 0 0 1px var(--pp-return);
+  background: #fff6ec;
+}
+
+.pp-tag.pp-tag-returned {
+  color: #fff;
+  background: var(--pp-green);
+}
+
+.pp-script.skip .pp-tag-returned,
+.pp-script.repeat .pp-tag-returned {
+  background: var(--pp-return);
+}
+
+.pp-script.returned .pp-num {
+  color: var(--pp-text);
+}
+
 .pp-speaker {
   margin-right: 6px;
   font-weight: 700;

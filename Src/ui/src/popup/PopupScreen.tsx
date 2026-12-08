@@ -1,14 +1,18 @@
 // 오퍼레이터 팝업 화면 (12/3 사회혁신가 피드백으로 새로 만듦).
 // 오퍼레이터는 오롯플래닛 송출 프로그램을 그대로 쓰고, 이 화면은 그 옆에 작은 창으로 띄워 애드리브만 돕는다.
 // 꼭 봐야 하는 것만: 지금 대사 · 다음 대사(애드리브가 어디 붙는지 확인용), 애드리브 카드, 음성인식 멈춤.
+// 지금 · 다음 줄에는 큐 번호를 붙인다 (송출 프로그램의 자막 번호 = 우리 큐 번호). 애드리브 뒤 대본으로 돌아오거나
+// 대사를 건너뛰거나 앞 대사를 반복하면, 지금 줄을 RETURN_HIGHLIGHT_MS 동안 '복귀 · 건너뜀 · 반복'으로 강조해서
+// 송출 프로그램에서 몇 번으로 가야 하는지 바로 보이게 한다 (12/8. 예전에는 번호가 없고 누락 · 반복은 아무 표시가 없었음).
+// 강조는 높이를 바꾸지 않는다 (아래 애드리브 후보를 누르는 중에 자리가 밀리지 않게).
 // 밝고 단순하게: 깜빡임 · 지연 숫자 · 기록 목록 같은 개발용 정보는 빼고 '팀 화면'에만 둔다.
 
 import { useMemo, useState } from 'react'
 import { AudienceQrButton } from '../AudienceQr'
 import type { Cue } from '../cues'
 import type { InputChoice } from '../inputs'
-import type { SubtitleSource } from '../protocol'
-import { STALE_MS } from '../settings'
+import type { DeviationType, SubtitleSource } from '../protocol'
+import { RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import { TestInput } from '../assist/TestInput'
 import { formatElapsed } from '../time'
 import type { EngineState } from '../useEngine'
@@ -52,12 +56,19 @@ interface SentAdlib {
 
 const spoken = (c: Cue) => c.type === 'dialogue' || c.type === 'lyric'
 
+/** 대본으로 돌아온 이탈 유형별 지금 줄 표시 */
+const RETURN_TAG: Record<DeviationType, { tag: string; title: string }> = {
+  adlib: { tag: '복귀', title: '애드리브 뒤 대본으로 돌아옴' },
+  skip: { tag: '건너뜀', title: '대사를 건너뛰고 이 줄로 옴' },
+  repeat: { tag: '반복', title: '앞 대사로 돌아가 다시 함' },
+}
+
 export function PopupScreen(props: Props) {
   const { showName, cues, input: inputMode, startedAt, engine, listening, onListen, onSendSubtitle, onSay, onEnd, onTeamView } =
     props
   const { autoSend, onAutoOff, adlibConsumedAt } = props
   const now = useNow()
-  const { position, deviation, deviationLog, recognitionLog, connection, lastMessageAt, error } = engine
+  const { position, deviation, deviationAt, deviationLog, recognitionLog, connection, lastMessageAt, error } = engine
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
   const [sent, setSent] = useState<SentAdlib[]>([])
   const [dismissedErrorAt, setDismissedErrorAt] = useState<number | null>(null)
@@ -66,6 +77,16 @@ export function PopupScreen(props: Props) {
   const adlibAlert = deviation?.deviation_type === 'adlib' ? deviation : null
 
   const current = position ? cueById.get(position.cue_id) : undefined
+  // 방금 대본으로 돌아옴 (약한 알림은 빼고, 지금 줄이 돌아온 줄일 때만)
+  const returned =
+    deviation !== null &&
+    deviation.return_cue_id !== null &&
+    !deviation.soft &&
+    deviation.return_cue_id === current?.id &&
+    deviationAt !== null &&
+    now - deviationAt < RETURN_HIGHLIGHT_MS
+      ? RETURN_TAG[deviation.deviation_type]
+      : null
   const next = useMemo(() => {
     const at = current ? cues.indexOf(current) : -1
     return at < 0 ? undefined : cues.slice(at + 1).find(spoken)
@@ -127,9 +148,13 @@ export function PopupScreen(props: Props) {
         </p>
       )}
 
-      <section className="pp-card pp-script" aria-label="지금 대사">
-        <div className="pp-row">
-          <span className="pp-tag">지금</span>
+      <section
+        className={`pp-card pp-script${returned ? ` returned ${deviation?.deviation_type}` : ''}`}
+        aria-label="지금 대사"
+        aria-live="polite"
+      >
+        <div className="pp-row" title={returned ? `${returned.title}. 송출 프로그램에서 #${current?.id} 으로` : undefined}>
+          <span className={`pp-tag${returned ? ' pp-tag-returned' : ''}`}>{returned ? returned.tag : '지금'}</span>
           <div>
             <p className="pp-now">{current ? <Line cue={current} /> : <span className="pp-muted">대사를 기다리는 중</span>}</p>
             {adlibsHere.map((s) => (
@@ -189,6 +214,7 @@ export function PopupScreen(props: Props) {
 function Line({ cue }: { cue: Cue }) {
   return (
     <>
+      <span className="pp-num">#{cue.id}</span>
       {cue.speaker && <span className="pp-speaker">{cue.speaker}</span>}
       {cue.type === 'lyric' ? `♪ ${cue.text.replace(/^♪\s*|\s*♪$/g, '')}` : cue.text}
     </>
