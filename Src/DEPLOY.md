@@ -37,7 +37,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
 | `HELPER_STT` | `google` | 기본값 |
 | `HELPER_INPUTS` | `browser,text` | 기본값. 서버에 마이크와 녹음이 없으므로 브라우저 소리와 대사 입력만 받음 |
 | `HELPER_CHUNK_SEC` / `HELPER_HOP_SEC` | `2.5` / `1` | 기본값 (빠른 설정). 2.5초 조각을 1초마다 보냄. 3초를 1.5초마다(로컬 기본값)보다 도달 중앙이 약 0.5초 빠름 (11/27 원본 녹음 2.0초, ±1큐 93.4%, 이탈 찾음 8/9). 비우면 음성인식 엔진 권장값 (google: 3초 조각을 1.5초마다) |
-| `HELPER_MAX_SESSION_SEC` | `600` | 기본값. 회차 1번에 10분까지 |
+| `HELPER_MAX_SESSION_SEC` | `10800` | 기본값. 회차 1번에 3시간까지 (12/8 10분에서 늘림: 긴 공연 시험용. 1시간에 약 5.8달러). Cloud Run 연결은 최대 1시간이라(더 늘릴 수 없음) 1시간마다 끊기고, 화면이 다시 붙어 새 회차로 이어서 엶 |
 | `HELPER_MAX_SESSIONS` | `1` | 기본값. 동시에 1회차 (Google US 인식 요청 한도가 프로젝트당 분당 201번이고, 빠른 설정 회차 하나가 분당 120번을 씀. 3초를 1.5초마다면 분당 80번이라 2회차까지) |
 | `HELPER_LOG_DIR` | `off` | 기본값. 회차 기록을 남기지 않음 |
 | `HELPER_AUDIENCE_MAX` | 비움 (기본 200) | 관객 휴대폰 자막 화면(`화면 주소?view=audience`)에 동시에 붙을 수 있는 휴대폰 수. `0`이면 관객 화면을 끔. 관객 화면은 접속 코드 없이 보기만 함. 휴대폰 하나가 연결 하나라 Cloud Run 동시 연결 수(`--concurrency`, 지금 80, 서버 1대)도 휴대폰 수 + 1보다 커야 함 |
@@ -82,7 +82,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
    - `--build-service-account`: 2번에서 만든 빌드용 계정으로 이미지를 만듭니다.
    - `--service-account`: 엔진은 음성인식 권한만 있는 계정으로 실행합니다.
    - `--allow-unauthenticated`: 테스터 브라우저가 바로 연결해야 해서 Google 로그인은 끕니다. 대신 접속 코드로 막습니다.
-   - `--timeout 3600`: WebSocket 연결을 최대 1시간 유지합니다 (기본 5분이면 회차 중간에 끊김). Cloud Run 은 1시간보다 길게는 못 둡니다. 1시간이 지나 끊기면 화면이 바로 다시 붙어 같은 회차를 마지막 위치에서 이어서 엽니다 (`session.start`의 `resume`, 끊긴 1 ~ 2초 소리만 빠짐).
+   - `--timeout 3600`: WebSocket 연결을 최대 1시간 유지합니다 (기본 5분이면 회차 중간에 끊김). Cloud Run 은 1시간보다 길게는 못 둡니다 (3600 넘게 넣으면 "Must be a number between 0 and 3600"). 1시간이 지나 끊기면 화면이 바로 다시 붙어 같은 회차를 마지막 위치에서 이어서 엽니다 (`session.start`의 `resume`, 끊긴 1 ~ 2초 소리만 빠짐).
    - `--max-instances 1`: 회차 상태를 서버 메모리에 두기 때문에 서버는 한 대만 띄웁니다.
 
 4. 끝나면 나오는 `Service URL` 뒤에 `/health`를 붙여 열어 봅니다. `{"ok":true,"stt":"google","inputs":["browser","text"]}`가 보이면 됩니다. 화면에 넣을 엔진 주소는 `https`를 `wss`로 바꾸고 `/ws`를 붙인 것입니다 (예: `wss://helper-engine-353331924752.asia-northeast3.run.app/ws`).
@@ -179,7 +179,7 @@ gcloud run services update helper-engine --region asia-northeast3 --min-instance
 HELPER_STT=google
 HELPER_INPUTS=browser,text
 HELPER_ACCESS_CODE=test
-HELPER_MAX_SESSION_SEC=600
+HELPER_MAX_SESSION_SEC=10800
 HELPER_CHUNK_SEC=2.5
 HELPER_HOP_SEC=1
 HELPER_MAX_SESSIONS=1

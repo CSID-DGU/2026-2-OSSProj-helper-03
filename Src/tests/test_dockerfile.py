@@ -28,4 +28,5 @@ def test_deployed_settings():
     """배포본은 빠른 설정 (2.5초 조각을 1초마다, 동시 1회차). DEPLOY.md 와 같게."""
     env = env_values()
     assert env["HELPER_CHUNK_SEC"] == "2.5" and env["HELPER_HOP_SEC"] == "1" and env["HELPER_MAX_SESSIONS"] == "1"
+    assert env["HELPER_MAX_SESSION_SEC"] == "10800"                    # 회차 1번 3시간 (배포본 12/8)
     assert env["HELPER_STT"] == "google" and env["HELPER_INPUTS"] == "browser,text"
