@@ -28,7 +28,8 @@ interface Props {
   /** 음성인식 중인지 (멈춤 버튼) */
   listening: boolean
   onListen: (on: boolean) => void
-  onSendSubtitle: (text: string, source: SubtitleSource) => void
+  /** upTo = 인식된 말을 이 받은 시각의 인식까지만 보냈음 (애드리브 후보 하나만 보낸 때) */
+  onSendSubtitle: (text: string, source: SubtitleSource, upTo?: number) => void
   onSay: (text: string) => void
   onEnd: () => void
   /** 팀용 전체 화면(예전 보조 화면)으로 */
@@ -36,7 +37,7 @@ interface Props {
   /** 팀 화면에서 켠 자막 자동 넘기기가 켜져 있는지. 팝업을 보는 동안에도 자동 송출은 계속되므로 여기서도 보이고 끌 수 있게 */
   autoSend: boolean
   onAutoOff: () => void
-  /** 어느 화면에서든 인식된 애드리브를 송출한 때의 마지막 인식 시각 (두 번 송출 막기) */
+  /** 팀 화면에서 인식된 애드리브를 송출한 때의 마지막 인식 시각 (두 번 송출 막기) */
   adlibConsumedAt: number
 }
 
@@ -70,8 +71,8 @@ export function PopupScreen(props: Props) {
     return at < 0 ? undefined : cues.slice(at + 1).find(spoken)
   }, [cues, current])
 
-  const send = (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null) => {
-    onSendSubtitle(subtitle, source)
+  const send = (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null, upTo?: number) => {
+    onSendSubtitle(subtitle, source, upTo)
     const entry = { at: Date.now(), adlib, anchorId, memo: '' }
     setSent((list) => [...list, entry])
     saveAdlibLog(showName, entry.at, adlib, anchorId !== null ? cueById.get(anchorId)?.text : undefined, '')

@@ -51,8 +51,9 @@ export default function App() {
   const [sendMode, setSendMode] = useState<SendMode>('manual')
   /** 이번 회차에 보낸 임시 자막 (어느 화면에서 보냈든) */
   const [subtitles, setSubtitles] = useState<SentSubtitle[]>([])
-  /** 인식된 애드리브를 송출한 때의 마지막 인식 시각. 다른 화면의 애드리브 칸도 그 전 인식은 뺀다 (두 번 송출 막기) */
-  const [adlibConsumedAt, setAdlibConsumedAt] = useState(0)
+  /** 인식된 애드리브를 송출한 때의 마지막 인식 시각, 보낸 화면별로. 다른 화면의 애드리브 칸은 그 전 인식을 뺀다 (두 번 송출 막기).
+   *  팝업에서 후보 하나만 보내면 그 후보가 끝나는 인식까지만 (팝업에는 뒤 후보가 남으므로 팝업 자신에게는 안 넘김) */
+  const [adlibConsumed, setAdlibConsumed] = useState({ popup: 0, team: 0 })
   /** 회차 번호. 소리 받기 준비가 끝나기 전에 회차를 끝냈으면 늦게 준비된 것을 바로 멈춘다 */
   const run = useRef(0)
 
@@ -77,10 +78,12 @@ export default function App() {
     teamShortcuts.on = dark
   }, [dark])
 
-  const sendSubtitle = (text: string, source: SubtitleSource) => {
+  const sendSubtitle = (by: 'popup' | 'team') => (text: string, source: SubtitleSource, upTo?: number) => {
     send({ type: 'subtitle.send', text, source })
     setSubtitles((list) => [...list, { at: Date.now(), text, source }])
-    if (source === 'recognized') setAdlibConsumedAt(state.recognitionLog[state.recognitionLog.length - 1]?.at ?? Date.now())
+    if (source !== 'recognized') return
+    const at = upTo ?? state.recognitionLog[state.recognitionLog.length - 1]?.at ?? Date.now()
+    setAdlibConsumed((c) => ({ ...c, [by]: Math.max(c[by], at) }))
   }
 
   /** 음성인식 멈춤 / 다시 듣기. 브라우저 소리는 여기서 보내기를 멈추고, 서버 마이크 · 녹음은 엔진이 멈춘다 */
@@ -98,7 +101,7 @@ export default function App() {
     setListening(true)
     setSendMode('manual')
     setSubtitles([])
-    setAdlibConsumedAt(0)
+    setAdlibConsumed({ popup: 0, team: 0 })
     const id = ++run.current
     const sent = send({
       type: 'session.start',
@@ -162,13 +165,13 @@ export default function App() {
           engine={state}
           listening={listening}
           onListen={listen}
-          onSendSubtitle={sendSubtitle}
+          onSendSubtitle={sendSubtitle('popup')}
           onSay={(text) => send({ type: 'test.say', text })}
           onEnd={end}
           onTeamView={() => setTeamView(true)}
           autoSend={sendMode === 'auto'}
           onAutoOff={() => setSendMode('manual')}
-          adlibConsumedAt={adlibConsumedAt}
+          adlibConsumedAt={adlibConsumed.team}
         />
       </div>
       <div style={{ display: teamView ? 'contents' : 'none' }}>
@@ -182,7 +185,7 @@ export default function App() {
           threshold={DEFAULT_ALERT_THRESHOLD}
           onEnd={end}
           onSay={(text) => send({ type: 'test.say', text })}
-          onSendSubtitle={sendSubtitle}
+          onSendSubtitle={sendSubtitle('team')}
           onJump={(cueId) => send({ type: 'position.set', cue_id: cueId })}
           onSendCue={(cueId, auto) => send({ type: 'cue.send', cue_id: cueId, auto })}
           onClearScreen={() => send({ type: 'screen.clear' })}
@@ -192,7 +195,7 @@ export default function App() {
           sent={subtitles}
           listening={listening}
           onListen={listen}
-          adlibConsumedAt={adlibConsumedAt}
+          adlibConsumedAt={adlibConsumed.popup}
           active={teamView}
         />
       </div>
