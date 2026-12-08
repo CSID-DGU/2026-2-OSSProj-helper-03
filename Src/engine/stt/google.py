@@ -26,19 +26,30 @@
 힌트 베끼기에 더 걸려서 이탈 감지가 9건 중 8 → 5건으로 줄어 기본값으로 쓰지 않았다 (3초를 1초마다는 대사 정확도
 73~75%, 2초 조각은 64%). 요금은 요청마다 1초 단위로 올림이라 2.5초 조각도 3초로 청구된다.
 US 엔드포인트 인식 요청 한도는 프로젝트당 분당 201번: 1.5초 간격 · 2번이면 회차 하나가 분당 80번이라 동시에 2회차까지
+(배포본 1초 간격 · 2번은 분당 120번이라 2회차가 겹치면 둘 다 429). 429 가 오면 GOOGLE_STT_QUOTA_COOLDOWN_SEC(기본 60초)
+동안 같은 요청을 1번만 보낸다 (회차 하나 분당 60번). 실패한 조각은 다시 보내지 않음 (다시 보내면 요청이 더 늘어남)
 """
 import json
+import logging
 import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ..audio_input import to_pcm16
-from ..config import env, env_path
+from ..config import env, env_float, env_path
 from .base import MissingConfig, STTEngine
+
+log = logging.getLogger("helper.google")
 
 # 대본 힌트(구문 세트)를 받는 모델. long 은 ko-KR 에서 400 "does not support speech_adaptation_boost"
 HINT_MODELS = ("chirp_3", "short")
+
+
+def _is_quota(ex: Exception) -> bool:
+    """요청 한도 초과. google.api_core 의 ResourceExhausted 는 code 429, 글자는 '429 Quota exceeded ...'."""
+    s = str(ex)
+    return getattr(ex, "code", None) == 429 or s.startswith("429") or "Quota exceeded" in s
 
 
 class GoogleEngine(STTEngine):
@@ -51,6 +62,7 @@ class GoogleEngine(STTEngine):
     default_model, default_location = "chirp_3", "us"
     chunk_sec, hop_sec = 3.0, 1.5   # 3초 조각을 1.5초마다 (겹쳐 보내면 대사가 조각 경계에 덜 잘림)
     hedge = 2      # 같은 요청을 동시에 몇 번 보낼지 (GOOGLE_STT_HEDGE). 2 면 먼저 온 답을 쓴다 (인식 비용 2배)
+    quota_cooldown_sec = 60.0   # 요청 한도(429)에 걸리면 이 시간 동안 같은 요청을 1번만 (GOOGLE_STT_QUOTA_COOLDOWN_SEC, 0 이면 끔)
 
     def __init__(self):
         self.cred = env_path("GOOGLE_APPLICATION_CREDENTIALS")
@@ -58,10 +70,14 @@ class GoogleEngine(STTEngine):
         self.model = env("GOOGLE_STT_MODEL", self.default_model)
         self.location = env("GOOGLE_STT_LOCATION", self.default_location)
         self.hedge = max(1, int(env("GOOGLE_STT_HEDGE") or self.hedge))
+        self.quota_cooldown_sec = env_float("GOOGLE_STT_QUOTA_COOLDOWN_SEC", self.quota_cooldown_sec)
         self.label = f"{self.key}-{self.model}" + (f"x{self.hedge}" if self.hedge > 1 else "")
         self.client = None
         self._pool: ThreadPoolExecutor | None = None
         self._local = threading.local()   # 스레드별 마지막 요청 기록 (request_info)
+        self.clock = time.monotonic       # 시험에서 바꿔 끼움
+        self._quota_lock = threading.Lock()
+        self._single_until: float | None = None   # 이 시각(clock)까지 같은 요청을 1번만 보냄. None 이면 평소대로
 
     def check(self):
         if self.cred is None and self.project:
@@ -103,11 +119,48 @@ class GoogleEngine(STTEngine):
     def transcribe(self, audio, hints=None):
         req = self.cs.RecognizeRequest(recognizer=self.recognizer, config=self._config(hints),
                                        content=to_pcm16(audio))
-        res = self._first(req) if self.hedge > 1 else self.client.recognize(request=req, timeout=self.timeout)
+        n = self._copies()
+        if n > 1:
+            res = self._first(req, n)
+        else:
+            if n < self.hedge:            # 요청 한도 때문에 줄인 요청 (요청 기록에 남김)
+                self._local.info = {"quota_single": True}
+            res = self._recognize(req)
         return " ".join(r.alternatives[0].transcript.strip() for r in res.results if r.alternatives).strip()
 
-    def _first(self, req):
-        """같은 요청을 hedge 번 동시에 보내 먼저 성공한 답을 쓴다. 나머지는 끝날 때까지 두고 결과는 버린다."""
+    def _recognize(self, req):
+        try:
+            return self.client.recognize(request=req, timeout=self.timeout)
+        except Exception as ex:
+            if _is_quota(ex):
+                self._quota_hit()
+            raise
+
+    def _copies(self) -> int:
+        """이번 요청을 몇 번 보낼지. 요청 한도에 걸린 뒤 쉬는 동안은 1번, 지나면 hedge 로 돌아간다."""
+        if self.hedge == 1:
+            return 1
+        with self._quota_lock:            # 인식 요청은 여러 스레드에서 동시에 옴
+            if self._single_until is None:
+                return self.hedge
+            if self.clock() < self._single_until:
+                return 1
+            self._single_until = None
+        log.info("요청 한도 쉼 끝: 같은 요청을 다시 %d번 보냄", self.hedge)
+        return self.hedge
+
+    def _quota_hit(self):
+        """429 를 받음: quota_cooldown_sec 동안 같은 요청을 1번만. 쉬는 중에 또 오면 그때부터 다시 센다."""
+        if self.hedge == 1 or self.quota_cooldown_sec <= 0:
+            return
+        with self._quota_lock:
+            start = self._single_until is None
+            self._single_until = self.clock() + self.quota_cooldown_sec
+        if start:
+            log.info("요청 한도(429)에 걸림: %g초 동안 같은 요청을 %d번 대신 1번만 보냄", self.quota_cooldown_sec, self.hedge)
+
+    def _first(self, req, n):
+        """같은 요청을 n 번 동시에 보내 먼저 성공한 답을 쓴다. 나머지는 끝날 때까지 두고 결과는 버린다."""
         if self._pool is None:
             self._pool = ThreadPoolExecutor(32, thread_name_prefix="google-hedge")
         t0 = time.perf_counter()
@@ -115,13 +168,13 @@ class GoogleEngine(STTEngine):
 
         def call():
             try:
-                return self.client.recognize(request=req, timeout=self.timeout)
+                return self._recognize(req)
             finally:
                 times.append(round(time.perf_counter() - t0, 3))
 
         self._local.info = {"copies": times}
         err = None
-        for fut in as_completed([self._pool.submit(call) for _ in range(self.hedge)]):
+        for fut in as_completed([self._pool.submit(call) for _ in range(n)]):
             try:
                 return fut.result()
             except Exception as ex:      # 하나가 실패해도 다른 복사본을 기다린다
