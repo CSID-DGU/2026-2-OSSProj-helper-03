@@ -137,7 +137,11 @@ export function PopupScreen(props: Props) {
           </button>
         </p>
       )}
-      {connection !== 'open' && <p className="pp-banner warn">엔진과 연결이 끊겼어요. 다시 연결하는 중…</p>}
+      {connection !== 'open' && (
+        <p className="pp-banner warn">
+          엔진과 연결이 끊겼어요. 와이파이를 확인해 주세요. 다시 연결되면 마지막 줄부터 이어서 따라가요
+        </p>
+      )}
       {connection === 'open' && stale && listening && <p className="pp-banner warn">엔진 응답이 늦어요</p>}
       {shownError && (
         <p className="pp-banner error">

@@ -15,7 +15,10 @@ const HEADLINE: Record<DeviationType, { during: string; returned: string }> = {
 export type HoldReason = 'disconnected' | 'stale' | 'no-input' | 'song' | null
 
 const HOLD_TEXT: Record<Exclude<HoldReason, null>, { title: string; body: string }> = {
-  disconnected: { title: '엔진 연결 끊김', body: '다시 연결하는 중입니다. 기존 방식대로 송출하세요.' },
+  disconnected: {
+    title: '엔진 연결 끊김',
+    body: '와이파이를 확인하세요. 다시 연결되면 마지막 줄부터 이어서 따라갑니다. 그동안은 기존 방식대로 송출하세요.',
+  },
   stale: { title: '엔진 응답 없음', body: '위치 정보가 들어오지 않습니다. 기존 방식대로 송출하세요.' },
   'no-input': { title: '음향 입력 없음', body: '소리가 들어오지 않아 알림을 멈췄습니다.' },
   song: { title: '노래 구간', body: '가사를 따라가지만, 노래 중에는 이탈 알림을 띄우지 않습니다.' },
