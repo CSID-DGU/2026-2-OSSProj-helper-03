@@ -105,3 +105,7 @@
 | 이동은<br>[@leedongeun0328](https://github.com/leedongeun0328) | 디자인 | 보조·준비·설정 화면 UX/UI와 프론트엔드, 사용 안내 자료, 사용성 평가 |
 
 지도교수: 이길섭 교수 (동국대학교 SW교육원)
+
+## 라이선스
+
+[MIT License](LICENSE)로 공개합니다. 쓰는 오픈소스 의존성은 MIT · BSD · Apache-2.0 라이선스라 함께 쓸 수 있습니다.
