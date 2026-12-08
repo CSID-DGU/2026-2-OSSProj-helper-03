@@ -599,3 +599,57 @@ def test_speaking_time_ignores_markup():
     cues = parse_cues("id,order,type,speaker,text\n1,1,dialogue,,(김민수) 안녕하세요\n2,2,dialogue,,반갑습니다\n")
     al = Aligner(cues)
     assert al.syl[1] - al.syl[0] == 5
+
+
+def _echo_run(cues, lines, start, n, **kw):
+    """start 줄을 맞춘 뒤 근처 대사 원문을 힌트 순서대로 이어 붙인 결과(힌트 베끼기, 너무 빨라 걸러짐)가 1초마다 n 번,
+    소리는 큼. 화면 줄(shown)과 매번의 Step 을 돌려준다."""
+    al = Aligner(cues, start_id=lines[start].id, **kw)
+    al.update(lines[start].text, 3.0, 0.5)
+    echo = " ".join(c.text for c in lines[start:start + 4])
+    shown, steps = [], []
+    for k in range(n):
+        steps.append(al.update("", 4.0 + k, 1.5 + k, loud=True, raw=echo))
+        shown.append(al.shown.id)
+    return al, shown, steps
+
+
+def test_echo_pace_moves_only_the_shown_line(sample_cues):
+    """힌트 베끼기(걸러진 결과)가 소리가 큰 동안 이어지면 화면 줄만 말 빠르기로 앞으로 간다 (echo_pace). 추적 위치 · Step 은
+    끈 것과 같아서 이탈 감지는 그대로이고, 짐작한 줄은 불확실. 기본은 끔."""
+    from engine.aligner import UNSURE_CONF
+    lines = dialogue(sample_cues)
+    off, off_shown, off_steps = _echo_run(sample_cues, lines, 4, 8)
+    assert set(off_shown) == {lines[4].id}
+    al, shown, steps = _echo_run(sample_cues, lines, 4, 8, echo_pace=4, echo_loud=1)
+    assert shown[:2] == [lines[4].id] * 2                     # 베끼기 echo_after(3)번째부터
+    assert shown[-1] != lines[4].id and al.current.id == lines[4].id
+    assert [s.status for s in steps] == [s.status for s in off_steps] and al.pos == off.pos
+    assert al.confidence <= UNSURE_CONF
+    assert al.update(lines[4].text, 13.0, 10.5).matched and al.shown.id == lines[4].id   # 들은 말이 오면 짐작을 버림
+
+
+def test_echo_pace_is_paced_and_bounded(sample_cues):
+    """화면 줄은 마지막 확인 뒤 말한 시간 × echo_pace 음절만큼, 추적 위치에서 echo_max 줄까지만 앞으로."""
+    lines = dialogue(sample_cues)
+    order = [c.id for c in lines]
+    slow = _echo_run(sample_cues, lines, 4, 6, echo_pace=1, echo_loud=1)[1][-1]
+    fast = _echo_run(sample_cues, lines, 4, 6, echo_pace=4, echo_loud=1)[1][-1]
+    assert order.index(lines[4].id) <= order.index(slow) < order.index(fast)
+    capped = _echo_run(sample_cues, lines, 4, 30, echo_pace=20, echo_max=2)[1][-1]
+    assert capped == lines[6].id
+
+
+def test_echo_pace_needs_loud_sound_and_stops_at_stage_events(sample_cues):
+    """echo_loud=1 이면 소리가 컸던 시간만 말한 시간으로 센다 (조용하면 그대로). 음향 · 암전 · 장면이 바뀌는 곳은 안 넘는다."""
+    lines = dialogue(sample_cues)
+    al = Aligner(sample_cues, start_id=lines[4].id, echo_pace=4, echo_loud=1)
+    al.update(lines[4].text, 3.0, 0.5)
+    echo = " ".join(c.text for c in lines[4:8])
+    for k in range(8):
+        al.update("", 4.0 + k, 1.5 + k, loud=False, raw=echo)
+    assert al.shown.id == lines[4].id
+    # 109 다음에 음향 큐(110)가 있음: 108 에서 시작하면 109 까지만
+    at = next(i for i, c in enumerate(lines) if c.id == 108)
+    last = _echo_run(sample_cues, lines, at, 30, echo_pace=20)[1][-1]
+    assert last == 109
