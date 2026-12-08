@@ -423,6 +423,31 @@ def test_song_hop_sends_fewer_chunks_on_lyric_lines(sample_cues, silence):
     assert Pipeline(sample_cues, silence, FakeSTT([]), print, hop_sec=1.5, song_hop_sec=1.0).song_hop_sec is None
 
 
+def test_pause_closes_open_deviation_and_restarts_check(sample_cues):
+    """음성인식을 멈추면 열려 있던 이탈 알림을 약한 복귀로 닫고(화면 카드가 남지 않게), 다시 켜면 이탈 판단을 새로 시작한다."""
+    from engine.audio_input import TextSource
+    from engine.pipeline import TypedInput
+
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    msgs = []
+    pipe = Pipeline(sample_cues, TextSource(), TypedInput(), msgs.append, deviate_after=0.2)
+    pipe.say(lines[0].text)
+    pipe.say("아 오늘 비 진짜 많이 오네 여러분 우산 챙기셨어요")
+    time.sleep(0.3)
+    pipe.say("버스 정류장까지 뛰어오느라 숨이 다 차네요 정말로")
+    start = of(msgs, "deviation.alert")[-1]
+    assert start["return_cue_id"] is None
+    pipe.set_listening(False)
+    back = of(msgs, "deviation.alert")[-1]
+    assert back["since"] == start["since"] and back["return_cue_id"] == lines[0].id and back["soft"] is True
+    assert not pipe.detector.deviating and pipe.detector.since is None
+    pipe.set_listening(True)
+    assert pipe.detector.since is None
+    n = len(of(msgs, "deviation.alert"))
+    pipe.set_listening(True)                                  # 같은 상태로 다시 보내도 아무것도 안 함
+    assert len(of(msgs, "deviation.alert")) == n
+
+
 def test_paused_listening_sends_no_chunks(sample_cues, silence):
     """음성인식 멈춤 (listen.set on=false): 소리는 받아도 인식 요청을 보내지 않는다 (서버 마이크 · 녹음 파일 회차의 요금).
     다시 켜면 그때부터 보낸다."""
