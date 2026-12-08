@@ -67,14 +67,15 @@ def replay(cues, records, kw, passed: list | None = None, conf: list | None = No
         raw = r.get("text") or ""
         text = "" if implausible(raw, prev_raw, r["chunk_end"] - r["chunk_start"]) else raw
         prev_raw = raw
-        before = al.current.id
-        step = al.update(text, r["chunk_end"], r["chunk_start"], r.get("loud"))
+        before = al.shown.id                     # 화면 줄 (보통은 추적 위치, echo_pace 면 짐작한 줄)
+        step = al.update(text, r["chunk_end"], r["chunk_start"], r.get("loud"), raw=raw)
         t = r["chunk_end"] + r.get("proc_sec", 0.0)
-        if al.current.id != before:
-            timeline.append((t, al.current.id))
+        if al.shown.id != before:
+            timeline.append((t, al.shown.id))
         if passed is not None and step.passed:
             passed.append((t, [c.id for c in step.passed]))
-        if conf is not None and step.heard:      # 파이프라인은 들은 말일 때만 위치 갱신(신뢰도)을 보낸다
+        # 파이프라인은 들은 말이거나 화면 줄이 바뀌었을 때만 위치 갱신(신뢰도)을 보낸다
+        if conf is not None and (step.heard or al.shown.id != before):
             conf.append((t, al.confidence))
     return timeline
 
@@ -106,10 +107,10 @@ def live(cues, audio_path, args, kw) -> tuple[list[tuple[float, int]], list[dict
                         "proc_sec": round(proc, 3)})
         text = "" if implausible(raw, prev_raw, min(args.chunk, end)) else raw
         prev_raw = raw
-        before = al.current.id
-        al.update(text, end, max(0.0, end - args.chunk))
-        if al.current.id != before:
-            timeline.append((end + proc, al.current.id))
+        before = al.shown.id
+        al.update(text, end, max(0.0, end - args.chunk), raw=raw)
+        if al.shown.id != before:
+            timeline.append((end + proc, al.shown.id))
         end += hop
     return timeline, records
 

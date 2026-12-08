@@ -142,6 +142,22 @@
   0.5초 빨라졌지만, 대사 끝에 힌트로 붙은 다음 줄로 미리 넘어가 chirp 기록 잘못된 알림 58 → 75건, ±1큐 79.45 → 79.07%.
   노래에서 이미 끝까지 들은 지금 줄 원문이 다시 나오면 다음 줄로 한 칸 (베끼기를 버리기만 해서는 정답 라벨로 찾은 베끼기를
   다 지워도 늦음이 안 줄어서 생각했지만, 줄 끝에서 미리 넘어가는 동작이라 6차와 어긋나 재지 않음)
+14차 (울림이 큰 곳에서 힌트 베끼기가 이어질 때 화면 줄 짐작, 12/8, 기본은 끔):
+- 2차 울림 모의 기록(울림 3m · 5m · 3m + 객석)에서 chirp 가 조각의 14 ~ 21% 에 힌트 줄을 힌트 순서 그대로 이어 붙여 내서
+  (너무 빠름으로 걸러짐) 추적 위치가 멈췄다. 위치가 안 바뀌니 힌트도 그대로라 같은 베끼기가 끝까지 이어져, 울림 5m 는
+  292초부터 끝까지 최대 8줄 늦었다. 베끼기는 늘 지금 줄부터 힌트 순서라 배우 위치를 알려 주지 않는다
+- echo_pace: 들은 말 없이 베끼기 조각(근처 줄 원문 두 줄 넘게 + 다른 글자 ECHO_REST 이하)이 echo_after 번 이어지면,
+  마지막으로 위치를 확인한 뒤 들은 말 없이 소리만 컸던(loud) 시간 × echo_pace 음절만큼 화면 줄(shown)만 앞으로 짐작한다.
+  추적 위치(pos) · Step · 힌트는 그대로라 이탈 감지와 다음 맞춤은 끈 것과 같고, 짐작한 줄은 불확실로 보낸다(자동 송출 멈춤).
+  들은 말이 오면 짐작을 버린다. 대사 줄만, 추적 위치에서 echo_max 줄까지, 장면이 바뀌거나 음향 · 암전 · 안내 큐가 있는 곳은
+  안 넘는다 (긴 침묵 · 장면 전환 앞에서 미리 가지 않게)
+- 저장 기록으로 다시 돌린 결과 (echo_pace=4): 2차 울림 모의 ±1큐 객석 92.2 → 92.3%, 3m 83.4 → 89.6%, 5m 72.7 → 83.7%,
+  3m + 객석 66.9 → 74.4%. 고정 시험 세트 · 실시간 이탈 · 소리편집 기록 13벌 · 1시간 연속 chirp 기록 · 애드리브 시험(--all --reg)은
+  ±1큐 · 이탈 감지 · 잘못된 알림 모두 그대로 (울림 모의 밖 저장 기록 186벌에서는 안 걸리고, 1시간 기록에서 1초 한 번)
+- 해 봤지만 뺀 것: 소리 크기를 안 보고 흐른 시간으로 (장면 · 음향 제한 전에는 대본 삭제 기록 긴 침묵에서 앞서 가 2차 이탈
+  ±1큐 95.2 → 92.8%), 장면 · 음향 제한 없이 (1시간 기록에서 극 끝 뒤 소리가 큰 동안 이어 붙인 다음 극 첫 줄로), 베낀 글자의 첫 줄을 근거로
+  (늘 지금 줄이라 정보가 없음). 실제 공연에서는 화면 줄만 옮기고 힌트는 그대로라, 힌트를 짐작한 줄로 옮겨 베끼기 고리를
+  끊는 방법은 실제 인식으로만 잴 수 있음
 """
 import inspect
 from bisect import bisect_right
@@ -164,6 +180,8 @@ END_OVERLAP = 1.0
 # 화면 줄을 믿을 만한 정도(confidence): 마지막 확인 점수가 이 아래면 불확실. 원본 22벌에서 80 미만으로 옮긴 뒤 화면은 54%만 맞았다
 UNSURE_SCORE = 80.0
 UNSURE_CONF = 0.5   # 불확실할 때 보내는 값 (화면은 0.6 미만이면 '불확실', ui/src/settings.ts DEFAULT_ALERT_THRESHOLD)
+# 힌트 베끼기 조각(echo_pace): 근처 줄 원문이 두 줄 넘게 통째로 들어 있고, 그 밖의 글자가 이만큼(자모) 이하
+ECHO_REST = 6
 
 # 개선 전(엔진 서버 첫 버전) 설정. 평가(eval/run_eval.py --baseline)에서 비교용으로 쓴다.
 BASELINE = dict(min_jamo=6, accept=65.0, back=3, ahead=15, small_step=2, confirm=2, lost_after=3,
@@ -203,10 +221,14 @@ class Aligner:
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
                  hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3, short_pace=5.0,
                  pending_results=6, reheard=12, reheard_gap=1.0, reheard_max_gap=1.2, copy_skip=1, copy_jamo=12,
-                 extra_check=1):
-        self.items = [c for c in cues if c.type in track_types and c.jamo]
+                 extra_check=1, echo_pace=0.0, echo_after=3, echo_max=4, echo_loud=1):
+        kept = [k for k, c in enumerate(cues) if c.type in track_types and c.jamo]
+        self.items = [cues[k] for k in kept]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
+        # i 줄과 다음 줄 사이에 추적하지 않는 큐(음향 · 암전 · 안내)가 있거나 장면이 바뀌는 곳 (echo_pace 가 안 넘어감)
+        self.breaks = {i for i in range(len(kept) - 1)
+                       if kept[i + 1] - kept[i] > 1 or self.items[i].scene != self.items[i + 1].scene}
         self.starts, s = [], 0
         for c in self.items:
             self.starts.append(s)
@@ -248,6 +270,16 @@ class Aligner:
         self.copy_skip = int(copy_skip)           # 인식 글자가 2줄 넘게 앞 짧은 줄 원문뿐이고 사이 가사를 못 들었으면 한 번 더 확인
         self.copy_jamo = int(copy_jamo)           # copy_skip 을 이 자모 수 이하 줄에만 (0 = 길이 상관없이)
         self.extra_check = int(extra_check)       # 대본으로 설명 안 되는 글자 길이(Step.extra)를 셈 (이탈 감지기의 먼저 약한 알림)
+        # 힌트 베끼기가 이어지는 동안 화면 줄만 말 빠르기로 앞으로 (echo_pace 음절/초, 0 = 끔). 추적 위치 · Step 은 그대로
+        self.echo_pace = echo_pace
+        self.echo_after = int(echo_after)         # 베끼기 조각이 이만큼 이어져야 화면 줄을 옮기기 시작
+        self.echo_max = int(echo_max)             # 화면 줄은 추적 위치에서 이만큼 줄까지만 앞으로
+        self.echo_loud = int(echo_loud)           # 1 = 소리가 컸던(loud) 결과 시간만 말한 시간으로, 0 = 흐른 시간 그대로
+        self.echo_run = 0                         # 들은 말 없이 이어진 베끼기 조각 수
+        self.loud_said = 0.0                      # 마지막으로 위치를 확인한 뒤, 들은 말 없이 소리만 컸던 시간 (초)
+        self._said_from: float | None = None      # loud_said 를 센 기준 (그때의 at)
+        self._dt = 0.0                            # 이번 결과와 앞 결과의 소리 끝 시각 차이
+        self.guess: int | None = None             # 베끼기 동안 화면에 보일 줄 (None = 추적 위치)
         self._last_t = ""                         # 이번 인식 자모 (echo_filter 뒤)
         self.reheard = int(reheard)       # 앞 줄 글자를 이만큼(자모) 넘게 '다시' 들으면 반복 (0 = 안 봄)
         self.reheard_gap = reheard_gap    # 다시 들은 글자는 이 조각 시작보다 이만큼(초) 넘게 먼저 끝난 조각에서 들었어야 함
@@ -276,10 +308,16 @@ class Aligner:
         return self.items[self.pos]
 
     @property
+    def shown(self) -> Cue:
+        """화면에 보일 줄: 보통은 추적 위치(current). 힌트 베끼기가 이어지는 동안(echo_pace)은 말 빠르기로 짐작한 줄."""
+        return self.items[self.pos if self.guess is None else self.guess]
+
+    @property
     def confidence(self) -> float:
         """화면 줄(현재 위치)을 믿을 만한 정도 0~1: 마지막으로 위치를 확인한 점수. 약하게 맞아서 옮겼거나(UNSURE_SCORE 미만),
-        지금 줄이 힌트를 베낀 것으로 의심되거나, 큰 이동 후보가 기다리는 중이면 UNSURE_CONF 이하 (화면 '불확실')."""
-        if self.last_score < UNSURE_SCORE or self.pos in self.suspect or self.pending:
+        지금 줄이 힌트를 베낀 것으로 의심되거나, 큰 이동 후보가 기다리는 중이거나, 화면 줄이 짐작한 줄(echo_pace)이면
+        UNSURE_CONF 이하 (화면 '불확실', 자동 송출 멈춤)."""
+        if self.last_score < UNSURE_SCORE or self.pos in self.suspect or self.pending or self.guess is not None:
             return min(UNSURE_CONF, self.last_score / 100)
         return self.last_score / 100
 
@@ -297,6 +335,7 @@ class Aligner:
         self.gaps.clear()             # 오퍼레이터가 맞췄으므로 그 전 끊김으로 따라잡지 않음
         self.check_end, self.back_cands = None, []
         self.suspect.clear()          # 오퍼레이터가 맞춘 위치부터 새로 판단
+        self.echo_run, self.guess = 0, None
         self._forget_from(self.starts[idx])   # 맞춘 줄부터 다시 말하는 것은 반복이 아님
         return True
 
@@ -353,15 +392,56 @@ class Aligner:
         return self.clock - self.at < need
 
     def update(self, text: str, end: float | None = None, start: float | None = None,
-               loud: bool | None = None) -> Step:
+               loud: bool | None = None, raw: str | None = None) -> Step:
         """인식 글자 하나를 반영 (_update). 들은 말이면 글자 자모 수(size)와, 머묾 · 이동 · 안 맞음이면 근처 대본으로
-        설명 안 되는 가장 긴 구간(extra)을 Step 에 채운다 (힌트를 통째로 베낀 조각 · 짧은 감탄사는 skip 이라 0)."""
+        설명 안 되는 가장 긴 구간(extra)을 Step 에 채운다 (힌트를 통째로 베낀 조각 · 짧은 감탄사는 skip 이라 0).
+        raw = 걸러내기(너무 빠름 · 직전과 같음) 전 인식 글자. 걸러져 text 가 비어도 힌트 베끼기인지 보는 데 쓴다 (echo_pace)."""
         step = self._update(text, end, start, loud)
         if step.heard:
             step.size = len(self._last_t)
             if self.extra_check and step.status in ("stay", "move", "miss"):
                 step.extra = self._extra(self._last_t)
+        if self.echo_pace:
+            if self.at != self._said_from:        # 위치를 새로 확인했으면 그때부터 다시 셈
+                self._said_from, self.loud_said = self.at, 0.0
+            if not step.heard and loud:
+                self.loud_said += self._dt
+            self._pace_guess(step, text if raw is None else raw)
         return step
+
+    def _pace_guess(self, step: Step, raw: str):
+        """힌트 베끼기가 이어지면 화면 줄만 말 빠르기로 앞으로 (echo_pace). 울림이 큰 곳에서 chirp 가 힌트 줄을 통째로 베껴
+        내면(너무 빠름으로 걸러짐) 추적 위치가 멈춰 화면이 수십 초 늦었다. 들은 말이 오면(맞음 · 안 맞음 · 먼 후보) 짐작을 버린다.
+        추적 위치 · Step 은 안 바꾸므로 이탈 감지 · 다음 맞춤은 그대로이고, 짐작한 줄은 불확실로 보낸다 (자동 송출 안 함)."""
+        if step.heard or not self.chunked:
+            self.echo_run, self.guess = 0, None
+            return
+        if not self._is_echo(to_jamo(raw)):
+            return
+        self.echo_run += 1
+        if self.echo_run < self.echo_after:
+            return
+        if self.echo_loud:
+            said = self.loud_said
+        else:
+            said = 0.0 if self.at is None else self.clock - self.at
+        budget, k = self.echo_pace * said, self.pos
+        # 대사만 (노래는 빠르기가 달라서 안 봄), 장면 · 음향 · 암전을 넘지 않음. 지금 줄 ~ k 줄을 다 말할 시간이 지났으면 k + 1 줄
+        while (k + 1 < len(self.items) and k + 1 - self.pos <= self.echo_max and k not in self.breaks
+               and self.items[k].type == "dialogue" and self.items[k + 1].type == "dialogue"
+               and self.syl[k + 1] - self.syl[self.pos] <= budget):
+            k += 1
+        self.guess = k if k > self.pos else None
+
+    def _is_echo(self, t: str) -> bool:
+        """근처 줄(지나간 줄 ~ 다음 줄) 원문이 두 줄 넘게 통째로 들어 있고 그 밖의 글자가 ECHO_REST 자모 이하 (힌트 베끼기)."""
+        lo, hi = max(0, self.pos - self.hint_back - 1), min(len(self.items), self.pos + 5)
+        lines = [c.jamo for c in self.items[lo:hi] if len(c.jamo) >= self.min_jamo and c.jamo in t]
+        if len(lines) < 2:
+            return False
+        for j in lines:
+            t = t.replace(j, "")
+        return len(t) <= ECHO_REST
 
     def _extra(self, t: str) -> int:
         """t 중 지금 위치 근처 대본(앞 3줄 ~ 뒤 3줄)에서 맞은 자리 주변으로 설명 안 되는 가장 긴 이어진 구간의 자모 수.
@@ -390,6 +470,7 @@ class Aligner:
         self.chunk_start = end if start is None else start
         self.chunked = start is not None and start < end
         dt, self.clock = max(0.0, end - self.clock), end
+        self._dt = dt
         self.ends.append(end)
         if self.pending_sec:   # 오래된 큰 이동 후보는 버린다 (한참 뒤 엉뚱한 말 한 번으로 튀지 않게)
             window = self.pending_window

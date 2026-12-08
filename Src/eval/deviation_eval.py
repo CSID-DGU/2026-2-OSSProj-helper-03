@@ -52,7 +52,7 @@ def replay(cues, records, aligner_kw=None, detector_kw=None, song_hold=True, pos
         text = "" if implausible(raw, prev_raw, r["chunk_end"] - r["chunk_start"]) else raw
         prev_raw = raw
         now = r["chunk_end"] + r.get("proc_sec", 0.0)
-        step = al.update(text, r["chunk_end"], r["chunk_start"], r.get("loud"))
+        step = al.update(text, r["chunk_end"], r["chunk_start"], r.get("loud"), raw=raw)
         if positions is not None and (not positions or positions[-1][1].id != al.current.id):
             positions.append((now, al.current))
         hold = song_hold and al.current.type == "lyric"

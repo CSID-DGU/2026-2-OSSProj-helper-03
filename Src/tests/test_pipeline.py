@@ -471,3 +471,18 @@ def test_paused_listening_sends_no_chunks(sample_cues, silence):
     pipe.stop()
     pipe.join(timeout=5)
     assert len(pipe.records) >= 7 and pipe.stats["paused"] == 0
+
+
+def test_echo_pace_sends_guessed_line_as_unsure(sample_cues):
+    """힌트 베끼기가 이어지면(echo_pace) 짐작한 화면 줄을 불확실로, 인식 글자 없이 보낸다 (자동 송출 안 함, 베낀 글자는 안 띄움)."""
+    from engine.audio_input import SR
+
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    echo = " ".join(c.text for c in lines[4:8])
+    loud = np.full(SR * 15, 0.3, dtype="float32")              # 소리 큼 (is_loud)
+    msgs, _ = run(sample_cues, loud, [lines[4].text, lines[4].text] + [echo] * 12, chunk_sec=2.5, hop_sec=1.0,
+                  stt_workers=1, aligner_kw={"echo_pace": 4, "echo_loud": 1})
+    ups = of(msgs, "position.update")
+    guessed = [m for m in ups if m["cue_id"] != lines[4].id]
+    assert guessed and all(m["confidence"] < 0.6 and m["transcript"] == "" for m in guessed)
+    assert all(m["transcript"] != echo for m in ups)

@@ -210,17 +210,22 @@ class Pipeline:
                 loud: bool | None = None):
         """인식 글자 하나를 정렬기 · 이탈 감지에 넣고 화면 메시지를 보낸다. audio_end = 그 소리의 끝 시각."""
         with self.lock:
-            step = self.aligner.update(text, audio_end, start, loud)
+            before = self.aligner.shown
+            # 걸러낸 글자(text 가 빈 것)도 원래 글자를 같이 넘긴다: 힌트 베끼기가 이어지면 화면 줄만 짐작해 옮김 (echo_pace)
+            step = self.aligner.update(text, audio_end, start, loud, raw=transcript)
+            shown = self.aligner.shown         # 화면 줄 (보통은 추적 위치 step.cue)
             conf = self.aligner.confidence     # 화면 줄을 믿을 만한 정도 (이번 글자의 맞춤 점수가 아님)
             song = self._segment() == "song"
             alert = self.detector.update(step, self.aligner.pos, int(time.time() * 1000), hold=song)
-        if step.heard:
+        if step.heard or shown is not before:
             latency_ms = (self.source.now_audio() - audio_end) * 1000 / self.speed
             passed = [c.id for c in step.passed]
-            self.emit(position_update(step.cue.id, conf, latency_ms, transcript or text, passed))
+            # 짐작해 옮긴 화면 줄(echo_pace)은 인식 글자 없이 보낸다 (베낀 힌트 글자가 화면 인식 기록에 안 뜨게)
+            self.emit(position_update(shown.id, conf, latency_ms, transcript or text if step.heard else "", passed))
             self.record("step", t=round(audio_end, 3), status=step.status, cue=step.cue.id,
                         cand=step.cand.id if step.cand else None, score=round(step.score, 1), conf=round(conf, 2),
-                        text=transcript or text, **({"passed": passed} if passed else {}))
+                        text=transcript or text, **({"passed": passed} if passed else {}),
+                        **({"shown": shown.id} if shown is not step.cue else {}))
         if alert:
             log.info("이탈 알림: %s since=%d 복귀=%s%s", alert.deviation_type, alert.since, alert.return_cue_id,
                      " (약한 알림)" if alert.soft else "")
