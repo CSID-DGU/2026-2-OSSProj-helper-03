@@ -1,10 +1,13 @@
 // 애드리브 카드. 대본에 없는 말이 들리면 뒤늦게(인식된 뒤) 뜨고, 오퍼레이터가 조금 고쳐서 송출한다 (12/3 피드백).
 // - 한 번에 하나만 보여 준다. 송출하거나 '지우기'를 누르면 비우고, 다음 애드리브가 들리면 다시 뜬다 (예전에는 계속 쌓였음)
 // - 송출하면 관객 화면에 원래 대사 아래 줄로 애드리브 대사가 함께 나간다 (오퍼레이터 화면에서만 파란색) (adlibText.ts)
-// - 글자를 고치려고 누르면 맨 앞에 [ ] 를 넣고 그 안에 커서를 둔다. 인물 이름을 바로 쓰고, 비워 두면 보낼 때 지운다
-// - 고치기 시작하면 새로 들린 말로 덮어쓰지 않고 아래에 따로 보여 준다 ('뒤에 붙이기')
 // - 들린 말은 자막 한 줄 크기 후보로 나눠 보여 준다 (adlibPieces.ts). 두 번 누르면 그 후보만 바로 송출하고,
-//   그 후보까지를 보낸 것으로 친다 (뒤 후보는 남음). 한 번 누르면 고르기: 송출 · 고치기가 그 후보만 대상으로
+//   그 후보까지를 보낸 것으로 친다 (뒤 후보는 남음)
+// - 한 번 누르면 고르기, 다시 누르면 그것만 풀기. 여러 개를 같이 고를 수 있다 (12/8 팀 요청)
+// - 고른 후보마다 아래에 입력칸이 하나씩 생겨 따로 고친다. 고친 내용은 후보별로 남아서 다른 후보를 고르거나 풀어도
+//   그대로다. 고치는 중에도 목록에서 고르고 풀 수 있다
+// - 입력칸을 처음 누르면 맨 앞에 [ ] 를 넣고 그 안에 커서를 둔다. 인물 이름을 바로 쓰고, 비워 두면 보낼 때 지운다
+// - 송출: 고른 후보들을 원래 대사 아래에 한 줄씩. 안 골랐으면 들린 후보 전부. 보낸 후보 가운데 가장 뒤까지를 보낸 것으로 친다
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { adlibSubtitle, cleanAdlib, NAME_SLOT } from '../adlibText'
@@ -36,9 +39,8 @@ interface Props {
 
 export function AdlibCard({ deviation, deviationLog, recognitionLog, now, currentId, cueById, onSend, consumedFloor = 0 }: Props) {
   const [manual, setManual] = useState(false) // '직접 쓰기'로 열었음
-  const [edited, setEdited] = useState<string | null>(null) // 고치기 시작하면 고정한 글자
-  const [frozenAt, setFrozenAt] = useState<number | null>(null)
-  const [consumedAt, setConsumedAt] = useState(0) // 송출 · 지우기 때 마지막 인식 시각. 그 뒤 인식만 다시 모은다
+  const [typed, setTyped] = useState('') // 직접 쓰기 글자
+  const [consumedAt, setConsumedAt] = useState(0) // 전부 송출 · 지우기 때 마지막 인식 시각. 그 뒤 인식만 다시 모은다
   const [lastSince, setLastSince] = useState<number | null>(null)
   const [closedSince, setClosedSince] = useState<number | null>(null)
   const [withLine, setWithLine] = useState(true)
@@ -46,12 +48,24 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const [anchorId, setAnchorId] = useState<number | null>(null)
   /** 후보만 보낸 곳: 모으는 구간 시작(from)이 같으면 이어 붙인 단어 중 앞에서 words 개는 보낸 것 */
   const [done, setDone] = useState<{ from: number; words: number } | null>(null)
-  /** 한 번 눌러 고른 후보 (모으는 구간 시작과 첫 단어 번호). null 이면 들린 말 전부 */
-  const [picked, setPicked] = useState<{ from: number; start: number } | null>(null)
-  /** 고른 후보를 고치는 중이면 그 후보 (보내면 그 후보까지만 보낸 것으로). null 이면 전부 */
-  const [editPiece, setEditPiece] = useState<AdlibPiece | null>(null)
-  const box = useRef<HTMLTextAreaElement>(null)
-  const caretToSlot = useRef(false)
+  /** 고른 후보들 (모으는 구간 시작과 첫 단어 번호들) */
+  const [sel, setSel] = useState<{ from: number; starts: number[] }>({ from: NaN, starts: [] })
+  /** 후보별로 고친 글자 (모으는 구간 시작과 첫 단어 번호 → 글자). 고르거나 풀어도 남는다 */
+  const [edits, setEdits] = useState<{ from: number; map: Record<number, string> }>({ from: NaN, map: {} })
+  const inputs = useRef(new Map<number, HTMLInputElement>())
+  const manualBox = useRef<HTMLTextAreaElement>(null)
+  // 커서를 [ ] 안으로: 다음 그리기 뒤 한 번 (slotNext), 마우스로 눌렀으면 뗄 때 한 번 더 (slotMouse). 글자를 치면 그만둔다
+  // (계속 옮기면 한글을 칠 때마다 커서가 앞으로 돌아가 '민수'가 '수민'으로 들어갔음)
+  const slotNext = useRef<number | 'manual' | null>(null)
+  const slotMouse = useRef<number | 'manual' | null>(null)
+  const boxOf = (key: number | 'manual') => (key === 'manual' ? manualBox.current : inputs.current.get(key))
+  const toSlot = (key: number | 'manual' | null) => {
+    if (key !== null) boxOf(key)?.setSelectionRange(1, 1)
+  }
+  const stopSlot = () => {
+    slotNext.current = null
+    slotMouse.current = null
+  }
 
   const active = deviation !== null && deviation.return_cue_id === null
   if (active && deviation.since !== lastSince) {
@@ -60,11 +74,12 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   }
   const anchor = anchorId !== null ? cueById.get(anchorId) : undefined
 
-  // 글자를 고정한 뒤 커서를 [ ] 안으로. 마우스로 누르면 브라우저가 초점을 준 다음 누른 자리에 커서를 두므로
-  // 마우스를 뗄 때 한 번 더 옮긴다. 글자를 치기 시작하면 그만둔다
-  const toSlot = () => box.current?.setSelectionRange(1, 1)
+  // 입력칸을 처음 누르면 맨 앞 [ ] 안으로 커서. 마우스로 누르면 브라우저가 누른 자리에 커서를 두므로 뗄 때 한 번 더
   useLayoutEffect(() => {
-    if (caretToSlot.current) toSlot()
+    if (slotNext.current === null) return
+    toSlot(slotNext.current)
+    slotMouse.current = slotNext.current
+    slotNext.current = null
   })
 
   const endedAt = active || lastSince === null ? null : (deviationLog.find((e) => e.since === lastSince)?.returnedAt ?? null)
@@ -81,70 +96,72 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   from = Math.max(from, consumedAt, consumedFloor)
   const heard = recognitionLog.filter((e) => e.at > from && e.at < to)
   const doneWords = done !== null && done.from === from ? done.words : 0
-  const { words, at, pieces } = adlibPieces(heard, doneWords)
-  const recognized = words.slice(doneWords).join(' ')
-  const pick = picked !== null && picked.from === from ? pieces.find((p) => p.start === picked.start) : undefined
-  const text = edited ?? pick?.text ?? recognized
+  const { pieces } = adlibPieces(heard, doneWords)
+  const editMap = edits.from === from ? edits.map : {}
+  const textOf = (p: AdlibPiece) => editMap[p.start] ?? p.text
+  const picked = pieces.filter((p) => sel.from === from && sel.starts.includes(p.start))
+  const edited = pieces.some((p) => editMap[p.start] !== undefined)
 
-  const open = manual || edited !== null || pick !== undefined || ((active || lingering) && recognized !== '')
+  const open = manual || picked.length > 0 || edited || ((active || lingering) && pieces.length > 0)
 
-  // 고친 뒤 새로 들린 말
-  let incoming = ''
-  if (edited !== null && frozenAt !== null)
-    incoming = words.filter((_, i) => i >= doneWords && at[i] > frozenAt).join(' ')
+  const linesOf = (list: AdlibPiece[]) => list.map((p) => cleanAdlib(textOf(p))).filter(Boolean)
+  const outgoing = manual ? [cleanAdlib(typed)].filter(Boolean) : linesOf(picked.length > 0 ? picked : pieces)
+  const ready = outgoing.length > 0
 
-  const lastHeardAt = () => heard[heard.length - 1]?.at ?? now
-
-  // 처음 누를 때: 글자를 고정하고 맨 앞 [ ] 안에 커서
-  const startEdit = () => {
-    if (edited !== null) return
-    const base = text.trimStart().startsWith('[') ? text : NAME_SLOT + text
-    setEdited(base)
-    setFrozenAt(lastHeardAt())
-    setEditPiece(pick ?? null)
-    caretToSlot.current = base.startsWith(NAME_SLOT)
+  const toggle = (p: AdlibPiece) => {
+    const starts = sel.from === from ? sel.starts : []
+    setSel({ from, starts: starts.includes(p.start) ? starts.filter((s) => s !== p.start) : [...starts, p.start] })
   }
 
-  const clearEdit = () => {
-    caretToSlot.current = false
+  const setEdit = (start: number, value: string) => setEdits({ from, map: { ...editMap, [start]: value } })
+
+  const clearAll = () => {
+    stopSlot()
     setManual(false)
-    setEdited(null)
-    setFrozenAt(null)
-    setEditPiece(null)
-    setPicked(null)
+    setTyped('')
+    setSel({ from: NaN, starts: [] })
+    setEdits({ from: NaN, map: {} })
   }
 
   // 지우기 · 전부 송출: 지금까지 들린 말을 모두 보낸 것으로
   const reset = () => {
-    clearEdit()
+    clearAll()
     setConsumedAt(recognitionLog[recognitionLog.length - 1]?.at ?? now)
     setClosedSince(lastSince)
   }
 
-  const emit = (adlib: string, source: SubtitleSource, upTo?: number) => {
+  const emit = (lines: string[], source: SubtitleSource, upTo?: number) => {
+    const adlib = lines.join('\n')
     const attach = withLine && anchor ? anchor : undefined
-    onSend(adlibSubtitle(adlib, attach), source, cleanAdlib(adlib), attach?.id ?? null, upTo)
+    onSend(adlibSubtitle(adlib, attach), source, adlib, attach?.id ?? null, upTo)
   }
 
-  // 후보 하나만 보냄: 그 후보까지를 보낸 것으로 치고 뒤 후보는 남긴다
-  const sendPiece = (piece: AdlibPiece, adlib = piece.text) => {
-    if (!cleanAdlib(adlib)) return
-    emit(adlib, 'recognized', piece.until)
-    clearEdit()
-    setDone({ from, words: piece.end })
+  // 후보 몇 개만 보냄: 보낸 것 가운데 가장 뒤 후보까지를 보낸 것으로 치고, 그 뒤 후보 · 고른 것 · 고친 글자는 남긴다
+  const sendPieces = (list: AdlibPiece[]) => {
+    const lines = linesOf(list)
+    if (lines.length === 0) return
+    const last = list.reduce((a, b) => (b.end > a.end ? b : a))
+    emit(lines, 'recognized', last.until)
+    stopSlot()
+    setDone({ from, words: last.end })
   }
 
   const send = () => {
-    if (!cleanAdlib(text)) return
-    const piece = edited !== null ? editPiece : (pick ?? null)
-    if (piece && !manual) return sendPiece(piece, text)
-    emit(text, manual ? 'manual' : 'recognized')
-    reset()
+    if (!ready) return
+    if (manual) {
+      emit(outgoing, 'manual')
+      reset()
+    } else if (picked.length > 0) {
+      sendPieces(picked)
+    } else {
+      emit(outgoing, 'recognized')
+      reset()
+    }
   }
 
-  // Enter 는 줄바꿈 대신 송출 (Shift+Enter 줄바꿈)
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    caretToSlot.current = false
+  // Enter 는 송출 (입력칸), Shift+Enter 줄바꿈 (직접 쓰기)
+  const onEnter = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    stopSlot()
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       send()
@@ -159,6 +176,8 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
           className="pp-ghost"
           onClick={() => {
             setManual(true)
+            setTyped(NAME_SLOT)
+            slotNext.current = 'manual'
             setAnchorId(currentId)
           }}
         >
@@ -168,83 +187,98 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     )
   }
 
-  const ready = cleanAdlib(text) !== ''
-  // 후보 목록: 들린 말이 있으면. 고르는 동안 입력칸은 비워 두고 누르면 고른 후보(없으면 전부)로 채운다.
-  // 고치는 동안에도 목록은 그대로 둔다 (누르지는 못함). 목록이 사라지면 입력칸이 위로 올라가 마우스를 떼는 곳이 바뀌어서
-  // 커서가 [ ] 이름 칸으로 가지 않았음
   const listed = !manual && pieces.length > 0
-  const choosing = listed && edited === null
-  const typing = edited !== null || manual
 
   return (
     <section className="pp-card pp-adlib" aria-label="애드리브">
       <header className="pp-adlib-head">
-        <h2>{manual && recognized === '' ? '애드리브 직접 쓰기' : '애드리브가 들렸어요'}</h2>
+        <h2>{manual ? '애드리브 직접 쓰기' : '애드리브가 들렸어요'}</h2>
         {active && <span className="pp-chip">듣는 중</span>}
       </header>
 
       {listed && (
         <div className="pp-pieces-wrap">
-          <span className="pp-hint">
-            {choosing ? '두 번 누르면 바로 송출 · 한 번 누르면 고르기' : '고치는 중 (보내거나 지우면 다시 고를 수 있어요)'}
-          </span>
+          <span className="pp-hint">누르면 고르기 (여러 개), 다시 누르면 풀기 · 두 번 누르면 바로 송출</span>
           {/* 아래에서부터 쌓아서 후보가 많아도 새로 들린 것이 보이게 (column-reverse) */}
           <div className="pp-pieces" aria-label="들린 말 후보">
-            {[...pieces].reverse().map((p) => (
-              <button
-                key={p.start}
-                type="button"
-                className={`pp-piece${p === pick ? ' picked' : ''}`}
-                aria-pressed={p === pick}
-                disabled={!choosing}
-                title="두 번 누르면 바로 송출"
-                onClick={() => setPicked(p === pick ? null : { from, start: p.start })}
-                onDoubleClick={() => sendPiece(p)}
-              >
-                {p.text}
-              </button>
-            ))}
+            {[...pieces].reverse().map((p) => {
+              const on = picked.includes(p)
+              const changed = editMap[p.start] !== undefined
+              return (
+                <button
+                  key={p.start}
+                  type="button"
+                  className={`pp-piece${on ? ' picked' : ''}`}
+                  aria-pressed={on}
+                  title="두 번 누르면 바로 송출"
+                  onClick={() => toggle(p)}
+                  onDoubleClick={() => sendPieces([p])}
+                >
+                  {cleanAdlib(textOf(p)) || p.text}
+                  {changed && <span className="pp-piece-edited">고침</span>}
+                </button>
+              )
+            })}
           </div>
         </div>
       )}
 
-      <textarea
-        ref={box}
-        className="pp-adlib-text"
-        value={choosing ? '' : text}
-        onFocus={startEdit}
-        onMouseUp={() => {
-          if (caretToSlot.current) toSlot()
-          caretToSlot.current = false
-        }}
-        onChange={(e) => setEdited(e.target.value)}
-        onKeyDown={onKey}
-        placeholder={choosing ? `누르면 ${pick ? '고른 말' : '들린 말'}을 고쳐서 보낼 수 있어요` : '[이름] 관객에게 보낼 말'}
-        rows={choosing ? 1 : 2}
-        autoFocus={manual}
-      />
-      {incoming && (
-        <p className="pp-incoming">
-          <span>새로 들린 말 · {incoming}</span>
-          <button
-            className="pp-link"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              setEdited((prev) => [prev ?? '', incoming].map((s) => s.trim()).filter(Boolean).join(' '))
-              setFrozenAt(lastHeardAt())
-              setEditPiece(null) // 뒤에 붙였으면 보낼 때 들린 말 전부를 보낸 것으로
-            }}
-          >
-            뒤에 붙이기
-          </button>
-        </p>
+      {listed && picked.length > 0 && (
+        <div className="pp-edits" aria-label="고른 말 고치기">
+          <span className="pp-hint">고른 말 고치기 (입력칸을 누르면 맨 앞 [ ] 에 이름)</span>
+          {picked.map((p) => (
+            <input
+              key={p.start}
+              ref={(el) => {
+                if (el) inputs.current.set(p.start, el)
+                else inputs.current.delete(p.start)
+              }}
+              className="pp-adlib-text pp-piece-input"
+              value={textOf(p)}
+              onFocus={() => {
+                if (editMap[p.start] !== undefined) return
+                setEdit(p.start, p.text.trimStart().startsWith('[') ? p.text : NAME_SLOT + p.text)
+                slotNext.current = p.start
+              }}
+              onMouseUp={() => {
+                if (slotMouse.current === p.start) toSlot(p.start)
+                slotMouse.current = null
+              }}
+              onChange={(e) => {
+                stopSlot()
+                setEdit(p.start, e.target.value)
+              }}
+              onKeyDown={onEnter}
+            />
+          ))}
+        </div>
+      )}
+
+      {manual && (
+        <textarea
+          ref={manualBox}
+          className="pp-adlib-text"
+          value={typed}
+          onMouseUp={() => {
+            if (slotMouse.current === 'manual') toSlot('manual')
+            slotMouse.current = null
+          }}
+          onChange={(e) => {
+            stopSlot()
+            setTyped(e.target.value)
+          }}
+          onKeyDown={onEnter}
+          placeholder="[이름] 관객에게 보낼 말"
+          rows={2}
+          autoFocus
+        />
       )}
 
       <div className="pp-preview" aria-label="보낼 자막 미리보기">
         <span className="pp-preview-label">보낼 자막 (파란 줄이 애드리브)</span>
         <p>
           {ready ? (
-            <AdlibLines anchor={withLine ? anchor : undefined} adlib={text} />
+            <AdlibLines anchor={withLine ? anchor : undefined} adlib={outgoing.join('\n')} />
           ) : (
             <span className="pp-muted">보낼 말을 써 주세요</span>
           )}
@@ -262,8 +296,8 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
           지우기
         </button>
         <button className="pp-send" onClick={send} disabled={!ready}>
-          {choosing && !pick && pieces.length > 1 ? '전부 송출' : '송출'}
-          {typing && <kbd>Enter</kbd>}
+          {manual ? '송출' : picked.length > 0 ? `고른 ${picked.length}줄 송출` : pieces.length > 1 ? '전부 송출' : '송출'}
+          <kbd>Enter</kbd>
         </button>
       </div>
     </section>

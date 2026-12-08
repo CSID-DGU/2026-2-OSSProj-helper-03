@@ -483,3 +483,30 @@
   border-color: var(--pp-adlib);
   box-shadow: inset 0 0 0 1px var(--pp-adlib);
 }
+
+/* 고친 후보 표시 */
+.pp-piece-edited {
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pp-adlib);
+  border: 1px solid var(--pp-adlib);
+  border-radius: 999px;
+}
+
+/* 고른 후보마다 입력칸 하나 */
+.pp-edits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pp-piece-input {
+  padding: 6px 10px;
+}
+
+/* 여러 줄 애드리브 (지금 대사 아래 보낸 애드리브) */
+.pp-adlib-line {
+  white-space: pre-line;
+}
