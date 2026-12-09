@@ -54,6 +54,8 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const [edits, setEdits] = useState<{ from: number; map: Record<number, string> }>({ from: NaN, map: {} })
   const inputs = useRef(new Map<number, HTMLInputElement>())
   const manualBox = useRef<HTMLTextAreaElement>(null)
+  // 후보를 고르기 · 고치기 시작할 때 보던 인식 목록 (아래 busy 설명)
+  const [held, setHeld] = useState<{ from: number; heard: Props['recognitionLog'] } | null>(null)
   // 커서를 [ ] 안으로: 다음 그리기 뒤 한 번 (slotNext), 마우스로 눌렀으면 뗄 때 한 번 더 (slotMouse). 글자를 치면 그만둔다
   // (계속 옮기면 한글을 칠 때마다 커서가 앞으로 돌아가 '민수'가 '수민'으로 들어갔음)
   const slotNext = useRef<number | 'manual' | null>(null)
@@ -94,7 +96,15 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     if (endedAt !== null) to = endedAt - RETURN_MSG_MARGIN_MS
   }
   from = Math.max(from, consumedAt, consumedFloor)
-  const heard = recognitionLog.filter((e) => e.at > from && e.at < to)
+  const heardNow = recognitionLog.filter((e) => e.at > from && e.at < to)
+  // 후보를 고르거나 고치는 중이면 후보 목록을 그때 것으로 붙잡아 둔다. 복귀 알림으로 모으는 구간이 바뀌거나 새 인식이
+  // 들어오면 후보가 다시 나뉘어, 고르던 후보 · 고친 글자가 엉뚱한 후보에 붙거나 사라졌음 (12/9 시연 녹화)
+  const busy =
+    (sel.from === from && sel.starts.length > 0) || (edits.from === from && Object.keys(edits.map).length > 0)
+  const heard = busy && held !== null && held.from === from ? held.heard : heardNow
+  const hold = () => {
+    if (!busy) setHeld({ from, heard })
+  }
   const doneWords = done !== null && done.from === from ? done.words : 0
   const { pieces } = adlibPieces(heard, doneWords)
   const editMap = edits.from === from ? edits.map : {}
@@ -109,11 +119,15 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const ready = outgoing.length > 0
 
   const toggle = (p: AdlibPiece) => {
+    hold()
     const starts = sel.from === from ? sel.starts : []
     setSel({ from, starts: starts.includes(p.start) ? starts.filter((s) => s !== p.start) : [...starts, p.start] })
   }
 
-  const setEdit = (start: number, value: string) => setEdits({ from, map: { ...editMap, [start]: value } })
+  const setEdit = (start: number, value: string) => {
+    hold()
+    setEdits({ from, map: { ...editMap, [start]: value } })
+  }
 
   const clearAll = () => {
     stopSlot()
@@ -144,6 +158,12 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     emit(lines, 'recognized', last.until)
     stopSlot()
     setDone({ from, words: last.end })
+    // 보낸 후보는 고른 것 · 고친 글자에서 뺀다 (남은 게 없으면 후보 목록을 다시 새 인식에 맞춤)
+    const sent = new Set(list.map((p) => p.start))
+    if (sel.from === from) setSel({ from, starts: sel.starts.filter((s) => !sent.has(s)) })
+    if (edits.from === from) {
+      setEdits({ from, map: Object.fromEntries(Object.entries(edits.map).filter(([s]) => !sent.has(Number(s)))) })
+    }
   }
 
   const send = () => {
