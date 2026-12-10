@@ -1,5 +1,6 @@
 // 애드리브 카드. 대본에 없는 말이 들리면 뒤늦게(인식된 뒤) 뜨고, 오퍼레이터가 조금 고쳐서 송출한다 (12/3 피드백).
 // - 한 번에 하나만 보여 준다. 송출하거나 '지우기'를 누르면 비우고, 다음 애드리브가 들리면 다시 뜬다 (예전에는 계속 쌓였음)
+// - 고르거나 고치는 중에는 그 후보를 붙잡아 둔다: 복귀 알림 · 새 인식 · 새 애드리브 알림이 와도 고르던 것은 그대로 (12/10)
 // - 송출하면 관객 화면에 원래 대사 아래 줄로 애드리브 대사가 함께 나간다 (오퍼레이터 화면에서만 파란색) (adlibText.ts)
 // - 들린 말은 자막 한 줄 크기 후보로 나눠 보여 준다 (adlibPieces.ts). 두 번 누르면 그 후보만 바로 송출하고,
 //   그 후보까지를 보낸 것으로 친다 (뒤 후보는 남음)
@@ -41,8 +42,8 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const [manual, setManual] = useState(false) // '직접 쓰기'로 열었음
   const [typed, setTyped] = useState('') // 직접 쓰기 글자
   const [consumedAt, setConsumedAt] = useState(0) // 전부 송출 · 지우기 때 마지막 인식 시각. 그 뒤 인식만 다시 모은다
+  /** 이 카드가 모으고 있는 애드리브 (그 알림의 since) */
   const [lastSince, setLastSince] = useState<number | null>(null)
-  const [closedSince, setClosedSince] = useState<number | null>(null)
   const [withLine, setWithLine] = useState(true)
   /** 애드리브가 붙을 원래 대사: 애드리브 알림이 처음 온 순간(또는 직접 쓰기를 연 순간)의 지금 대사 */
   const [anchorId, setAnchorId] = useState<number | null>(null)
@@ -70,10 +71,8 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   }
 
   const active = deviation !== null && deviation.return_cue_id === null
-  if (active && deviation.since !== lastSince) {
-    setLastSince(deviation.since)
-    setAnchorId(currentId)
-  }
+  /** 지금 알림이 이 카드가 모으고 있는 그 애드리브인지 (고르던 중에 새 애드리브 알림이 오면 아님) */
+  const tracking = active && deviation.since === lastSince
   const anchor = anchorId !== null ? cueById.get(anchorId) : undefined
 
   // 입력칸을 처음 누르면 맨 앞 [ ] 안으로 커서. 마우스로 누르면 브라우저가 누른 자리에 커서를 두므로 뗄 때 한 번 더
@@ -84,35 +83,50 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     slotNext.current = null
   })
 
-  const endedAt = active || lastSince === null ? null : (deviationLog.find((e) => e.since === lastSince)?.returnedAt ?? null)
-  const lingering = endedAt !== null && closedSince !== lastSince && now - endedAt < ADLIB_LINGER_MS
+  const endedAt = tracking || lastSince === null ? null : (deviationLog.find((e) => e.since === lastSince)?.returnedAt ?? null)
+  const lingering = endedAt !== null && now - endedAt < ADLIB_LINGER_MS
 
-  // 모으는 구간: 이탈 시작 ~ (복귀했으면) 복귀 직전. 송출 · 지우기 뒤에 들린 말만
+  // 모으는 구간: 이탈 시작 ~ (복귀했으면) 복귀 직전. 송출 · 지우기 뒤에 들린 말만 (consumedAt).
+  // 예전에는 한 애드리브 안에서 '전부 송출' · '지우기'를 한 번 누르면 그 애드리브는 닫은 것으로 쳐서, 그 뒤에 들린
+  // 후보를 고르던 중에 복귀 알림이 오면 카드가 통째로 닫혔음 (12/10). 이제 보낸 곳(consumedAt)만 기억한다
   let from = Infinity
   let to = Infinity
-  // 이탈이 이어지는 동안에는 송출 뒤에 새로 들린 말로 다시 뜬다 (배우가 애드리브를 이어 갈 때)
-  if (!manual && lastSince !== null && (active || closedSince !== lastSince)) {
+  if (!manual && lastSince !== null) {
     from = lastSince
     if (endedAt !== null) to = endedAt - RETURN_MSG_MARGIN_MS
   }
   from = Math.max(from, consumedAt, consumedFloor)
   const heardNow = recognitionLog.filter((e) => e.at > from && e.at < to)
-  // 후보를 고르거나 고치는 중이면 후보 목록을 그때 것으로 붙잡아 둔다. 복귀 알림으로 모으는 구간이 바뀌거나 새 인식이
-  // 들어오면 후보가 다시 나뉘어, 고르던 후보 · 고친 글자가 엉뚱한 후보에 붙거나 사라졌음 (12/9 시연 녹화)
+  // 후보를 고르거나 고치는 중이면 그때 보던 후보는 그대로 붙잡아 둔다. 복귀 알림으로 모으는 구간이 바뀌거나 새 인식이
+  // 들어오면 후보가 다시 나뉘어, 고르던 후보 · 고친 글자가 엉뚱한 후보에 붙거나 사라졌음 (12/9 시연 녹화).
+  // 그 뒤에 새로 들린 말은 붙잡아 둔 후보 뒤에 새 후보로 이어 붙인다
   const busy =
     (sel.from === from && sel.starts.length > 0) || (edits.from === from && Object.keys(edits.map).length > 0)
-  const heard = busy && held !== null && held.from === from ? held.heard : heardNow
+  const holding = busy && held !== null && held.from === from
+  const heard = holding ? held.heard : heardNow
   const hold = () => {
     if (!busy) setHeld({ from, heard })
   }
+
+  // 새 애드리브 알림: 고르거나 고치는 중이 아니면 그 애드리브로 넘어간다. 고르는 중이면 지금 것을 보내거나 지울 때까지
+  // 기다린다 (예전에는 바로 넘어가서, 복귀 뒤 다음 알림이 뜨는 순간 고르던 후보와 입력칸이 사라졌음)
+  const waiting = active && !tracking && busy
+  if (active && !tracking && !busy) {
+    setLastSince(deviation.since)
+    setAnchorId(currentId)
+  }
+
   const doneWords = done !== null && done.from === from ? done.words : 0
-  const { pieces } = adlibPieces(heard, doneWords)
+  const kept = adlibPieces(heard, doneWords)
+  // 붙잡아 둔 뒤에 새로 들린 말 (이 애드리브가 이어지는 중이거나 복귀로 끝났을 때만. 알림을 닫아서 복귀가 없으면 대본 대사가 섞임)
+  const later = holding && (tracking || endedAt !== null) ? adlibPieces(heardNow, Math.max(kept.words.length, doneWords)).pieces : []
+  const pieces = [...kept.pieces, ...later]
   const editMap = edits.from === from ? edits.map : {}
   const textOf = (p: AdlibPiece) => editMap[p.start] ?? p.text
   const picked = pieces.filter((p) => sel.from === from && sel.starts.includes(p.start))
   const edited = pieces.some((p) => editMap[p.start] !== undefined)
 
-  const open = manual || picked.length > 0 || edited || ((active || lingering) && pieces.length > 0)
+  const open = manual || picked.length > 0 || edited || ((tracking || lingering) && pieces.length > 0)
 
   const linesOf = (list: AdlibPiece[]) => list.map((p) => cleanAdlib(textOf(p))).filter(Boolean)
   const outgoing = manual ? [cleanAdlib(typed)].filter(Boolean) : linesOf(picked.length > 0 ? picked : pieces)
@@ -141,7 +155,6 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const reset = () => {
     clearAll()
     setConsumedAt(recognitionLog[recognitionLog.length - 1]?.at ?? now)
-    setClosedSince(lastSince)
   }
 
   const emit = (lines: string[], source: SubtitleSource, upTo?: number) => {
@@ -213,8 +226,9 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     <section className="pp-card pp-adlib" aria-label="애드리브">
       <header className="pp-adlib-head">
         <h2>{manual ? '애드리브 직접 쓰기' : '애드리브가 들렸어요'}</h2>
-        {active && <span className="pp-chip">듣는 중</span>}
+        {tracking && <span className="pp-chip">듣는 중</span>}
       </header>
+      {waiting && <p className="pp-hint pp-waiting">새 애드리브가 또 들렸어요. 지금 고른 것을 보내거나 지우면 나타나요</p>}
 
       {listed && (
         <div className="pp-pieces-wrap">

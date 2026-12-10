@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { SentSubtitle } from './assist/AdlibPanel'
 import { AssistScreen } from './assist/AssistScreen'
 import type { SendMode } from './assist/SendPanel'
 import { PopupScreen } from './popup/PopupScreen'
+import { openPopoutWindow } from './popoutWindow'
 import { captureErrorMessage, startCapture, type Capture } from './browserAudio'
 import type { Cue } from './cues'
 import { isBrowserInput, wireInput, type InputChoice } from './inputs'
@@ -49,8 +51,21 @@ export default function App() {
   const capture = useRef<Capture | null>(null)
   // 두 화면이 같이 쓰는 것 (회차마다 처음으로). 예전에는 팀 화면 안에 있어서 팝업에 다녀오면 자동 넘기기가 수동으로 돌아가고
   // 송출 기록이 지워졌음 (↓ 다음 줄이 첫 줄로 돌아감). 이제 두 화면을 같이 켜 두고 보이는 쪽만 바꾼다
-  /** 자막 넘기기 수동 / 자동 (팀 화면에서 켬. 팝업을 보는 동안에도 자동 송출은 계속) */
+  /** 자막 넘기기 수동 / 자동 (어느 화면에서든 켜고 끔. 자동 송출은 팀 화면이 맡고, 팝업을 보는 동안에도 계속) */
   const [sendMode, setSendMode] = useState<SendMode>('manual')
+  /** 자동인데 지금 보내지 않고 기다리는 까닭 (팀 화면이 알려 줌. 팝업 화면에도 보여 주려고) */
+  const [autoHold, setAutoHold] = useState<string | null>(null)
+  /** 팝업 화면을 따로 띄운 작은 창 (popoutWindow.ts). 떠 있는 동안 이 창에는 팀 화면을 보여 준다 */
+  const [popout, setPopout] = useState<Window | null>(null)
+  const [popoutBlocked, setPopoutBlocked] = useState(false)
+  /** 팝업 화면이 든 상자. 이 창 안(inlineHost)과 따로 띄운 창 사이를 통째로 옮긴다 (옮겨도 고르던 애드리브 · 보낸 기록이 그대로) */
+  const [popupBox] = useState(() => {
+    const el = document.createElement('div')
+    el.style.display = 'contents'
+    return el
+  })
+  const inlineHost = useRef<HTMLDivElement>(null)
+  const popoutRef = useRef<Window | null>(null)
   /** 이번 회차에 보낸 임시 자막 (어느 화면에서 보냈든) */
   const [subtitles, setSubtitles] = useState<SentSubtitle[]>([])
   /** 인식된 애드리브를 송출한 때의 마지막 인식 시각, 보낸 화면별로. 다른 화면의 애드리브 칸은 그 전 인식을 뺀다 (두 번 송출 막기).
@@ -77,8 +92,10 @@ export default function App() {
     setCode(next)
   }
 
+  // 이 창에 팀 화면을 보여 주는지 (팝업 화면을 따로 띄웠으면 항상)
+  const showTeam = teamView || popout !== null
   // 팝업 · 시작 화면은 밝게, 팀 화면만 어둡게. 팀 화면 단축키는 팀 화면이 보일 때만
-  const dark = show !== null && teamView
+  const dark = show !== null && showTeam
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     teamShortcuts.on = dark
@@ -99,6 +116,15 @@ export default function App() {
     capture.current?.setPaused(!on)
     send({ type: 'listen.set', on })
   }
+
+  /** 따로 띄운 창을 닫는다. 창이 사라지기 전에 팝업 화면이 든 상자를 이 창으로 되돌린다 */
+  const closePopout = useCallback(() => {
+    inlineHost.current?.appendChild(popupBox)
+    const w = popoutRef.current
+    popoutRef.current = null
+    if (w && !w.closed) w.close()
+    setPopout(null)
+  }, [popupBox])
 
   const start = (req: StartRequest) => {
     reset()
@@ -134,6 +160,7 @@ export default function App() {
           if (run.current !== id) return
           send({ type: 'session.end', show_id: req.name })
           setShow(null)
+          closePopout()
           setStartError(captureErrorMessage(e))
         })
     }
@@ -144,7 +171,39 @@ export default function App() {
     stopCapture()
     if (show) send({ type: 'session.end', show_id: show.name })
     setShow(null)
+    closePopout() // 따로 띄운 팝업 창도 닫는다
   }
+
+  // 팝업 화면을 작은 창으로 따로 띄우고 이 창에는 팀 화면을 (두 화면 같이 보기)
+  const openPopout = () => {
+    const w = openPopoutWindow()
+    setPopoutBlocked(w === null)
+    if (!w) return
+    popoutRef.current = w
+    setPopout(w)
+    setTeamView(true)
+  }
+  // 팝업 화면이 든 상자를 보여 줄 곳에 둔다
+  useLayoutEffect(() => {
+    const target = popout ? popout.document.body : inlineHost.current
+    if (target && popupBox.parentNode !== target) target.appendChild(popupBox)
+  })
+
+  // 따로 띄운 창을 사용자가 닫으면 되돌리고, 이 창을 닫거나 새로 고치면 그 창도 닫는다
+  useEffect(() => {
+    if (!popout) return
+    popout.addEventListener('pagehide', closePopout)
+    const timer = setInterval(() => {
+      if (popout.closed) closePopout()
+    }, 500)
+    const closeWithMain = () => popout.close()
+    window.addEventListener('pagehide', closeWithMain)
+    return () => {
+      popout.removeEventListener('pagehide', closePopout)
+      clearInterval(timer)
+      window.removeEventListener('pagehide', closeWithMain)
+    }
+  }, [popout, closePopout])
 
   // 회차를 못 열었거나 시간 제한으로 멈추면 소리 보내기도 멈춘다 (이어서 열지도 않음)
   const errorDuring = state.error?.during
@@ -189,10 +248,11 @@ export default function App() {
     )
   }
 
-  // 두 화면을 같이 켜 두고 보이는 쪽만 바꾼다 (display: contents 라서 감싼 div 가 배치에 끼지 않음)
+  // 두 화면을 같이 켜 두고 보이는 쪽만 바꾼다 (display: contents 라서 감싼 div 가 배치에 끼지 않음).
+  // 팝업 화면은 상자(popupBox) 안에 그리고, 상자를 이 창의 자리(inlineHost)나 따로 띄운 창에 둔다
   return (
     <>
-      <div style={{ display: teamView ? 'none' : 'contents' }}>
+      {createPortal(
         <PopupScreen
           showName={show.name}
           cues={show.cues}
@@ -206,11 +266,18 @@ export default function App() {
           onEnd={end}
           onTeamView={() => setTeamView(true)}
           autoSend={sendMode === 'auto'}
-          onAutoOff={() => setSendMode('manual')}
+          autoHold={autoHold}
+          onAuto={(on) => setSendMode(on ? 'auto' : 'manual')}
           adlibConsumedAt={adlibConsumed.team}
-        />
-      </div>
-      <div style={{ display: teamView ? 'contents' : 'none' }}>
+          poppedOut={popout !== null}
+          popoutBlocked={popoutBlocked}
+          onPopout={openPopout}
+          onPopin={closePopout}
+        />,
+        popupBox,
+      )}
+      <div ref={inlineHost} style={{ display: showTeam ? 'none' : 'contents' }} />
+      <div style={{ display: showTeam ? 'contents' : 'none' }}>
         <AssistScreen
           onSimpleView={() => setTeamView(false)}
           showName={show.name}
@@ -228,11 +295,16 @@ export default function App() {
           onDismissDeviation={(since) => send({ type: 'deviation.dismiss', since })}
           mode={sendMode}
           onMode={setSendMode}
+          onAutoHold={setAutoHold}
           sent={subtitles}
           listening={listening}
           onListen={listen}
           adlibConsumedAt={adlibConsumed.popup}
-          active={teamView}
+          active={showTeam}
+          poppedOut={popout !== null}
+          popoutBlocked={popoutBlocked}
+          onPopout={openPopout}
+          onPopin={closePopout}
         />
       </div>
     </>

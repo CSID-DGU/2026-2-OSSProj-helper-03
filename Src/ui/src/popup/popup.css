@@ -510,3 +510,64 @@
 .pp-adlib-line {
   white-space: pre-line;
 }
+
+/* 자막 넘기기 수동 / 자동 (팀 화면과 같은 상태) */
+.pp-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  border: 1px solid var(--pp-line);
+  border-radius: 10px;
+  background: var(--pp-card);
+}
+
+.pp-mode.auto {
+  border-color: var(--pp-blue);
+  background: var(--pp-blue-soft);
+}
+
+.pp-mode-label {
+  font-weight: 600;
+}
+
+.pp-seg {
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--pp-line);
+  border-radius: 8px;
+  background: var(--pp-card);
+}
+
+.pp-seg button {
+  padding: 3px 12px !important;
+  font-size: 13px;
+  color: var(--pp-sub) !important;
+  border-radius: 0 !important;
+}
+
+.pp-seg button[aria-pressed='true'] {
+  font-weight: 600;
+  color: #fff !important;
+  background: var(--pp-blue) !important;
+}
+
+.pp-mode-note {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--pp-blue);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-mode-note.hold {
+  color: #7a5200;
+}
+
+/* 고르는 중에 새 애드리브 알림이 옴 */
+.pp-waiting {
+  color: #7a5200;
+}

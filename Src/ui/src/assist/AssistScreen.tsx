@@ -62,6 +62,13 @@ interface Props {
   /** 자막 넘기기 수동 / 자동. App 이 들고 있어서 팝업 화면에 다녀와도 그대로 (예전에는 이 화면이 다시 그려지면 수동으로 돌아감) */
   mode: SendMode
   onMode: (mode: SendMode) => void
+  /** 자동인데 지금 보내지 않고 기다리는 까닭을 알림 (팝업 화면에도 보여 주려고) */
+  onAutoHold?: (hold: string | null) => void
+  /** 팝업 화면을 작은 창으로 따로 띄웠는지 / 띄우기 · 닫기 (두 화면 같이 보기) */
+  poppedOut?: boolean
+  popoutBlocked?: boolean
+  onPopout?: () => void
+  onPopin?: () => void
   /** 이번 회차에 보낸 임시 자막 (팝업에서 보낸 애드리브 포함) */
   sent: SentSubtitle[]
   /** 음성인식 중인지 / 멈춤 · 다시 켜기 (팝업 화면과 같은 상태) */
@@ -213,6 +220,10 @@ export function AssistScreen(props: Props) {
   useEffect(() => {
     if (auto.cue) latestSend.current(auto.cue, true)
   }, [auto.cue])
+  const { onAutoHold } = props
+  useEffect(() => {
+    onAutoHold?.(auto.hold)
+  }, [auto.hold, onAutoHold])
 
   // 다음 상황 자막: 추천 큐 바로 뒤의 상황 설명 줄(음향 · 암전 · 안내) 중 아직 송출하지 않은 첫 줄. 다음 대사 · 가사가 나오면 멈춘다
   const nextDesc = useMemo(() => {
@@ -266,10 +277,28 @@ export function AssistScreen(props: Props) {
           </button>
           <BrightnessSlider level={brightness.level} onChange={brightness.set} />
           <AudienceQrButton />
-          {props.onSimpleView && (
-            <button className="ghost small" onClick={props.onSimpleView}>
-              팝업 화면
+          {props.poppedOut ? (
+            <button className="ghost small" onClick={props.onPopin} title="따로 띄운 팝업 화면 창을 닫습니다">
+              팝업 창 닫기
             </button>
+          ) : (
+            <>
+              {props.onSimpleView && (
+                <button className="ghost small" onClick={props.onSimpleView}>
+                  팝업 화면
+                </button>
+              )}
+              {props.onPopout && (
+                <button
+                  className="ghost small"
+                  onClick={props.onPopout}
+                  title="팝업 화면을 작은 창으로 따로 띄워 이 화면과 같이 봅니다 (회차 · 마이크는 이 창 하나로 그대로)"
+                >
+                  팝업 같이 보기
+                </button>
+              )}
+              {props.popoutBlocked && <span className="badge badge-warn">팝업이 막혀 있음 (주소창 오른쪽에서 허용)</span>}
+            </>
           )}
           <button className="ghost small" onClick={onEnd}>
             회차 종료
