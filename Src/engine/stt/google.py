@@ -28,6 +28,10 @@
 US 엔드포인트 인식 요청 한도는 프로젝트당 분당 201번: 1.5초 간격 · 2번이면 회차 하나가 분당 80번이라 동시에 2회차까지
 (배포본 1초 간격 · 2번은 분당 120번이라 2회차가 겹치면 둘 다 429). 429 가 오면 GOOGLE_STT_QUOTA_COOLDOWN_SEC(기본 60초)
 동안 같은 요청을 1번만 보낸다 (회차 하나 분당 60번). 실패한 조각은 다시 보내지 않음 (다시 보내면 요청이 더 늘어남)
+
+인터넷 끊김 (12/16): 요청을 모두 연결 하나로 보내서, 그 연결이 막히면 같은 요청 2번이 같이 막히고 인터넷이 돌아온 뒤에도
+TCP 다시 보내기를 기다렸다. 복사본마다 다른 연결을 쓰고 연달아 실패한 연결은 새로 잇는다. 끊김을 흉내 낸 시험(6 ~ 40초,
+9번)에서 돌아온 뒤 첫 결과까지 2.6 ~ 11.1 → 1.5 ~ 2.2초. 끊김이 없을 때 걸리는 시간은 같음 (80조각 평균 1.24 · 1.25초)
 """
 import json
 import logging
@@ -44,6 +48,18 @@ log = logging.getLogger("helper.google")
 
 # 대본 힌트(구문 세트)를 받는 모델. long 은 ko-KR 에서 400 "does not support speech_adaptation_boost"
 HINT_MODELS = ("chirp_3", "short")
+
+# 연결(gRPC 채널) 설정
+# - use_local_subchannel_pool: 이게 없으면 같은 주소로 만든 채널들이 TCP 연결 하나를 같이 쓴다
+# - reconnect_backoff: 연결 시도가 안 되면 2초 안에 다시 (기본값은 한 번 시도에 20초, 다시 시도까지 최대 120초 기다림)
+CHANNEL_OPTIONS = [("grpc.use_local_subchannel_pool", 1), ("grpc.initial_reconnect_backoff_ms", 500),
+                   ("grpc.min_reconnect_backoff_ms", 2000), ("grpc.max_reconnect_backoff_ms", 2000)]
+LINE_FAILS = 2     # 한 연결에서 요청이 이만큼 연달아 응답이 없거나 끊기면 그 연결을 버리고 새로 만든다
+
+
+def _is_stuck(ex: Exception) -> bool:
+    """연결이 막히거나 끊긴 오류 (504 응답 없음, 503 연결 끊김). 새 연결로 바꿀지 정하는 데 쓴다."""
+    return getattr(ex, "code", None) in (503, 504)
 
 
 def _is_quota(ex: Exception) -> bool:
@@ -72,7 +88,11 @@ class GoogleEngine(STTEngine):
         self.hedge = max(1, int(env("GOOGLE_STT_HEDGE") or self.hedge))
         self.quota_cooldown_sec = env_float("GOOGLE_STT_QUOTA_COOLDOWN_SEC", self.quota_cooldown_sec)
         self.label = f"{self.key}-{self.model}" + (f"x{self.hedge}" if self.hedge > 1 else "")
-        self.client = None
+        self.client = None                # 첫 번째 연결. 같은 요청의 k 번째 복사본은 lines[k] 로 보낸다 (없으면 client)
+        self.lines: list = []
+        self._connect = None              # 새 연결 만들기 (setup 에서)
+        self._line_fails: dict[int, int] = {}   # 연결마다 연달아 실패한 수
+        self._line_lock = threading.Lock()
         self._pool: ThreadPoolExecutor | None = None
         self._local = threading.local()   # 스레드별 마지막 요청 기록 (request_info)
         self.clock = time.monotonic       # 시험에서 바꿔 끼움
@@ -91,15 +111,29 @@ class GoogleEngine(STTEngine):
             raise MissingConfig("GOOGLE_CLOUD_PROJECT 를 정할 수 없음")
 
     def setup(self):
-        from google.api_core.client_options import ClientOptions
+        import google.auth
+        from google.auth.transport.requests import Request
         from google.cloud.speech_v2 import SpeechClient
+        from google.cloud.speech_v2.services.speech.transports import SpeechGrpcTransport
         from google.cloud.speech_v2.types import cloud_speech
 
         if self.cred is not None:
             os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(self.cred)
-        opts = None if self.location == "global" else ClientOptions(
-            api_endpoint=f"{self.location}-speech.googleapis.com")
-        self.client = SpeechClient(client_options=opts)
+        creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        if hasattr(creds, "with_always_use_jwt_access"):   # 키 파일: 토큰을 노트북에서 만든다 (인터넷 안 씀)
+            creds = creds.with_always_use_jwt_access(True)
+            # 미리 한 번 만들어 모든 연결이 같이 쓴다. 첫 토큰을 요청 여러 개가 동시에 만들면 라이브러리 오류로 요청이 실패했음
+            creds.refresh(Request())
+        host = "speech.googleapis.com" if self.location == "global" else f"{self.location}-speech.googleapis.com"
+
+        def channel(target, **kw):
+            kw.update(credentials=creds, options=[*(kw.get("options") or []), *CHANNEL_OPTIONS])
+            return SpeechGrpcTransport.create_channel(target, **kw)
+
+        self._connect = lambda: SpeechClient(
+            transport=SpeechGrpcTransport(host=host, credentials=creds, channel=channel))
+        self.lines = [self._connect() for _ in range(self.hedge)]
+        self.client = self.lines[0]
         self.cs = cloud_speech
         self.recognizer = f"projects/{self.project}/locations/{self.location}/recognizers/_"
 
@@ -128,13 +162,34 @@ class GoogleEngine(STTEngine):
             res = self._recognize(req)
         return " ".join(r.alternatives[0].transcript.strip() for r in res.results if r.alternatives).strip()
 
-    def _recognize(self, req):
+    def _recognize(self, req, k: int = 0):
+        """요청 하나를 k 번째 연결로 보낸다."""
+        client = self.lines[k] if k < len(self.lines) else self.client
         try:
-            return self.client.recognize(request=req, timeout=self.timeout)
+            res = client.recognize(request=req, timeout=self.timeout)
         except Exception as ex:
             if _is_quota(ex):
                 self._quota_hit()
+            elif _is_stuck(ex):
+                self._line_failed(k, client)
             raise
+        self._line_fails.pop(k, None)
+        return res
+
+    def _line_failed(self, k: int, client):
+        """연결 k 가 LINE_FAILS 번 연달아 실패하면 새 연결로 바꾼다. 인터넷이 잠깐 끊기면 쓰던 TCP 연결은 다시 보내기 간격이
+        두 배씩 늘어서, 인터넷이 돌아온 뒤에도 수십 초 막혀 있었다 (12/15 와이파이 녹화: 윈도우가 그 연결을 끊자마자 다음 요청이 성공)."""
+        with self._line_lock:
+            if self._connect is None or k >= len(self.lines) or self.lines[k] is not client:
+                return                        # 이미 다른 요청이 바꿈 (예전 연결로 보낸 요청이 늦게 실패한 것)
+            self._line_fails[k] = self._line_fails.get(k, 0) + 1
+            if self._line_fails[k] < LINE_FAILS:
+                return
+            self._line_fails.pop(k)
+            self.lines[k] = self._connect()   # 예전 연결은 남은 요청이 끝나면 저절로 닫힌다
+            if k == 0:
+                self.client = self.lines[0]
+        log.info("음성인식 연결 %d 이 막혀서 새로 이음", k + 1)
 
     def _copies(self) -> int:
         """이번 요청을 몇 번 보낼지. 요청 한도에 걸린 뒤 쉬는 동안은 1번, 지나면 hedge 로 돌아간다."""
@@ -166,15 +221,15 @@ class GoogleEngine(STTEngine):
         t0 = time.perf_counter()
         times: list[float] = []           # 복사본마다 걸린 시간 (늦게 끝난 것은 나중에 채워짐)
 
-        def call():
+        def call(k):
             try:
-                return self._recognize(req)
+                return self._recognize(req, k)   # 복사본마다 다른 연결 (하나가 막혀도 다른 쪽 답을 씀)
             finally:
                 times.append(round(time.perf_counter() - t0, 3))
 
         self._local.info = {"copies": times}
         err = None
-        for fut in as_completed([self._pool.submit(call) for _ in range(n)]):
+        for fut in as_completed([self._pool.submit(call, k) for k in range(n)]):
             try:
                 return fut.result()
             except Exception as ex:      # 하나가 실패해도 다른 복사본을 기다린다
