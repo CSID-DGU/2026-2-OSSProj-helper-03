@@ -36,9 +36,11 @@ interface Props {
   onSend: (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null, upTo?: number) => void
   /** 다른 화면(팀 화면)에서 인식된 애드리브를 송출한 때의 마지막 인식 시각. 그 전 인식은 이미 보낸 것으로 보고 뺀다 */
   consumedFloor?: number
+  /** '지우기'를 눌렀을 때 (연습 화면이 다음 단계로 가려고) */
+  onClear?: () => void
 }
 
-export function AdlibCard({ deviation, deviationLog, recognitionLog, now, currentId, cueById, onSend, consumedFloor = 0 }: Props) {
+export function AdlibCard({ deviation, deviationLog, recognitionLog, now, currentId, cueById, onSend, consumedFloor = 0, onClear }: Props) {
   const [manual, setManual] = useState(false) // '직접 쓰기'로 열었음
   const [typed, setTyped] = useState('') // 직접 쓰기 글자
   const [consumedAt, setConsumedAt] = useState(0) // 전부 송출 · 지우기 때 마지막 인식 시각. 그 뒤 인식만 다시 모은다
@@ -334,7 +336,13 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
       )}
 
       <div className="pp-actions">
-        <button className="pp-ghost" onClick={reset}>
+        <button
+          className="pp-ghost"
+          onClick={() => {
+            reset()
+            onClear?.()
+          }}
+        >
           지우기
         </button>
         <button className="pp-send" onClick={send} disabled={!ready}>

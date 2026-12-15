@@ -7,7 +7,7 @@
 // 강조는 높이를 바꾸지 않는다 (아래 애드리브 후보를 누르는 중에 자리가 밀리지 않게).
 // 밝고 단순하게: 깜빡임 · 지연 숫자 · 기록 목록 같은 개발용 정보는 빼고 '팀 화면'에만 둔다.
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { AutoHold } from '../assist/SendPanel'
 import { AudienceQrButton } from '../AudienceQr'
 import type { Cue } from '../cues'
@@ -54,6 +54,9 @@ interface Props {
   onPopout: () => void
   /** 따로 띄운 창 닫기 */
   onPopin: () => void
+  /** 1분 연습 (PracticeScreen): 단계, 맨 위 안내, '지우기'를 눌렀을 때. 단계가 바뀌면 애드리브 카드를 새로 시작하고,
+   *  보낸 애드리브를 기록에 남기지 않고, 실제 회차 버튼은 숨긴다 */
+  practice?: { step: string; coach: ReactNode; onClear: () => void }
 }
 
 interface SentAdlib {
@@ -77,7 +80,7 @@ const RETURN_TAG: Record<DeviationType, { tag: string; title: string }> = {
 export function PopupScreen(props: Props) {
   const { showName, cues, input: inputMode, startedAt, engine, listening, onListen, onSendSubtitle, onSay, onEnd, onTeamView } =
     props
-  const { autoSend, autoHold, onAuto, adlibConsumedAt, poppedOut, popoutBlocked, onPopout, onPopin } = props
+  const { autoSend, autoHold, onAuto, adlibConsumedAt, poppedOut, popoutBlocked, onPopout, onPopin, practice } = props
   const now = useNow()
   const { position, deviation, deviationAt, deviationLog, recognitionLog, connection, lastMessageAt, error } = engine
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
@@ -107,13 +110,13 @@ export function PopupScreen(props: Props) {
     onSendSubtitle(subtitle, source, upTo)
     const entry = { at: Date.now(), adlib, anchorId, memo: '' }
     setSent((list) => [...list, entry])
-    saveAdlibLog(showName, entry.at, adlib, anchorId !== null ? cueById.get(anchorId)?.text : undefined, '')
+    if (!practice) saveAdlibLog(showName, entry.at, adlib, anchorId !== null ? cueById.get(anchorId)?.text : undefined, '')
   }
   const setMemo = (at: number, memo: string) => {
     const item = sent.find((s) => s.at === at)
     if (!item) return
     setSent((list) => list.map((s) => (s.at === at ? { ...s, memo } : s)))
-    saveAdlibLog(showName, at, item.adlib, item.anchorId !== null ? cueById.get(item.anchorId)?.text : undefined, memo)
+    if (!practice) saveAdlibLog(showName, at, item.adlib, item.anchorId !== null ? cueById.get(item.anchorId)?.text : undefined, memo)
   }
   const lastSent = sent[sent.length - 1]
   // 지금 대사 아래에 그 대사 뒤에 보낸 애드리브를 파란색으로 함께 보여 준다 (원래 대본에 함께 띄우기)
@@ -124,6 +127,7 @@ export function PopupScreen(props: Props) {
 
   return (
     <div className="pp">
+      {practice?.coach}
       <header className="pp-head">
         <div className="pp-title">
           <h1>{showName}</h1>
@@ -207,6 +211,7 @@ export function PopupScreen(props: Props) {
       </section>
 
       <AdlibCard
+        key={practice?.step}
         deviation={adlibAlert}
         deviationLog={deviationLog}
         recognitionLog={listening ? recognitionLog : []}
@@ -215,6 +220,7 @@ export function PopupScreen(props: Props) {
         cueById={cueById}
         onSend={send}
         consumedFloor={adlibConsumedAt}
+        onClear={practice?.onClear}
       />
 
       {lastSent && (
@@ -234,26 +240,28 @@ export function PopupScreen(props: Props) {
         </details>
       )}
 
-      <footer className="pp-foot">
-        <AudienceQrButton className="pp-link" />
-        {poppedOut ? (
-          <button className="pp-link" onClick={onPopin} title="이 작은 창을 닫습니다 (원래 창의 팀 화면은 그대로)">
-            이 창 닫기
+      {!practice && (
+        <footer className="pp-foot">
+          <AudienceQrButton className="pp-link" />
+          {poppedOut ? (
+            <button className="pp-link" onClick={onPopin} title="이 작은 창을 닫습니다 (원래 창의 팀 화면은 그대로)">
+              이 창 닫기
+            </button>
+          ) : (
+            <>
+              <button className="pp-link" onClick={onTeamView}>
+                팀 화면
+              </button>
+              <button className="pp-link" onClick={onPopout} title="이 화면을 작은 창으로 따로 띄우고, 여기에는 팀 화면을 보여 줍니다">
+                같이 보기
+              </button>
+            </>
+          )}
+          <button className="pp-link danger" onClick={onEnd}>
+            회차 종료
           </button>
-        ) : (
-          <>
-            <button className="pp-link" onClick={onTeamView}>
-              팀 화면
-            </button>
-            <button className="pp-link" onClick={onPopout} title="이 화면을 작은 창으로 따로 띄우고, 여기에는 팀 화면을 보여 줍니다">
-              같이 보기
-            </button>
-          </>
-        )}
-        <button className="pp-link danger" onClick={onEnd}>
-          회차 종료
-        </button>
-      </footer>
+        </footer>
+      )}
     </div>
   )
 }
