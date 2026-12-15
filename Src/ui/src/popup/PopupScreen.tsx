@@ -8,6 +8,7 @@
 // 밝고 단순하게: 깜빡임 · 지연 숫자 · 기록 목록 같은 개발용 정보는 빼고 '팀 화면'에만 둔다.
 
 import { useMemo, useState } from 'react'
+import type { AutoHold } from '../assist/SendPanel'
 import { AudienceQrButton } from '../AudienceQr'
 import type { Cue } from '../cues'
 import type { InputChoice } from '../inputs'
@@ -41,7 +42,7 @@ interface Props {
   /** 자막 넘기기 자동이 켜져 있는지 (팀 화면과 같은 상태). 자동 송출은 팀 화면이 맡고, 여기서도 켜고 끈다 (12/10) */
   autoSend: boolean
   /** 자동인데 지금 보내지 않고 기다리는 까닭 (없으면 null) */
-  autoHold: string | null
+  autoHold: AutoHold | null
   onAuto: (on: boolean) => void
   /** 팀 화면에서 인식된 애드리브를 송출한 때의 마지막 인식 시각 (두 번 송출 막기) */
   adlibConsumedAt: number
@@ -149,9 +150,21 @@ export function PopupScreen(props: Props) {
             자동
           </button>
         </span>
-        {autoSend && (
-          <span className={`pp-mode-note${autoHold ? ' hold' : ''}`}>{autoHold ? `멈춤 · ${autoHold}` : '말하는 줄을 따라 나가요'}</span>
-        )}
+        {autoSend &&
+          (autoHold?.resume ? (
+            // 공연 중간에 자동을 켰거나 인터넷이 끊긴 사이 여러 줄이 지나간 때. 예전에는 팝업에 손 송출이 없어서 계속 멈춰 있었음 (12/16)
+            <button
+              className="pp-resume"
+              onClick={autoHold.resume}
+              title="마지막으로 보낸 줄에서 멀어서 멈췄어요. 위치가 맞으면 누르세요. 지금 줄을 보내고 자동으로 이어 갑니다"
+            >
+              지금 줄부터 이어가기
+            </button>
+          ) : (
+            <span className={`pp-mode-note${autoHold ? ' hold' : ''}`}>
+              {autoHold ? `멈춤 · ${autoHold.why}` : '말하는 줄을 따라 나가요'}
+            </span>
+          ))}
       </div>
       {popoutBlocked && !poppedOut && (
         <p className="pp-banner warn">팝업이 막혀 있어요. 주소창 오른쪽에서 팝업을 허용한 뒤 다시 눌러 주세요</p>

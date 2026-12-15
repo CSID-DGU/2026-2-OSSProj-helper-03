@@ -16,6 +16,13 @@ import { SHORTCUT_HELP, shortcutEvent } from '../shortcuts'
 
 export type SendMode = 'manual' | 'auto'
 
+/** 자동인데 지금 보내지 않고 기다리는 까닭 */
+export interface AutoHold {
+  why: string
+  /** 큰 이동이라 기다릴 때만: 지금 줄을 보내서 자동을 이어 간다 (팝업 화면에는 손 송출이 없어서) */
+  resume?: () => void
+}
+
 interface Props {
   /** 송출할 추천 큐 */
   cue: Cue | undefined

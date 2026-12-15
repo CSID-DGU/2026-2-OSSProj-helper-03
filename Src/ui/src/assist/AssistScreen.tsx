@@ -25,7 +25,7 @@ import { DeviationTimeline } from './DeviationTimeline'
 import { EdgeFlash } from './EdgeFlash'
 import { PhonePreview } from './PhonePreview'
 import { RecognitionLog } from './RecognitionLog'
-import { SendPanel, type SendMode } from './SendPanel'
+import { type AutoHold, SendPanel, type SendMode } from './SendPanel'
 import { ScriptList } from './ScriptList'
 import { TestInput } from './TestInput'
 import './assist.css'
@@ -63,7 +63,7 @@ interface Props {
   mode: SendMode
   onMode: (mode: SendMode) => void
   /** 자동인데 지금 보내지 않고 기다리는 까닭을 알림 (팝업 화면에도 보여 주려고) */
-  onAutoHold?: (hold: string | null) => void
+  onAutoHold?: (hold: AutoHold | null) => void
   /** 팝업 화면을 작은 창으로 따로 띄웠는지 / 띄우기 · 닫기 (두 화면 같이 보기) */
   poppedOut?: boolean
   popoutBlocked?: boolean
@@ -202,7 +202,7 @@ export function AssistScreen(props: Props) {
   // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 추적이 앞으로 가면 자동은 추정 위치를 따라간다
   // (복귀하면 엔진 위치도 복귀 큐로 오므로 복귀 큐는 그대로 보내진다)
   const uncertain = position !== null && position.confidence < threshold
-  const auto = useMemo((): { cue?: Cue; hold: string | null } => {
+  const auto = useMemo((): { cue?: Cue; hold: string | null; jump?: Cue } => {
     if (mode !== 'auto') return { hold: null }
     if (hold === 'disconnected' || hold === 'stale') return { hold: '엔진 연결 확인' }
     if (deviating) return { hold: deviation?.soft ? '확인 필요' : '이탈 중' }
@@ -210,7 +210,7 @@ export function AssistScreen(props: Props) {
     const at = target === null ? undefined : indexById.get(target)
     if (target === null || at === undefined || at <= lastIndex || sentIds.includes(target)) return { hold: null }
     if (uncertain) return { hold: '위치 불확실' }
-    if (at - lastIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출' }
+    if (at - lastIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
     return { cue: cueById.get(target), hold: null }
   }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, sentIds, uncertain, cueById])
   const latestSend = useRef(sendCue)
@@ -222,8 +222,9 @@ export function AssistScreen(props: Props) {
   }, [auto.cue])
   const { onAutoHold } = props
   useEffect(() => {
-    onAutoHold?.(auto.hold)
-  }, [auto.hold, onAutoHold])
+    const { hold: why, jump } = auto
+    onAutoHold?.(why === null ? null : { why, resume: jump && (() => latestSend.current(jump)) })
+  }, [auto, onAutoHold])
 
   // 다음 상황 자막: 추천 큐 바로 뒤의 상황 설명 줄(음향 · 암전 · 안내) 중 아직 송출하지 않은 첫 줄. 다음 대사 · 가사가 나오면 멈춘다
   const nextDesc = useMemo(() => {

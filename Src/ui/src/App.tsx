@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom'
 import type { SentSubtitle } from './assist/AdlibPanel'
 import { AssistScreen } from './assist/AssistScreen'
-import type { SendMode } from './assist/SendPanel'
+import type { AutoHold, SendMode } from './assist/SendPanel'
 import { PopupScreen } from './popup/PopupScreen'
 import { openPopoutWindow } from './popoutWindow'
 import { captureErrorMessage, startCapture, type Capture } from './browserAudio'
@@ -54,7 +54,7 @@ export default function App() {
   /** 자막 넘기기 수동 / 자동 (어느 화면에서든 켜고 끔. 자동 송출은 팀 화면이 맡고, 팝업을 보는 동안에도 계속) */
   const [sendMode, setSendMode] = useState<SendMode>('manual')
   /** 자동인데 지금 보내지 않고 기다리는 까닭 (팀 화면이 알려 줌. 팝업 화면에도 보여 주려고) */
-  const [autoHold, setAutoHold] = useState<string | null>(null)
+  const [autoHold, setAutoHold] = useState<AutoHold | null>(null)
   /** 팝업 화면을 따로 띄운 작은 창 (popoutWindow.ts). 떠 있는 동안 이 창에는 팀 화면을 보여 준다 */
   const [popout, setPopout] = useState<Window | null>(null)
   const [popoutBlocked, setPopoutBlocked] = useState(false)
