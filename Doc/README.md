@@ -30,11 +30,11 @@ Helper 팀의 발표 자료, 보고서, 회의록을 모아 두는 폴더입니�
 
 | 번호 | 문서 | 파일 |
 |---|---|---|
-| 3_1 | 최종보고서 | 예정 |
-| 3_2 | 최종발표자료 | 예정 |
-| 3_3 | 회의록 (13차부터) | 예정 |
-| 3_4 | 제품 구성, 배포, 운영 자료 | [3_4_OSSProj_03_Helper_제품구성배포운영자료.pdf](3_4_OSSProj_03_Helper_제품구성배포운영자료.pdf) (11/30 판, 운영 명령은 [Src/DEPLOY.md](../Src/DEPLOY.md)) |
-| 3_5 | 시연 동영상 | 예정 |
+| 3_1 | 최종보고서 | [3_1_OSSProj_03_Helper_최종보고서.pdf](3_1_OSSProj_03_Helper_최종보고서.pdf) |
+| 3_2 | 최종발표자료 | [3_2_OSSProj_03_Helper_최종발표자료.pdf](3_2_OSSProj_03_Helper_최종발표자료.pdf) (PDF) |
+| 3_3 | 회의록 (13차부터) | [3_3_OSSProj_03_Helper_회의록.pdf](3_3_OSSProj_03_Helper_회의록.pdf) |
+| 3_4 | 제품 구성, 배포, 운영 자료 | [3_4_OSSProj_03_Helper_제품구성배포운영자료.pdf](3_4_OSSProj_03_Helper_제품구성배포운영자료.pdf) (12/8 판, 운영 명령은 [Src/DEPLOY.md](../Src/DEPLOY.md)) |
+| 3_5 | 시연 동영상 | [3_5_OSSProj_03_Helper_시연동영상.mpeg](3_5_OSSProj_03_Helper_시연동영상.mpeg) |
 
 ### 프로젝트 관리
 
