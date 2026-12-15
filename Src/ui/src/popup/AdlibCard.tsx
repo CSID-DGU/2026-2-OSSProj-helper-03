@@ -274,9 +274,17 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
                 setEdit(p.start, p.text.trimStart().startsWith('[') ? p.text : NAME_SLOT + p.text)
                 slotNext.current = p.start
               }}
-              onMouseUp={() => {
-                if (slotMouse.current === p.start) toSlot(p.start)
-                slotMouse.current = null
+              onMouseDown={(e) => {
+                // 떼는 곳은 입력칸 밖일 수 있어서 문서에서 듣는다: 긴 후보는 누르는 순간 목록에 [ ] · '고침'이 붙어 두 줄이 되고
+                // 입력칸이 아래로 밀려, 이름이 누른 자리(문장 가운데)에 들어갔음 (12/16)
+                e.currentTarget.ownerDocument.addEventListener(
+                  'mouseup',
+                  () => {
+                    if (slotMouse.current === p.start) toSlot(p.start)
+                    slotMouse.current = null
+                  },
+                  { once: true },
+                )
               }}
               onChange={(e) => {
                 stopSlot()
