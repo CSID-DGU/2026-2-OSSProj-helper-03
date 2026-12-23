@@ -139,6 +139,109 @@ describe('손으로 넘길 때', () => {
     expect(slot()).toBe('#3')
   })
 
+  // 복귀 줄을 추천 칸에 10초 고정해서, 보낸 뒤에도 Space 가 그 줄만 거듭 보내고 다음 두 줄이 빠졌음 (QA 12/24)
+  describe.each([false, true])('애드리브 뒤 대본으로 돌아왔을 때 (앞당김 %s)', (leads) => {
+    /** 배우가 그 줄을 말함. 앞당기는 엔진이면 곧이어 다음 줄을 띄움 */
+    const say = (id: number, ...more: ServerMessage[]) => engine().emit(position(id), ...more, ...(leads ? [lead(id)] : []))
+    /** 애드리브를 하다가 그 줄로 돌아옴 */
+    const comeBack = (id: number) => {
+      const since = Date.now()
+      engine().emit(alert('adlib', since))
+      wait(4000)
+      say(id, alert('adlib', since, id))
+    }
+
+    it("말할 때마다 Space 를 누르면 세 줄이 한 번씩 나간다. 대본 목록의 '복귀' 표시는 10초 그대로", () => {
+      start()
+      teamView()
+      say(3)
+      key('Space')
+      comeBack(4)
+      expect(slot()).toBe('#4')
+      key('Space')
+      expect(slot()).toBe(leads ? '#5' : '#4')
+      for (const id of [5, 6]) {
+        wait(1700)
+        say(id)
+        expect(slot()).toBe(`#${id}`)
+        key('Space')
+      }
+      expect(sent()).toEqual([3, 4, 5, 6])
+      expect(text('.cue-return')).toContain('#4')
+      wait(7000)
+      expect(document.querySelector('.cue-return')).toBeNull()
+    })
+
+    it('복귀 줄을 아직 안 보냈으면 배우가 다음 줄로 가도 그 줄을 먼저 권한다', () => {
+      start()
+      teamView()
+      comeBack(4)
+      wait(1700)
+      say(5)
+      expect(slot()).toBe('#4')
+      key('Space')
+      expect(slot()).toBe('#5')
+      key('Space')
+      expect(sent()).toEqual([4, 5])
+    })
+
+    it('복귀 줄이 안 나갔다는 답이 오거나 답이 없으면 그 줄로 돌아온다', () => {
+      start()
+      teamView()
+      engine().emit({ type: 'link.ping', t: 1 })
+      comeBack(4)
+      say(5)
+      const answer = (ok: boolean) =>
+        engine().emit({ type: 'send.ack', n: engine().sentOf('cue.send').at(-1)!.n!, sent: ok, ...(ok ? {} : { why: 'late' as const }) })
+      key('Space')
+      answer(false)
+      expect(slot()).toBe('#4')
+      key('Space')
+      expect(slot()).toBe('#5')
+      wait(2500) // 답이 없음
+      expect(slot()).toBe('#4')
+      key('Space')
+      answer(true)
+      expect([slot(), sent()]).toEqual(['#5', [4, 4, 4]])
+    })
+
+    it.each([
+      ['누르면 그 줄이 다시 나가고', true, [4, 4, 5]],
+      ['안 누르면', false, [4, 5]],
+    ])('애드리브 전에 보낸 줄로 돌아왔을 때 Space 를 %s, 배우가 다음 줄로 가면 바로 따라간다', (_, again, all) => {
+      start()
+      teamView()
+      say(4)
+      key('Space')
+      wait(1000)
+      comeBack(4)
+      expect(slot()).toBe('#4') // 앞당긴 5 는 아직 안 한 줄
+      if (again) key('Space')
+      wait(1700)
+      say(5)
+      expect(slot()).toBe('#5')
+      key('Space')
+      expect(sent()).toEqual(all)
+    })
+
+    it('앞에서 보낸 줄부터 다시 하면 그 줄부터 차례로 권한다', () => {
+      start()
+      teamView()
+      for (const id of [3, 4, 5]) {
+        say(id)
+        key('Space')
+      }
+      say(3, alert('repeat', Date.now(), 3))
+      for (const id of [3, 4]) {
+        say(id)
+        expect(slot()).toBe(`#${id}`)
+        key('Space')
+        wait(1700)
+      }
+      expect(sent()).toEqual([3, 4, 5, 3, 4])
+    })
+  })
+
   it('가사는 묶음을 보냈으면 그 묶음 안의 줄을 다시 권하지 않고, 묶음이 끝나면 다음 줄을 권한다', () => {
     start()
     teamView()
