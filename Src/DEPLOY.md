@@ -11,7 +11,7 @@
 | 보조 화면 | https://helper-ui-six.vercel.app | Vercel 프로젝트 `helper-ui` |
 | 엔진 | https://helper-engine-353331924752.asia-northeast3.run.app | Cloud Run `helper-engine` (서울), Google Cloud 프로젝트 `helper-ossproj` |
 
-접속 코드는 저장소에 적지 않고 팀 단톡방으로 공유합니다. 테스터에게는 `https://helper-ui-six.vercel.app/?code=<접속 코드>`처럼 코드를 붙인 주소를 보냅니다.
+접속 코드는 저장소에 적지 않고 팀 단톡방으로 공유합니다. 테스터에게는 `https://helper-ui-six.vercel.app/?code=<접속 코드>`처럼 코드를 붙인 주소를 보냅니다. 화면이 코드를 읽어 브라우저에 저장한 뒤 주소창에서는 지우므로(12/23), 주소창에서 복사한 주소에는 코드가 없습니다. 테스터에게는 원래 주소를 보냅니다.
 
 ## 구성
 

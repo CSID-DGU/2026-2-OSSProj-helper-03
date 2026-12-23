@@ -27,15 +27,21 @@ interface Show {
 
 const CODE_KEY = 'helper.code'
 
-/** 접속 코드: 주소의 ?code= 가 먼저, 없으면 지난번에 쓴 코드 */
+/** 접속 코드: 주소의 ?code= 가 먼저, 없으면 지난번에 쓴 코드.
+ *  주소의 코드는 저장한 뒤 주소창에서 지운다. 화면 녹화 · 캡처에 남지 않게 (12/23).
+ *  새로 고침 · 작은 창은 저장한 코드를 쓴다. 저장이 막힌 브라우저에서는 그때 코드를 잃으므로 주소에 그대로 둔다 */
 function initialCode(): string {
-  const fromUrl = new URLSearchParams(window.location.search).get('code')
-  if (fromUrl) return fromUrl
+  const url = new URL(window.location.href)
+  const fromUrl = url.searchParams.get('code')
   try {
-    return localStorage.getItem(CODE_KEY) ?? ''
+    if (!fromUrl) return localStorage.getItem(CODE_KEY) ?? ''
+    localStorage.setItem(CODE_KEY, fromUrl)
+    url.searchParams.delete('code')
+    window.history.replaceState(window.history.state, '', url)
   } catch {
-    return ''
+    // 저장이 막혀 있음
   }
+  return fromUrl ?? ''
 }
 
 export default function App() {
