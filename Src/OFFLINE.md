@@ -36,7 +36,7 @@ cd Src
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env
+if (-not (Test-Path .env)) { copy .env.example .env }   # 이미 있으면 그대로 둠 (덮어쓰면 적어 둔 키 경로가 지워짐)
 # .env: HELPER_STT=whisper
 #       HF_HOME 은 비워 두면 됨 (모델이 사용자 폴더의 .cache\huggingface 에 들어감). 다른 폴더에 두려면 받기 전에 적기
 

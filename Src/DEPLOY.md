@@ -40,7 +40,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
 | `HELPER_MAX_SESSION_SEC` | `10800` | 기본값. 회차 1번에 3시간까지 (12/8 10분에서 늘림: 긴 공연 시험용. 1시간에 약 5.8달러). Cloud Run 연결은 최대 1시간이라(더 늘릴 수 없음) 1시간마다 끊기고, 화면이 다시 붙어 새 회차로 이어서 엶 |
 | `HELPER_MAX_SESSIONS` | `1` | 기본값. 동시에 1회차 (Google US 인식 요청 한도가 프로젝트당 분당 201번이고, 빠른 설정 회차 하나가 분당 120번을 씀. 3초를 1.5초마다면 분당 80번이라 2회차까지) |
 | `HELPER_LOG_DIR` | `off` | 기본값. 회차 기록을 남기지 않음 |
-| `HELPER_AUDIENCE_MAX` | 비움 (기본 200) | 관객 휴대폰 자막 화면(`화면 주소?view=audience`)에 동시에 붙을 수 있는 휴대폰 수. `0`이면 관객 화면을 끔. 관객 화면은 접속 코드 없이 보기만 함. 휴대폰 하나가 연결 하나라 Cloud Run 동시 연결 수(`--concurrency`, 지금 80, 서버 1대)도 휴대폰 수 + 1보다 커야 함. 관객 화면은 어느 회차인지 가리지 않아 두 회차를 같이 열면 섞이므로, 관객 화면을 쓰면 `HELPER_MAX_SESSIONS`를 `1`로 둠 |
+| `HELPER_AUDIENCE_MAX` | 비움 (기본 200) | 관객 휴대폰 자막 화면(`화면 주소?view=audience`)에 동시에 붙을 수 있는 휴대폰 수. `0`이면 관객 화면을 끔. 관객 화면은 접속 코드 없이 보기만 함. 휴대폰 하나가 연결 하나라 Cloud Run 동시 연결 수(`--concurrency`, 아래 명령은 250. 12/23 전에 올린 서비스는 80이고 다시 올리면 250이 됨. 서버 1대)도 휴대폰 수 + 1보다 커야 함. 관객 화면은 어느 회차인지 가리지 않아 두 회차를 같이 열면 섞이므로, 관객 화면을 쓰면 `HELPER_MAX_SESSIONS`를 `1`로 둠 |
 | `GOOGLE_STT_HEDGE` | 비움 | 기본 2: 같은 요청을 2번 보내 먼저 온 답을 씀 (도달 지연 약 0.4초 줄고 비용 2배). `1`로 하면 비용 절반이고 빠른 설정에서 동시에 3회차까지 됨 |
 
 설정만 바꿀 때는 다시 빌드하지 않고 `gcloud run services update helper-engine --region asia-northeast3 --update-env-vars "HELPER_CHUNK_SEC=3,HELPER_HOP_SEC=1.5,HELPER_MAX_SESSIONS=2"` 처럼 바꿉니다 (다른 환경 변수는 그대로 남음). 따옴표를 꼭 붙입니다. 없으면 PowerShell이 쉼표를 빈칸으로 바꿔서 세 값이 `HELPER_CHUNK_SEC` 하나에 들어가고, `/health`는 정상인데 회차가 안 열립니다.
