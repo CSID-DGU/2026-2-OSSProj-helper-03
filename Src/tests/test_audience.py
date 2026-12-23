@@ -196,6 +196,8 @@ def test_ping_closes_a_phone_it_cannot_reach(monkeypatch):
     monkeypatch.setattr("server.audience.PING_SEC", 0.05)
 
     class Visitor(Phone):
+        query_params = {}
+
         async def accept(self):
             self.gone = asyncio.Event()
 
@@ -220,3 +222,32 @@ def test_ping_closes_a_phone_it_cannot_reach(monkeypatch):
         assert heard > 5 and len(phones[0].got) == heard
 
     asyncio.run(visit())
+
+
+ID = "0b7f7c5e-3a52-4c0e-9d6b-2f1f0f4f9a11"   # 화면이 만드는 번호의 모양
+
+
+def test_phone_that_comes_back_takes_its_own_seat(monkeypatch):
+    """말없이 죽은 연결은 엔진이 40초쯤 뒤에야 안다. 같은 휴대폰이 다시 붙으면 예전 연결을 닫고 그 자리를 준다. 정원이 차 있어도 된다."""
+    monkeypatch.setenv("HELPER_AUDIENCE_MAX", "2")
+    with TestClient(srv.app) as client, client.websocket_connect("/audience?phone=" + "b" * 32) as other:
+        with client.websocket_connect(f"/audience?phone={ID}") as dead, client.websocket_connect(f"/audience?phone={ID}") as back:
+            assert [back.receive_json()["type"] for _ in range(2)] == ["audience.subtitle", "link.ping"]
+            while (last := dead.receive())["type"] == "websocket.send":
+                pass
+            assert last["code"] == 1000 and len(hub.clients) == 2 == len(hub.phones)
+            with client.websocket_connect("/audience?phone=" + "c" * 32) as third:    # 남의 자리는 못 가져감
+                assert third.receive()["code"] == 4429
+        with client.websocket_connect(f"/audience?phone={ID}") as again:                # 떠난 뒤에도 자리는 하나
+            again.receive_json()
+            assert len(hub.clients) == 2
+    assert not hub.clients and not hub.phones
+
+
+@pytest.mark.parametrize("query", ["", "?phone=", "?phone=short", "?phone=" + "a" * 65, "?phone=" + "가" * 20, "?phone=" + "a" * 20 + "%0A"])
+def test_phone_without_a_proper_number_is_counted_as_before(query):
+    """번호가 없는 예전 화면이나 모양이 다른 번호는 연결마다 한 자리이고, 서로 닫지 않는다."""
+    with TestClient(srv.app) as client, client.websocket_connect("/audience" + query) as one, client.websocket_connect("/audience" + query) as two:
+        for ws in (one, two):
+            assert ws.receive_json()["type"] == "audience.subtitle"
+        assert len(hub.clients) == 2 and not hub.phones

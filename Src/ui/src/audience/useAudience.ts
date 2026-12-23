@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import type { AudienceSubtitle } from '../protocol'
-import { AUDIENCE_URL } from '../useEngine'
+import { AUDIENCE_URL, newClientId } from '../useEngine'
 
 export type AudienceLink = 'connecting' | 'open' | 'closed'
 
@@ -21,6 +21,8 @@ export function useAudience() {
   const [link, setLink] = useState<AudienceLink>('connecting')
 
   useEffect(() => {
+    // 다시 붙을 때 엔진이 죽은 예전 연결의 자리를 바로 넘겨주게 하는 번호. 저장하지 않는다: 탭을 복제하면 저장한 것까지 복사돼 두 화면이 서로 밀어낸다
+    const url = `${AUDIENCE_URL}${AUDIENCE_URL.includes('?') ? '&' : '?'}phone=${newClientId()}`
     let ws: WebSocket | null = null
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     let openTimer: ReturnType<typeof setTimeout> | undefined
@@ -50,7 +52,7 @@ export function useAudience() {
     const connect = () => {
       clearTimeout(retryTimer)
       setLink('connecting')
-      ws = new WebSocket(AUDIENCE_URL)
+      ws = new WebSocket(url)
       openTimer = setTimeout(retry, OPEN_MS)
       ws.onmessage = (e) => {
         clearTimeout(openTimer)

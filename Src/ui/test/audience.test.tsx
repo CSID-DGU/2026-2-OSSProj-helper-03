@@ -193,6 +193,16 @@ describe('다시 붙는 간격', () => {
   })
 })
 
+it('페이지마다 다른 번호를 주소에 붙이고, 다시 붙을 때는 같은 번호를 쓴다 (엔진이 죽은 연결의 자리를 넘겨줌)', () => {
+  const phone = () => new URL(FakeSocket.last.url).searchParams.get('phone')
+  const first = phone()
+  expect(FakeSocket.last.url).toMatch(/^ws:\/\/engine\.test\/audience\?phone=[0-9a-f-]{32,36}$/)
+  reconnect()
+  expect(phone()).toBe(first)
+  render(<AudienceView />)
+  expect(phone()).not.toBe(first)
+})
+
 it('화면을 떠나면 연결과 타이머가 남지 않는다', () => {
   greet()
   pass(0)   // jsdom 이 저장소에 적으며 거는 타이머
