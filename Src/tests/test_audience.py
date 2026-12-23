@@ -239,6 +239,13 @@ def test_phone_that_comes_back_takes_its_own_seat(monkeypatch):
             assert last["code"] == 1000 and len(hub.clients) == 2 == len(hub.phones)
             with client.websocket_connect("/audience?phone=" + "c" * 32) as third:    # 남의 자리는 못 가져감
                 assert third.receive()["code"] == 4429
+            dead.close()                                                             # 예전 연결의 뒷정리가 지금 연결의 번호를 지우면 안 된다
+            time.sleep(0.1)
+            with client.websocket_connect(f"/audience?phone={ID}") as twice:          # 또 죽었다 붙음
+                twice.receive_json()
+                while (last := back.receive())["type"] == "websocket.send":
+                    pass
+                assert last["code"] == 1000 and len(hub.clients) == 2 == len(hub.phones)
         with client.websocket_connect(f"/audience?phone={ID}") as again:                # 떠난 뒤에도 자리는 하나
             again.receive_json()
             assert len(hub.clients) == 2

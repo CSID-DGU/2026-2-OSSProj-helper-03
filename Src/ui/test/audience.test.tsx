@@ -193,6 +193,14 @@ describe('다시 붙는 간격', () => {
   })
 })
 
+it('조용한 것을 처음 본 뒤 시계가 뒤로 가도 다시 붙는다 (깨어난 휴대폰이 시각을 맞춤)', () => {
+  greet('첫 자막')
+  while (label() === '연결됨') pass(1000)
+  vi.setSystemTime(Date.now() - 600_000)
+  pass(3000)
+  expect(FakeSocket.all).toHaveLength(2)
+})
+
 it('페이지마다 다른 번호를 주소에 붙이고, 다시 붙을 때는 같은 번호를 쓴다 (엔진이 죽은 연결의 자리를 넘겨줌)', () => {
   const phone = () => new URL(FakeSocket.last.url).searchParams.get('phone')
   const first = phone()

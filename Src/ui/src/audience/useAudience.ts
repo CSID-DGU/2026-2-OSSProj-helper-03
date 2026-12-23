@@ -80,7 +80,7 @@ export function useAudience() {
       if (quietAt === null) {
         quietAt = now
         setLink('closed')
-      } else if (now - quietAt >= CHECK_MS / 2) retry()
+      } else if (Math.abs(now - quietAt) >= CHECK_MS / 2) retry()   // 깨어난 기기가 시각을 뒤로 맞춰도
     }
     /** 화면을 다시 보거나 네트워크가 돌아옴: 기다리던 중이면 바로 붙고, 붙어 있으면 바로 확인한다 */
     const wake = () => {
