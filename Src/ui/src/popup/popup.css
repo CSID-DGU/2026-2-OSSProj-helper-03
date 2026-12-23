@@ -145,6 +145,7 @@
   background: #24406f;
   border-radius: 14px;
   word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .pp-coach header {
@@ -217,16 +218,19 @@
   background: #eef0f3;
 }
 
+/* 띄어쓰기 없는 긴 줄(외침 등)은 옆으로 넘치지 않게 아무 데서나 줄을 바꾼다 (관객 화면과 같게) */
 .pp-now {
   font-size: 16px;
   font-weight: 600;
   word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .pp-next {
   font-size: 13px;
   color: var(--pp-sub);
   word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* 큐 번호 (송출 프로그램의 자막 번호와 같음) */
