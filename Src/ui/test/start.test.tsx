@@ -113,3 +113,44 @@ it('지난번 대본을 이제 열 수 없으면 샘플로 조용히 바꾸지 �
   expect(screen.getByLabelText<HTMLInputElement>('공연 이름').value).toBe('시험 공연')
   expect(go().disabled).toBe(true)
 })
+
+describe('접속 코드', () => {
+  const DENIED = 4401 // 엔진이 코드가 틀릴 때 닫는 번호
+  const label = () => document.querySelector('.conn')!.textContent
+  const connect = (code: string) => {
+    fireEvent.change(screen.getByLabelText('접속 코드'), { target: { value: code } })
+    fireEvent.click(screen.getByRole('button', { name: '연결' }))
+  }
+  beforeEach(() => FakeSocket.last.drop(DENIED))
+
+  it("넣기 전에는 '맞지 않음'이 아니라 넣으라고 한다", () => {
+    expect(label()).toBe('● 접속 코드가 필요함')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('틀리면 맞지 않는다고 하고, 같은 코드로 다시 눌러도 다시 확인한다', () => {
+    connect('abc')
+    expect(FakeSocket.all).toHaveLength(2)
+    expect(FakeSocket.last.url).toContain('code=abc')
+    expect(label()).toBe('● 엔진 연결 중')
+    FakeSocket.last.drop(DENIED)
+    expect(label()).toBe('● 접속 코드가 맞지 않음')
+    expect(screen.getByRole('alert').textContent).toBe('접속 코드가 맞지 않아요. 다시 확인해 주세요')
+
+    connect('abc')
+    expect(FakeSocket.all).toHaveLength(3)
+    expect(screen.queryByRole('alert')).toBeNull() // 확인하는 동안 사라졌다가
+    FakeSocket.last.drop(DENIED)
+    expect(screen.getByRole('alert')).toBeTruthy() // 다시 뜸
+  })
+
+  it('맞는 코드로 연결된 뒤 또 눌러도 연결을 끊지 않는다', () => {
+    connect('abc')
+    FakeSocket.last.drop(DENIED)
+    connect('right')
+    FakeSocket.last.open()
+    expect(label()).toBe('● 엔진 연결됨')
+    expect(go().disabled).toBe(false)
+    expect(FakeSocket.all).toHaveLength(3)
+  })
+})

@@ -156,7 +156,7 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
       <header className="start-head">
         <h1>Helper</h1>
         <span className={`small conn conn-${connection}`} title={ENGINE_URL}>
-          ● {CONNECTION_LABEL[connection]}
+          ● {connection === 'denied' && code === '' ? '접속 코드가 필요함' : CONNECTION_LABEL[connection]}
         </span>
       </header>
       <p className="muted">송출 프로그램 옆에 작게 띄워 두고 쓰세요.</p>
@@ -196,6 +196,11 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
             연결
           </button>
         </form>
+      )}
+      {connection === 'denied' && code !== '' && (
+        <p className="error small code-wrong" role="alert">
+          접속 코드가 맞지 않아요. 다시 확인해 주세요
+        </p>
       )}
 
       <label>

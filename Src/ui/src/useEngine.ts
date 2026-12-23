@@ -180,7 +180,8 @@ const RETRY_MIN_MS = 1000
 const RETRY_MAX_MS = 5000
 
 /** 엔진과 WebSocket으로 연결하고, 받은 메시지를 화면용 상태로 모은다. 끊기면 자동으로 다시 연결한다. */
-export function useEngine(url: string = ENGINE_URL) {
+// attempt 가 바뀌면 주소가 같아도 새로 연결한다 (틀린 접속 코드로 '연결'을 다시 누른 때)
+export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   const [state, dispatch] = useReducer(reducer, initialState)
   const socketRef = useRef<WebSocket | null>(null)
 
@@ -224,7 +225,7 @@ export function useEngine(url: string = ENGINE_URL) {
       socketRef.current?.close()
       socketRef.current = null
     }
-  }, [url])
+  }, [url, attempt])
 
   /** 엔진으로 메시지 전송. 연결이 안 돼 있으면 false */
   const send = useCallback((msg: ClientMessage): boolean => {

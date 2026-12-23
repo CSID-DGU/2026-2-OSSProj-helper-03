@@ -40,7 +40,9 @@ function initialCode(): string {
 
 export default function App() {
   const [code, setCode] = useState(initialCode)
-  const { state, send, sendAudio, reset, resumed } = useEngine(engineUrl(code))
+  /** '연결'을 누른 횟수. 같은 코드로 다시 눌러도 새로 연결해 본다 */
+  const [attempt, setAttempt] = useState(0)
+  const { state, send, sendAudio, reset, resumed } = useEngine(engineUrl(code), attempt)
   const [show, setShow] = useState<Show | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
   /** 팀 화면(예전 넓은 보조 화면). 기본은 오퍼레이터 팝업 화면 */
@@ -90,6 +92,7 @@ export default function App() {
       // 저장이 막혀 있어도 이번 접속에는 지장 없음
     }
     setCode(next)
+    if (state.connection !== 'open') setAttempt((n) => n + 1)
   }
 
   // 이 창에 팀 화면을 보여 주는지 (팝업 화면을 따로 띄웠으면 항상)

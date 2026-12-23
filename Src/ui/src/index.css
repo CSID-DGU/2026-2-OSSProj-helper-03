@@ -175,6 +175,17 @@ button.link {
   flex: 1;
 }
 
+/* '연결'을 누를 때마다 다시 나타남: 같은 코드로 다시 눌러도 확인한 것이 보이게 */
+.code-wrong {
+  animation: code-wrong 0.4s ease-out;
+}
+
+@keyframes code-wrong {
+  from {
+    opacity: 0;
+  }
+}
+
 /* 관객 자막 화면 QR 창 (AudienceQr.tsx): 로비 화면에 띄우거나 이미지로 저장해 인쇄 */
 .qr-backdrop {
   position: fixed;
