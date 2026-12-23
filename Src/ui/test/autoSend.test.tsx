@@ -15,7 +15,7 @@ beforeEach(() => {
 })
 
 function assist(first: Partial<EngineState> = {}, firstMode: SendMode = 'auto') {
-  const onSendCue = vi.fn<(id: number, auto: boolean) => void>()
+  const onSendCue = vi.fn<(id: number, auto: boolean) => boolean>(() => true)
   const onDismiss = vi.fn<(since: number) => void>()
   const onMode = vi.fn<(mode: SendMode) => void>()
   let hold: AutoHold | null = null
@@ -25,10 +25,11 @@ function assist(first: Partial<EngineState> = {}, firstMode: SendMode = 'auto') 
     hold = h
   }
   const nothing = () => {}
+  const sentOk = () => true
   const ui = () => (
     <AssistScreen
       showName="시험 공연" cues={CUES} input="mic" startedAt={T0} engine={now} threshold={0.6}
-      onEnd={nothing} onSay={nothing} onSendSubtitle={nothing} onJump={nothing} onSendCue={onSendCue} onClearScreen={nothing}
+      onEnd={nothing} onSay={nothing} onSendSubtitle={sentOk} onJump={nothing} onSendCue={onSendCue} onClearScreen={sentOk}
       onDismissDeviation={onDismiss} mode={mode} onMode={onMode} onAutoHold={onAutoHold} sent={[]} listening onListen={nothing}
       adlibConsumedAt={0} active
     />

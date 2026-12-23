@@ -36,7 +36,7 @@ const ADLIB: State = {
 const LINE4 = '[하나] 아니 조금만 더 열어 두자'
 
 function card(first: State = ADLIB) {
-  const onSend = vi.fn()
+  const onSend = vi.fn<(...args: unknown[]) => boolean>(() => true)
   const onClear = vi.fn()
   let state = first
   const ui = () => <AdlibCard {...state} cueById={cueById} onSend={onSend} onClear={onClear} />

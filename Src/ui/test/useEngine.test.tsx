@@ -105,6 +105,7 @@ describe('이어서 연 회차 (resumed)', () => {
     FakeSocket.last.emit(position(4))
     let before = state()
     act(() => engine().resumed(T0 + 1))
+    before = { ...before, resuming: true } // 이어서 연 회차라는 표시만 남는다
     expect(state()).toEqual(before)
 
     FakeSocket.last.emit(alert('skip', T0, 6))
