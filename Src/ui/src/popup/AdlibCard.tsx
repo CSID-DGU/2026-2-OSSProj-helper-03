@@ -9,6 +9,7 @@
 //   그대로다. 고치는 중에도 목록에서 고르고 풀 수 있다
 // - 입력칸을 처음 누르면 맨 앞에 [ ] 를 넣고 그 안에 커서를 둔다. 인물 이름을 바로 쓰고, 비워 두면 보낼 때 지운다
 // - 송출: 고른 후보들을 원래 대사 아래에 한 줄씩. 안 골랐으면 들린 후보 전부. 보낸 후보 가운데 가장 뒤까지를 보낸 것으로 친다
+// - 연결이 끊겨 못 보냈으면 고른 것 · 쓴 글을 그대로 두고 '송출되지 않았어요'를 보여 준다 (예전에는 보낸 것처럼 비웠음)
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { adlibSubtitle, cleanAdlib, NAME_SLOT } from '../adlibText'
@@ -32,8 +33,9 @@ interface Props {
   currentId: number | null
   cueById: Map<number, Cue>
   /** subtitle = 관객 화면에 나갈 글자, adlib · anchorId = 오퍼레이터 화면에 파란색으로 표시할 것.
-   *  upTo = 인식된 말을 이 받은 시각의 인식까지만 보냈음 (후보 하나만 보낸 때. 없으면 들린 말 전부) */
-  onSend: (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null, upTo?: number) => void
+   *  upTo = 인식된 말을 이 받은 시각의 인식까지만 보냈음 (후보 하나만 보낸 때. 없으면 들린 말 전부).
+   *  연결이 끊겨 못 보냈으면 false */
+  onSend: (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null, upTo?: number) => boolean
   /** 다른 화면(팀 화면)에서 인식된 애드리브를 송출한 때의 마지막 인식 시각. 그 전 인식은 이미 보낸 것으로 보고 뺀다 */
   consumedFloor?: number
   /** '지우기'를 눌렀을 때 (연습 화면이 다음 단계로 가려고) */
@@ -59,6 +61,8 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const manualBox = useRef<HTMLTextAreaElement>(null)
   // 후보를 고르기 · 고치기 시작할 때 보던 인식 목록 (아래 busy 설명)
   const [held, setHeld] = useState<{ from: number; heard: Props['recognitionLog'] } | null>(null)
+  /** 방금 누른 송출이 연결이 끊겨 나가지 않았음 (다음 송출이 나가거나 지우면 내림) */
+  const [unsent, setUnsent] = useState(false)
   // 커서를 [ ] 안으로: 다음 그리기 뒤 한 번 (slotNext), 마우스로 눌렀으면 뗄 때 한 번 더 (slotMouse). 글자를 치면 그만둔다
   // (계속 옮기면 한글을 칠 때마다 커서가 앞으로 돌아가 '민수'가 '수민'으로 들어갔음)
   const slotNext = useRef<number | 'manual' | null>(null)
@@ -129,6 +133,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const edited = pieces.some((p) => editMap[p.start] !== undefined)
 
   const open = manual || picked.length > 0 || edited || ((tracking || lingering) && pieces.length > 0)
+  if (!open && unsent) setUnsent(false) // 카드가 닫히면 못 보낸 알림도 내린다 (다음 애드리브에 남지 않게)
 
   const linesOf = (list: AdlibPiece[]) => list.map((p) => cleanAdlib(textOf(p))).filter(Boolean)
   const outgoing = manual ? [cleanAdlib(typed)].filter(Boolean) : linesOf(picked.length > 0 ? picked : pieces)
@@ -151,6 +156,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     setTyped('')
     setSel({ from: NaN, starts: [] })
     setEdits({ from: NaN, map: {} })
+    setUnsent(false)
   }
 
   // 지우기 · 전부 송출: 지금까지 들린 말을 모두 보낸 것으로
@@ -159,10 +165,12 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     setConsumedAt(recognitionLog[recognitionLog.length - 1]?.at ?? now)
   }
 
-  const emit = (lines: string[], source: SubtitleSource, upTo?: number) => {
+  const emit = (lines: string[], source: SubtitleSource, upTo?: number): boolean => {
     const adlib = lines.join('\n')
     const attach = withLine && anchor ? anchor : undefined
-    onSend(adlibSubtitle(adlib, attach), source, adlib, attach?.id ?? null, upTo)
+    const ok = onSend(adlibSubtitle(adlib, attach), source, adlib, attach?.id ?? null, upTo)
+    setUnsent(!ok)
+    return ok
   }
 
   // 후보 몇 개만 보냄: 보낸 것 가운데 가장 뒤 후보까지를 보낸 것으로 치고, 그 뒤 후보 · 고른 것 · 고친 글자는 남긴다
@@ -170,7 +178,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     const lines = linesOf(list)
     if (lines.length === 0) return
     const last = list.reduce((a, b) => (b.end > a.end ? b : a))
-    emit(lines, 'recognized', last.until)
+    if (!emit(lines, 'recognized', last.until)) return // 못 보냄: 후보 · 고른 것 · 고친 글자를 그대로 둔다
     stopSlot()
     setDone({ from, words: last.end })
     // 보낸 후보는 고른 것 · 고친 글자에서 뺀다 (남은 게 없으면 후보 목록을 다시 새 인식에 맞춤)
@@ -184,12 +192,10 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const send = () => {
     if (!ready) return
     if (manual) {
-      emit(outgoing, 'manual')
-      reset()
+      if (emit(outgoing, 'manual')) reset()
     } else if (picked.length > 0) {
       sendPieces(picked)
-    } else {
-      emit(outgoing, 'recognized')
+    } else if (emit(outgoing, 'recognized')) {
       reset()
     }
   }
@@ -333,6 +339,12 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
           <input type="checkbox" checked={withLine} onChange={(e) => setWithLine(e.target.checked)} />
           원래 대사 아래에 붙여서 보내기
         </label>
+      )}
+
+      {unsent && (
+        <p className="pp-unsent" role="alert">
+          연결이 끊겨 송출되지 않았어요. 다시 연결되면 한 번 더 보내 주세요
+        </p>
       )}
 
       <div className="pp-actions">

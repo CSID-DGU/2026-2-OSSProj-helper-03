@@ -48,14 +48,14 @@ interface Props {
   onEnd: () => void
   /** 대사 입력 모드에서 입력한 대사를 보냄 */
   onSay: (text: string) => void
-  /** 애드리브 임시 자막 송출 */
-  onSendSubtitle: (text: string, source: SubtitleSource) => void
+  /** 애드리브 임시 자막 송출. 아래 송출 셋은 연결이 끊겨 못 보냈으면 false (보낸 것으로 표시하지 않고 알림) */
+  onSendSubtitle: (text: string, source: SubtitleSource) => boolean
   /** 위치 맞추기: 추정 위치를 이 큐로 */
   onJump: (cueId: number) => void
   /** 대본 큐 송출 (오퍼레이터가 확인하고 누름). 관객 화면은 신호 하나에 한 줄이라 한 번에 한 줄 */
-  onSendCue: (cueId: number, auto: boolean) => void
+  onSendCue: (cueId: number, auto: boolean) => boolean
   /** 관객 화면 비우기 (blackout 신호) */
-  onClearScreen: () => void
+  onClearScreen: () => boolean
   /** 이탈 알림을 잘못된 알림으로 닫음 (since = 그 알림의 since) */
   onDismissDeviation: (since: number) => void
   /** 오퍼레이터 팝업 화면으로 돌아가기 (이 화면은 팀 시험 · 발표용) */
@@ -95,6 +95,8 @@ export function AssistScreen(props: Props) {
   const [clearedAt, setClearedAt] = useState<number | null>(null)
   /** 닫은 엔진 오류 (받은 시각). 같은 오류는 다시 띄우지 않는다 */
   const [dismissedErrorAt, setDismissedErrorAt] = useState<number | null>(null)
+  /** 연결이 끊겨 방금 보내지 못한 것 (다음 송출이 나가거나 닫으면 내림). 끊긴 동안 누른 것은 나중에 몰아서 보내지 않는다 */
+  const [unsent, setUnsent] = useState<string | null>(null)
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
   const { position, passedIds, deviationAt, deviationLog, recognitionLog, input, connection, lastMessageAt, error } = engine
   // 오퍼레이터가 잘못된 알림으로 닫은 이탈 (since). 닫은 알림은 카드 · 깜빡임 · 자동 송출 멈춤에서 빼고, 복귀 알림도 숨긴다
@@ -116,7 +118,12 @@ export function AssistScreen(props: Props) {
 
   const deviating = deviation !== null && deviation.return_cue_id === null
 
-  const sendSubtitle = (text: string, source: SubtitleSource) => onSendSubtitle(text, source)   // 보낸 기록은 App 이 모음
+  // 보낸 기록은 App 이 모음
+  const sendSubtitle = (text: string, source: SubtitleSource) => {
+    const ok = onSendSubtitle(text, source)
+    setUnsent(ok ? null : '애드리브 임시 자막')
+    return ok
+  }
 
   // 곧 나올 짧은 줄: 지금 줄 바로 뒤의 짧은 대사들 (대본 목록에 '곧 나옴' 표시)
   const followers = useMemo(() => shortFollowers(cues, position?.cue_id ?? null), [cues, position?.cue_id])
@@ -145,11 +152,16 @@ export function AssistScreen(props: Props) {
     [suggestId, position?.cue_id, passedIds, sentIds, cueById],
   )
   // 송출: 추천 큐, 곧 나올 짧은 줄, 다음 상황 자막 모두 누른 줄 하나만 보낸다.
-  // 노래 가사는 3 ~ 4줄 묶음으로: 묶음 첫 줄 번호를 보내고 관객 화면에 묶음 전체를 띄운다. 묶음 줄은 모두 송출한 것으로
+  // 노래 가사는 3 ~ 4줄 묶음으로: 묶음 첫 줄 번호를 보내고 관객 화면에 묶음 전체를 띄운다. 묶음 줄은 모두 송출한 것으로.
+  // 못 보냈으면 '송출됨' · 미리보기 · ↓ 다음 줄을 그대로 둔다 (예전에는 끊긴 동안 ↓ 를 누르면 안 나간 줄이 송출됨으로 넘어갔음)
   const sendCue = (cue: Cue, auto = false) => {
     const block = songBlock(cues, cue.id)
     const first = block[0] ?? cue
-    onSendCue(first.id, auto)
+    if (!onSendCue(first.id, auto)) {
+      setUnsent(`#${first.id} ${first.text}`)
+      return
+    }
+    setUnsent(null)
     setSentCue({ id: first.id, at: Date.now() })
     setSentIds((ids) => [...ids, ...(block.length > 0 ? block : [cue]).map((c) => c.id)])
   }
@@ -172,8 +184,9 @@ export function AssistScreen(props: Props) {
   }, [deviating, position, indexById, cues])
 
   const clearScreen = () => {
-    onClearScreen()
-    setClearedAt(Date.now())
+    const ok = onClearScreen()
+    setUnsent(ok ? null : '관객 화면 비우기')
+    if (ok) setClearedAt(Date.now())
   }
 
   // X = 이탈 알림 닫기, A = 자동 켜기/끄기 (단축키 처리는 최신 값으로)
@@ -313,6 +326,14 @@ export function AssistScreen(props: Props) {
             <span>다른 창에서 이 회차를 이어 받았습니다 · 이 창은 더 따라가지 않습니다</span>
             <button className="small" onClick={onEnd}>
               시작 화면으로
+            </button>
+          </div>
+        )}
+        {unsent && (
+          <div className="engine-error" role="alert">
+            <span>연결이 끊겨 송출되지 않았습니다 · {unsent}</span>
+            <button className="ghost small" onClick={() => setUnsent(null)}>
+              닫기
             </button>
           </div>
         )}

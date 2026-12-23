@@ -8,7 +8,7 @@ import { openPopoutWindow } from './popoutWindow'
 import { captureErrorMessage, startCapture, type Capture } from './browserAudio'
 import type { Cue } from './cues'
 import { isBrowserInput, wireInput, type InputChoice } from './inputs'
-import type { SubtitleSource } from './protocol'
+import type { ClientMessage, SubtitleSource } from './protocol'
 import { DEFAULT_ALERT_THRESHOLD } from './settings'
 import { teamShortcuts } from './shortcuts'
 import { StartPanel, type StartRequest } from './StartPanel'
@@ -104,12 +104,18 @@ export default function App() {
     teamShortcuts.on = dark
   }, [dark])
 
-  const sendSubtitle = (by: 'popup' | 'team') => (text: string, source: SubtitleSource, upTo?: number) => {
-    send({ type: 'subtitle.send', text, source })
+  /** 관객에게 나가는 것(임시 자막 · 대본 큐 · 화면 비우기)을 보낸다. 못 보냈으면 false: 연결이 끊겼거나, 붙었지만 회차를
+   *  다시 잇는 중. 끊긴 동안 누른 것은 모아 두었다 나중에 보내지 않는다 (지난 자막이 한꺼번에 뜨면 안 됨). 그 대신 화면이
+   *  보낸 것으로 표시하지 않고 못 보냈다고 알린다. 예전에는 이 값을 안 봐서 안 나간 줄이 '송출됨'으로 보였음 (QA 12/23) */
+  const sendOut = (msg: ClientMessage): boolean => state.connection === 'open' && send(msg)
+
+  const sendSubtitle = (by: 'popup' | 'team') => (text: string, source: SubtitleSource, upTo?: number): boolean => {
+    if (!sendOut({ type: 'subtitle.send', text, source })) return false
     setSubtitles((list) => [...list, { at: Date.now(), text, source }])
-    if (source !== 'recognized') return
+    if (source !== 'recognized') return true
     const at = upTo ?? state.recognitionLog[state.recognitionLog.length - 1]?.at ?? Date.now()
     setAdlibConsumed((c) => ({ ...c, [by]: Math.max(c[by], at) }))
+    return true
   }
 
   /** 음성인식 멈춤 / 다시 듣기. 브라우저 소리는 여기서 보내기를 멈추고, 서버 마이크 · 녹음은 엔진이 멈춘다 */
@@ -325,8 +331,8 @@ export default function App() {
           onSay={(text) => send({ type: 'test.say', text })}
           onSendSubtitle={sendSubtitle('team')}
           onJump={(cueId) => send({ type: 'position.set', cue_id: cueId })}
-          onSendCue={(cueId, auto) => send({ type: 'cue.send', cue_id: cueId, auto })}
-          onClearScreen={() => send({ type: 'screen.clear' })}
+          onSendCue={(cueId, auto) => sendOut({ type: 'cue.send', cue_id: cueId, auto })}
+          onClearScreen={() => sendOut({ type: 'screen.clear' })}
           onDismissDeviation={(since) => send({ type: 'deviation.dismiss', since })}
           mode={sendMode}
           onMode={setSendMode}

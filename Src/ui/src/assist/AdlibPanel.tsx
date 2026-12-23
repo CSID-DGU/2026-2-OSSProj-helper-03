@@ -37,7 +37,8 @@ interface Props {
   now: number
   /** 다른 화면(팝업)에서 인식된 애드리브를 송출한 때의 마지막 인식 시각. 그 전 인식은 이미 보낸 것으로 보고 뺀다 */
   consumedFloor?: number
-  onSend: (text: string, source: SubtitleSource) => void
+  /** 연결이 끊겨 못 보냈으면 false (쓴 글을 그대로 둔다) */
+  onSend: (text: string, source: SubtitleSource) => boolean
 }
 
 const clock = (ms: number) =>
@@ -126,7 +127,7 @@ export function AdlibPanel({ deviationSince, deviationLog, recognitionLog, sent,
   const send = (text: string, source: SubtitleSource) => {
     const line = text.trim()
     if (!line) return
-    onSend(line, source)
+    if (!onSend(line, source)) return
     if (source === 'recognized') {
       unfreeze()
       setConsumedAt(recognitionLog[recognitionLog.length - 1]?.at ?? 0)

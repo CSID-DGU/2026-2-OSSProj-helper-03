@@ -152,6 +152,7 @@ export function PracticeScreen({ onDone }: { onDone: () => void }) {
         setSentText(text)
         if (step === 'send') go('return')
         else if (step === 'clear') go('listen')
+        return true
       }}
       onSay={() => {}}
       onEnd={onDone}

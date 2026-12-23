@@ -34,8 +34,8 @@ interface Props {
   /** 음성인식 중인지 (멈춤 버튼) */
   listening: boolean
   onListen: (on: boolean) => void
-  /** upTo = 인식된 말을 이 받은 시각의 인식까지만 보냈음 (애드리브 후보 하나만 보낸 때) */
-  onSendSubtitle: (text: string, source: SubtitleSource, upTo?: number) => void
+  /** upTo = 인식된 말을 이 받은 시각의 인식까지만 보냈음 (애드리브 후보 하나만 보낸 때). 연결이 끊겨 못 보냈으면 false */
+  onSendSubtitle: (text: string, source: SubtitleSource, upTo?: number) => boolean
   onSay: (text: string) => void
   onEnd: () => void
   /** 팀용 전체 화면(예전 보조 화면)으로 */
@@ -108,10 +108,12 @@ export function PopupScreen(props: Props) {
   }, [cues, current])
 
   const send = (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null, upTo?: number) => {
-    onSendSubtitle(subtitle, source, upTo)
+    // 못 보냈으면 '방금 보낸 자막' · 기록에 넣지 않는다 (애드리브 카드가 쓴 글을 그대로 두고 알림)
+    if (!onSendSubtitle(subtitle, source, upTo)) return false
     const entry = { at: Date.now(), adlib, anchorId, memo: '' }
     setSent((list) => [...list, entry])
     if (!practice) saveAdlibLog(showName, entry.at, adlib, anchorId !== null ? cueById.get(anchorId)?.text : undefined, '')
+    return true
   }
   const setMemo = (at: number, memo: string) => {
     const item = sent.find((s) => s.at === at)
@@ -193,11 +195,11 @@ export function PopupScreen(props: Props) {
         </p>
       ) : connection === 'rejoining' ? (
         // 엔진에는 다시 붙었는데 엔진이 끊기기 전 연결의 회차를 아직 닫지 않았을 때 (App 이 3초마다 다시 시도)
-        <p className="pp-banner warn">회차를 다시 잇는 중이에요. 길면 1분쯤 걸려요</p>
+        <p className="pp-banner warn">회차를 다시 잇는 중이에요 (길면 1분쯤). 그동안 자막 송출은 멈춰 있어요</p>
       ) : (
         connection !== 'open' && (
           <p className="pp-banner warn">
-            엔진과 연결이 끊겼어요. 와이파이를 확인해 주세요. 다시 연결되면 마지막 줄부터 이어서 따라가요
+            엔진과 연결이 끊겼어요. 자막 송출도 멈췄어요. 와이파이를 확인해 주세요. 다시 연결되면 마지막 줄부터 이어서 따라가요
           </p>
         )
       )}
