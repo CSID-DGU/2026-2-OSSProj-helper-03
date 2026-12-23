@@ -102,7 +102,8 @@ _connected: set[int] = set()      # 지금 붙어 있는 화면 연결의 순서
 _newest: dict[str, int] = {}      # client_id → 그 화면이 이름을 댄(link.hello · session.start · session.end) 연결 가운데 가장 나중에 붙은 것의 순서
 _deadlines: dict[str, float] = {}            # client_id → 회차 마감 시각 (time.monotonic). 이어 열어도 그대로 둔다
 _on_air: object = None            # 관객 화면을 맡은 쪽: 마지막으로 회차를 연 화면의 client_id (없으면 그 연결). 회차를 끝내면 None
-_aired: tuple[str | None, dict[int, Cue]] = (None, {})   # 그 회차의 공연 이름과 대본. 시간 제한으로 멈춘 뒤에도 그 화면이 대본 줄을 손으로 보낼 수 있게
+# 그 회차의 공연 이름 · 대본 · show_of(이어 열기가 같은 공연인지). 시간 제한으로 멈춘 뒤에도 그 화면이 대본 줄을 손으로 보낼 수 있게
+_aired: tuple[str | None, dict[int, Cue], int | None] = (None, {}, None)
 _wrong_codes = guard.WrongCodes()
 _daily = guard.DailyUse()        # 하루에 음성인식을 쓴 시간 (HELPER_MAX_DAILY_SEC)
 _last_open = float("-inf")        # 음성인식 회차를 마지막으로 연 시각 (START_GAP_SEC)
@@ -316,6 +317,11 @@ def send_key(msg: dict) -> tuple:
     return msg.get("type"), msg.get("cue_id"), msg.get("text")
 
 
+def show_of(msg: dict) -> int:
+    """session.start 가 여는 공연을 가리는 값 (공연 이름과 대본). 화면은 이어 열 때도 처음 시작과 글자까지 같은 것을 보낸다."""
+    return hash(tuple(str(msg.get(k)) for k in ("show_id", "cue_file", "cue_csv")))
+
+
 def show_id_of(msg: dict) -> str | None:
     """공연 이름. 송출할 때마다 관객 휴대폰 모두에 같이 가므로 길면 자르고, 글자가 아니면 뺀다."""
     show_id = msg.get("show_id")
@@ -510,9 +516,16 @@ async def ws_endpoint(ws: WebSocket):
             elif kind == "session.start":
                 stop_pipe()
                 me = cid or me
+                resume = bool(msg.get("resume"))
+                if cid and _on_air == cid and show_of(msg) != _aired[2]:
+                    # 관객 화면의 주인이 다른 공연으로 옴: 앞 공연의 종료와 새 공연의 첫 시작이 안 닿은 채 끊겼다 다시 붙은 것이다. 이어 열기로 보면
+                    # 시간 제한으로 멈춘 앞 공연의 대본을 쥐고 있다가 그 줄을 내보냈음 (12/24). 종료가 이제 닿은 것으로 치고 처음 시작으로 본다
+                    log.info("앞 공연의 종료가 안 닿은 채 다른 공연으로 옴. 앞 공연을 끝낸 것으로 봄")
+                    audience.publish(audience_message("end", _aired[0]))
+                    _deadlines.pop(cid, None)
+                    _on_air, _aired, resume = None, (None, {}, None), False
                 if _on_air == me:   # 이어 열기가 시간 제한으로 거절돼도 관객 화면에는 같은 공연 이름으로 보내게
                     show_id = _aired[0]
-                resume = bool(msg.get("resume"))
                 holder = _seats.get(cid) if cid else None
                 if holder and holder is not hand_over:
                     # 같은 화면이 새 연결로 다시 옴: 예전 연결은 화면 쪽에서 이미 끊겼는데 엔진만 모르는 것이다.
@@ -559,7 +572,7 @@ async def ws_endpoint(ws: WebSocket):
                     _last_open = opened_at = time.monotonic()
                     _daily.start(pipe)
                 show_id = show_id_of(msg)
-                _on_air, _aired = me, (show_id, pipe.cues)
+                _on_air, _aired = me, (show_id, pipe.cues, show_of(msg))
                 if resume:   # 끊겼다 다시 붙은 화면: 마지막 위치에서 이어서. 관객 화면은 그대로 둔다
                     cue_id = msg.get("resume_cue_id")
                     pipe.record("resume", cue=cue_id)
@@ -604,7 +617,7 @@ async def ws_endpoint(ws: WebSocket):
                     answer(msg, "no-session")
                     continue
                 if _on_air == me:
-                    _on_air, _aired = None, (None, {})
+                    _on_air, _aired = None, (None, {}, None)
                 audience.publish(audience_message("end", show_id))
                 answer(msg)
                 log.info("회차 종료: %.200r", msg.get("show_id"))

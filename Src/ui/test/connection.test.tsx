@@ -1,6 +1,6 @@
 // 와이파이가 끊겼을 때 화면 전체(App)가 하는 일: 예전 연결을 넘겨준 뒤, 이어 열기가 거절됐을 때, 끊긴 동안 누른 송출
 
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import type { EngineError, SendAck } from '../src/protocol'
@@ -499,6 +499,57 @@ describe("'엔진 응답이 늦어요'", () => {
     wait(8000)
     expect(banner()).toBeUndefined()
     expect(screen.getAllByText(/10분까지/)).not.toHaveLength(0)
+  })
+})
+
+describe('이어 열기가 보내는 공연 이름과 대본', () => {
+  // 엔진은 이것이 처음과 다르면 다른 공연으로 보고 처음부터 연다. 같은 공연인데 다르게 가면 시간 제한으로 멈춘 회차의 음성인식이 다시 켜진다
+  const show = () => starts().map(({ show_id, cue_file, cue_csv, input }) => ({ show_id, cue_file, cue_csv, input }))
+
+  it.each(['mic', 'text'])('처음 시작과 글자까지 같다. 몇 번을 다시 붙어도 (%s)', (input) => {
+    cleanup() // 시작 화면부터 다시
+    // 엑셀이 저장한 것처럼 BOM · CRLF · 따옴표가 있고 이름에 빈칸이 둘 있는 것
+    const csv = '\uFEFFid,order,type,speaker,text\r\n1,1,dialogue,하나,"오늘은, ""바람""이 많이 부네 "\r\n\r\n2,2,dialogue,두리,창문을 닫을까 🎭\r\n'
+    localStorage.setItem('helper.start', JSON.stringify({ name: ' 시험  공연 ', cueFile: '대본 (1).csv', csv, input }))
+    render(<App />)
+    engine().open()
+    press('시작')
+    const first = show()
+    expect(first).toEqual([{ show_id: '시험  공연', cue_file: '대본 (1).csv', cue_csv: csv, input }])
+    for (let k = 0; k < 3; k++) {
+      engine().emit(position(1 + (k % 2)))
+      reconnect()
+      expect(starts()[0].resume).toBe(true)
+      expect(show()).toEqual(first)
+    }
+  })
+
+  it('시작 화면에서 다른 대본을 골라만 두고 다시 붙으면 아무 회차도 열지 않는다', () => {
+    press('회차 종료')
+    wait(600)
+    press('정말 종료?')
+    fireEvent.change(screen.getByLabelText('공연 이름'), { target: { value: '다른 공연' } })
+    reconnect()
+    engine().emit({ type: 'link.ping', t: 20 })
+    expect(starts()).toEqual([])
+    press('시작')
+    expect(starts()).toMatchObject([{ show_id: '다른 공연' }])
+    expect(starts()[0].resume).toBeUndefined()
+  })
+
+  it('멈춘 공연을 끝내고 새로 시작한 것이 안 닿은 채 다시 붙으면 새 공연을 위치 없이 이어 연다. 엔진이 처음부터 열어도 화면이 어긋나지 않는다', () => {
+    engine().emit(position(4), { type: 'engine.error', message: '한 회차는 180분까지 쓸 수 있어 음성인식을 멈췄습니다', during: 'limit' })
+    press('처음으로')
+    fireEvent.change(screen.getByLabelText('공연 이름'), { target: { value: '다른 공연' } })
+    press('시작')
+    reconnect()
+    expect(starts()).toMatchObject([{ show_id: '다른 공연', resume: true, resume_cue_id: null }])
+    engine().emit(alive, position(2))
+    expect(document.querySelector('.pp-banner.warn')).toBeNull()
+    press('팀 화면')
+    expect(document.querySelectorAll('.tag-sent')).toHaveLength(0)
+    key('Space')
+    expect(cues()).toEqual([2])
   })
 })
 

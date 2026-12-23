@@ -217,7 +217,7 @@ def clean_seats():
         srv._deadlines.clear()
         srv._newest.clear()
         srv._on_air = None
-        srv._aired = (None, {})
+        srv._aired = (None, {}, None)
 
     clear()
     yield
@@ -543,6 +543,67 @@ def test_stuck_connection_does_not_get_the_stopped_show_back(sample_cues, stops_
                 stuck.send_json(msg)
             assert close_code(stuck) == srv.CLOSE_TAKEN and srv.audience.current == shown
             assert send_by_hand(new, line.id) == BY_HAND
+
+
+def other_show(resume: bool = True) -> dict:
+    """'다른 공연'을 여는 메시지. 큐 번호는 예시 대본과 같고 글은 다름"""
+    lines = "\n".join(f"{i},{i},dialogue,,다른 대본의 {i}번 줄" for i in range(101, 108))
+    more = {"resume": True, "resume_cue_id": None} if resume else {}
+    return start_text("나", client_id="page-1", cue_csv="id,order,type,speaker,text\n" + lines, **more)
+
+
+def test_new_show_after_a_stopped_one_does_not_air_the_old_script(sample_cues, stops_soon):
+    """멈춘 공연을 끝내고 다른 대본으로 시작한 순간 전달이 멈춤: 종료와 시작은 안 닿고, 다시 붙은 화면은 새 공연의 이어 열기를 보낸다.
+    엔진이 앞 공연을 쥐고 있어서 앞 대본의 줄이 나가고 답은 '나감'이었음 (12/24 재점검 낮음 14)."""
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(start_text("가", client_id="page-1"))
+            assert wait_for(ws, "engine.error")["during"] == "limit"
+            ws.send_json({"type": "cue.send", "cue_id": 103, "n": 1})
+            assert ack_of(ws, 1) == {"sent": True} and srv.audience.current["show_id"] == "가"
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "link.hello", "client_id": "page-1"})
+            ws.send_json(other_show())
+            assert wait_for(ws, "input.status", "engine.error")["type"] == "input.status"   # 새 공연이라 지난 마감에 안 걸림
+            assert srv.audience.current["kind"] == "none" and srv.audience.current["show_id"] == "나"
+            ws.send_json({"type": "cue.send", "cue_id": 103, "n": 2})
+            assert ack_of(ws, 2) == {"sent": True}
+            assert "다른 대본의 103번 줄" in json.dumps(srv.audience.current, ensure_ascii=False) and srv.audience.current["show_id"] == "나"
+            assert wait_for(ws, "engine.error")["during"] == "limit"                         # 새 공연도 제한 시간이 지나면 멈춤
+
+
+def test_new_show_refused_after_a_stopped_one_ends_the_old_screen(sample_cues, stops_soon, monkeypatch):
+    """그 새 공연을 못 열어도 앞 대본의 줄은 안 나가고, 관객 화면은 종료가 닿은 때와 같다. 자리가 나면 새 공연이 열린다."""
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text("가", client_id="page-1"))
+        assert wait_for(ws, "engine.error")["during"] == "limit"
+        monkeypatch.setattr(srv, "_live", {"다른 회차"})                # 자리가 없음 (HELPER_MAX_SESSIONS=1)
+        ws.send_json(other_show())
+        assert wait_for(ws, "engine.error").get("busy")
+        assert srv.audience.current["kind"] == "end" and srv.audience.current["show_id"] == "가"
+        assert [why for why, *_ in send_by_hand(ws, 103)] == ["no-session"] * 3
+        monkeypatch.setattr(srv, "_live", set())
+        ws.send_json(other_show())
+        assert wait_for(ws, "input.status", "engine.error")["type"] == "input.status"
+        ws.send_json({"type": "cue.send", "cue_id": 103, "n": 9})
+        assert ack_of(ws, 9) == {"sent": True} and srv.audience.current["show_id"] == "나"
+
+
+def test_resuming_the_same_show_after_the_limit_never_restarts_it(sample_cues, stops_soon):
+    """같은 공연의 이어 열기는 전과 같다: 제한이 지났으면 몇 번을 다시 붙어도 거절하고(음성인식이 다시 켜지지 않음), 손으로는 계속 보낸다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    show = start_text("가", client_id="page-1")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(show)
+            assert wait_for(ws, "engine.error")["during"] == "limit"
+        time.sleep(0.05)                                             # 타이머는 마감보다 몇 ms 먼저 울릴 수 있음
+        for _ in range(3):
+            with client.websocket_connect("/ws") as ws:
+                ws.send_json({"type": "link.hello", "client_id": "page-1"})
+                ws.send_json({**show, "resume": True, "resume_cue_id": line.id})
+                assert wait_for(ws, "engine.error", "input.status").get("during") == "limit" and not srv._live
+                assert send_by_hand(ws, line.id) == BY_HAND
 
 
 @pytest.mark.parametrize("hello", [{}, {"client_id": "page-2"}, {"client_id": ""}, {"client_id": 7}, {"client_id": ["page-1"]}, {"client_id": None}],
