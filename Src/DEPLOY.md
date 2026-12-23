@@ -43,7 +43,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
 | `HELPER_AUDIENCE_MAX` | 비움 (기본 200) | 관객 휴대폰 자막 화면(`화면 주소?view=audience`)에 동시에 붙을 수 있는 휴대폰 수. `0`이면 관객 화면을 끔. 관객 화면은 접속 코드 없이 보기만 함. 휴대폰 하나가 연결 하나라 Cloud Run 동시 연결 수(`--concurrency`, 지금 80, 서버 1대)도 휴대폰 수 + 1보다 커야 함 |
 | `GOOGLE_STT_HEDGE` | 비움 | 기본 2: 같은 요청을 2번 보내 먼저 온 답을 씀 (도달 지연 약 0.4초 줄고 비용 2배). `1`로 하면 비용 절반이고 빠른 설정에서 동시에 3회차까지 됨 |
 
-설정만 바꿀 때는 다시 빌드하지 않고 `gcloud run services update helper-engine --region asia-northeast3 --update-env-vars HELPER_CHUNK_SEC=3,HELPER_HOP_SEC=1.5,HELPER_MAX_SESSIONS=2` 처럼 바꿉니다 (다른 환경 변수는 그대로 남음).
+설정만 바꿀 때는 다시 빌드하지 않고 `gcloud run services update helper-engine --region asia-northeast3 --update-env-vars "HELPER_CHUNK_SEC=3,HELPER_HOP_SEC=1.5,HELPER_MAX_SESSIONS=2"` 처럼 바꿉니다 (다른 환경 변수는 그대로 남음). 따옴표를 꼭 붙입니다. 없으면 PowerShell이 쉼표를 빈칸으로 바꿔서 세 값이 `HELPER_CHUNK_SEC` 하나에 들어가고, `/health`는 정상인데 회차가 안 열립니다.
 
 ## 엔진 올리기 1. Google Cloud Run (추천)
 

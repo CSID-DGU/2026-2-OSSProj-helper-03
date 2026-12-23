@@ -53,7 +53,7 @@
 
 <p align="center"><img src="images/deploy_architecture.png" width="780" alt="배포본 구성도"></p>
 
-<p align="center"><sub>테스트용 배포본 구성 (2026.11.18)</sub></p>
+<p align="center"><sub>테스트용 배포본 구성 (2026.11.18 그림). 그 뒤 설정이 바뀌어 지금은 2.5초 조각을 1초마다 보내고, 동시 1회차, 회차 1번에 3시간까지입니다 (<a href="Src/DEPLOY.md">배포 운영 안내</a>)</sub></p>
 
 | 영역 | 기술 |
 |---|---|

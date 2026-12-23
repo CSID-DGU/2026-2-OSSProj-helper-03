@@ -55,12 +55,15 @@ npm run build          # ui/dist 에 화면을 만들어 둔다
 다 됐으면 **와이파이를 끄고** 아래 '공연장에서' 순서대로 한 번 켜서 회차를 시작해 봅니다. 엔진 창에 `음성인식 준비됨`이 뜨고 말할 때 화면의 줄이 따라오면 인터넷 없이 쓸 준비가 된 것입니다.
 그 뒤에 `.env`의 `HF_HOME`이나 `WHISPER_MODEL`을 바꾸면 모델을 다시 받아야 합니다.
 
+PowerShell에서 `activate`나 `npm`이 "이 시스템에서 스크립트를 실행할 수 없으므로"라며 막히면, 그 창에서 `Set-ExecutionPolicy -Scope Process RemoteSigned`를 먼저 칩니다 (그 창에만 적용되고, 창을 새로 열면 다시 쳐야 함). 매번 치기 번거로우면 `-Scope CurrentUser`로 바꿔 한 번만 합니다.
+공연장에서 새로 연 창에서도 같으니 미리 한 번 해 봅니다.
+
 화면은 바깥 주소(글꼴, CDN 등)를 부르지 않습니다. 관객 QR도 노트북 안에서 만듭니다.
 
 ## 공연장에서
 
 ```powershell
-# 창 1: 엔진. HF_HUB_OFFLINE=1 이면 모델 업데이트를 확인하러 인터넷에 가지 않는다
+# 창 1: 엔진. HF_HUB_OFFLINE=1 이면 모델이 없어도 받으러 가지 않고 바로 알려 준다
 cd Src
 .venv\Scripts\activate
 $env:HF_HUB_OFFLINE = "1"
