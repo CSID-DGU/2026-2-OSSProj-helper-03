@@ -122,7 +122,7 @@ export interface RecognitionEntry {
 }
 
 /** 실제로 들은 줄과 그 신뢰도. 엔진이 화면 줄을 한 줄 앞당겨 보내면(lead: whisper 의 lead_pace) 화면 줄은 배우가 아직 말하지 않은 줄이고,
- *  들은 줄은 그 앞 줄이다. 아니면 둘이 같다. 화면에 띄우고 손으로 보내는 줄은 cue_id, 자동 넘기기 · 불확실 판단 · 이어 열기 · 기록은 이 줄로 한다 */
+ *  들은 줄은 그 앞 줄이다. 아니면 둘이 같다. 화면에 띄우는 줄은 cue_id(손으로는 들은 줄을 보낸 뒤에 보냄), 자동 넘기기 · 불확실 판단 · 이어 열기 · 기록은 이 줄로 한다 */
 export function heardLine(p: PositionUpdate): { cueId: number; confidence: number; ahead: boolean } {
   return p.lead && p.heard_id !== undefined && p.heard_confidence !== undefined
     ? { cueId: p.heard_id, confidence: p.heard_confidence, ahead: true }

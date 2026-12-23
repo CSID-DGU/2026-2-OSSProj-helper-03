@@ -42,6 +42,7 @@ describe('보여 주는 글', () => {
     expect(text('.cue-current')).not.toMatch(/불확실|신뢰도/)
     expect(document.querySelector('.cue-current')?.className).toMatch(/cue-ahead/)
     expect(document.querySelector('.cue-uncertain')).toBeNull()
+    fireEvent.keyDown(document.body, { code: 'Space' }) // 송출 칸은 들은 줄을 보낸 뒤에 앞당긴 줄로 바뀐다
     expect(text('.send-head')).toContain('아직 안 들림')
     engine().emit(position(4))
     expect(text('.cue-current')).toContain('추정 위치 · 신뢰도 0.90')
@@ -83,14 +84,78 @@ describe('보여 주는 글', () => {
 })
 
 describe('손으로 넘길 때', () => {
-  it('Space 는 앞당긴 줄을 보내고, 그 줄이 들려도 자동이 다시 보내지 않는다', () => {
+  const key = (code: string) => fireEvent.keyDown(document.body, { code })
+  const sent = () => engine().sentOf('cue.send').map((m) => m.cue_id)
+  /** 송출 칸(추천 큐)의 줄 */
+  const slot = () => text('.send-id')
+
+  it('Space 는 들은 줄을 먼저 보내고 그다음에 앞당긴 줄을 보낸다. 그 줄이 들려도 자동이 다시 보내지 않는다', () => {
     start()
     teamView()
     engine().emit(position(3), lead(3))
-    fireEvent.keyDown(document.body, { code: 'Space' })
+    expect([slot(), text('.send-head')]).toEqual(['#3', '추천 큐'])
+    expect(text('.cue-current')).toContain('예상 위치 (아직 안 들림)') // 대본 목록은 그동안에도 앞당긴 줄
+    key('Space')
+    expect(slot()).toBe('#4')
+    key('Space')
     press(/^자막 넘기기/)
     engine().emit(position(4))
-    expect(engine().sentOf('cue.send').map((m) => [m.cue_id, m.auto])).toEqual([[4, false]])
+    expect(engine().sentOf('cue.send').map((m) => [m.cue_id, m.auto])).toEqual([[3, false], [4, false]])
+  })
+
+  it.each([false, true])('줄이 바뀌고 1초 뒤에 Space 를 누르면 빠지는 줄이 없다 (앞당김 %s)', (leads) => {
+    start()
+    teamView()
+    for (const heard of [2, 3, 4, 5, 6, 7]) {
+      engine().emit(position(heard))
+      wait(300)
+      if (leads && heard < 7) engine().emit(lead(heard)) // 7 다음은 음향이라 앞당기지 않음
+      wait(700)
+      key('Space')
+    }
+    expect(sent()).toEqual([2, 3, 4, 5, 6, 7])
+  })
+
+  it('안 보낸 줄에 붙들리지 않는다: 들은 줄이 넘어가면 새 줄로 바뀌고, 앞당긴 줄을 먼저 보냈으면 지난 줄로 돌아오지 않는다', () => {
+    start()
+    teamView()
+    engine().emit(position(3), lead(3))
+    engine().emit(position(4), lead(4)) // 3 은 일부러 안 보냄
+    expect(slot()).toBe('#4')
+    fireEvent.click(document.querySelector('.send-button')!)
+    key('ArrowDown') // 앞당긴 5 를 먼저 보냄
+    expect([slot(), sent()]).toEqual(['#5', [4, 5]])
+    engine().emit(position(5), lead(5))
+    expect(slot()).toBe('#6')
+  })
+
+  it('들은 줄이 안 나갔다는 답이 오면 송출 칸이 그 줄로 돌아온다', () => {
+    start()
+    teamView()
+    engine().emit({ type: 'link.ping', t: 1 }, position(3), lead(3))
+    key('Space')
+    expect(slot()).toBe('#4')
+    engine().emit({ type: 'send.ack', n: engine().sentOf('cue.send')[0].n!, sent: false, why: 'late' })
+    expect(slot()).toBe('#3')
+  })
+
+  it('가사는 묶음을 보냈으면 그 묶음 안의 줄을 다시 권하지 않고, 묶음이 끝나면 다음 줄을 권한다', () => {
+    start()
+    teamView()
+    engine().emit(position(10), lead(10))
+    key('Space')
+    engine().emit(position(11), lead(11))
+    expect([slot(), sent()]).toEqual(['#12', [9]])
+  })
+
+  it('팝업에서 크게 건너뛴 뒤 앞당긴 줄이 떠 있으면 버튼에 보낼 줄 번호를 적는다', () => {
+    start()
+    press('자동')
+    engine().emit(position(6))
+    expect(text('.pp-resume')).toBe('지금 줄부터 이어가기')
+    engine().emit(lead(6))
+    press('#6부터 이어가기')
+    expect(sent()).toEqual([6])
   })
 })
 
@@ -173,7 +238,8 @@ function play(steps: Step[], leads: boolean) {
       if (m.type === 'session.start') log.push(`${Date.now() - T0} 이어 엶 #${m.resume_cue_id}`)
     }
     seen.set(ws, ws.sent.length)
-    log.push(`${Date.now() - T0} ${text('.pp-mode-note') || text('.pp-resume')}`)
+    // 앞당긴 줄이 떠 있으면 버튼에 '지금 줄' 대신 들은 줄의 번호가 적힌다 (보내는 줄은 같음)
+    log.push(`${Date.now() - T0} ${text('.pp-mode-note') || text('.pp-resume').replace(`#${heard?.id}`, '지금 줄')}`)
   }
   steps.forEach((step, i) => {
     if (step === 'lead') {

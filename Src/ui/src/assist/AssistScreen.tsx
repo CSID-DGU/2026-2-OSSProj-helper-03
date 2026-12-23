@@ -146,21 +146,31 @@ export function AssistScreen(props: Props) {
       ? deviation.return_cue_id
       : null
 
-  // 송출 칸: 추천 큐 (복귀 직후면 복귀 큐). 송출은 오퍼레이터가 확인하고 누른다
-  const suggestId = returnId ?? position?.cue_id ?? null
+  // 마지막으로 송출한 줄의 자리 (가사면 묶음 첫 줄 ~ 끝 줄)
+  const indexById = useMemo(() => new Map(cues.map((c, i) => [c.id, i])), [cues])
+  const sentBlock = useMemo(() => (sentCueId !== null ? songBlock(cues, sentCueId) : []), [cues, sentCueId])
+  const firstIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[0].id) ?? -1) : -1
+  const lastIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[sentBlock.length - 1].id) ?? -1) : -1
+
+  // 송출 칸: 추천 큐 (복귀 직후면 복귀 큐). 송출은 오퍼레이터가 확인하고 누른다.
+  // 엔진이 다음 줄을 앞당겼어도 들은 줄을 보낼 때까지는 들은 줄을 둔다: 들은 줄이 뜨고 1초도 안 돼 앞당긴 줄이 칸을 차지해서, Space 가 들은
+  // 줄을 건너뛰었음 (QA 12/24, 8줄 가운데 2줄). 마지막으로 나간 줄이 들은 줄 ~ 앞당긴 줄이면 보낸 것으로 본다. 들은 줄이 넘어가면 새 줄로 바뀐다
+  const waiting =
+    position !== null && heard?.ahead && !(lastIndex >= (indexById.get(heard.cueId) ?? -1) && firstIndex <= (indexById.get(position.cue_id) ?? -1))
+  const suggestId = returnId ?? (waiting ? heardId : position?.cue_id) ?? null
   // 곧 나올 짧은 줄: 1초도 안 되는 짧은 대사는 추적이 건너뛰기 쉬워서 송출 칸에 미리 보여 주고 줄마다 따로 송출한다
   const suggestFollowers = useMemo(() => shortFollowers(cues, suggestId), [cues, suggestId])
   // 지나간 줄: 추적이 지금 줄로 오면서 화면에 안 띄운 줄 (엔진이 말한 것으로 본 줄). 송출 칸에 참고로만 보여 준다
   // (이미 말한 줄이라 관객 화면에는 보내지 않음). 복귀 큐를 추천할 때는 쓰지 않고, 이미 송출한 줄은 뺀다
   const suggestPassed = useMemo(
     () =>
-      suggestId !== null && suggestId === position?.cue_id
+      suggestId !== null && (suggestId === position?.cue_id || suggestId === heardId)
         ? passedIds
             .filter((id) => !isOut(delivery.get(id)))
             .slice(-PASSED_MAX_SHOWN)
             .flatMap((id) => cueById.get(id) ?? [])
         : [],
-    [suggestId, position?.cue_id, passedIds, delivery, cueById],
+    [suggestId, position?.cue_id, heardId, passedIds, delivery, cueById],
   )
   // 송출: 추천 큐, 곧 나올 짧은 줄, 다음 상황 자막 모두 누른 줄 하나만 보낸다.
   // 노래 가사는 3 ~ 4줄 묶음으로: 묶음 첫 줄 번호를 보내고 관객 화면에 묶음 전체를 띄운다. 묶음 줄은 모두 송출한 것으로.
@@ -178,10 +188,6 @@ export function AssistScreen(props: Props) {
 
   // ↓ ↑ 손 송출: 마지막으로 송출한 대본 큐의 다음 줄 / 앞 줄 (대본 목록 순서, 상황 설명 줄 포함).
   // 가사 묶음을 보냈으면 묶음 끝 다음 줄 / 묶음 앞 줄 (노래는 ↓ 한 번에 다음 묶음). 자동 넘기기도 묶음 안에서는 다시 안 보냄
-  const indexById = useMemo(() => new Map(cues.map((c, i) => [c.id, i])), [cues])
-  const sentBlock = useMemo(() => (sentCueId !== null ? songBlock(cues, sentCueId) : []), [cues, sentCueId])
-  const firstIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[0].id) ?? -1) : -1
-  const lastIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[sentBlock.length - 1].id) ?? -1) : -1
   /** 나갔든 못 나갔든 마지막으로 보낸 줄. 자동 넘기기의 '큰 이동'만 여기서부터 잰다: 나간 줄부터 재면 못 나간 줄만큼 일찍 멈췄음 (QA 12/24) */
   const triedIndex = indexById.get(cueSends.at(-1)?.ids.at(-1) ?? NaN) ?? -1
   const nextLine = cues[lastIndex + 1]

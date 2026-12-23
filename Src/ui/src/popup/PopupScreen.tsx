@@ -99,6 +99,8 @@ export function PopupScreen(props: Props) {
   const current = position ? cueById.get(position.cue_id) : undefined
   /** 엔진이 앞당겨 띄운 줄인지: 배우가 곧 말할 것으로 본 줄이고 아직 들리지 않았다 */
   const ahead = position !== null && heardLine(position).ahead
+  /** 앞당긴 줄이 떠 있으면 '지금 줄'이 그 줄로 읽히므로, 보낼 줄(들은 줄)을 번호로 적는다 (QA 12/24) */
+  const nowLine = ahead ? `#${heardLine(position).cueId}` : '지금 줄'
   // 방금 대본으로 돌아옴 (약한 알림은 빼고, 지금 줄이 돌아온 줄일 때만)
   const returned =
     deviation !== null &&
@@ -204,7 +206,7 @@ export function PopupScreen(props: Props) {
                     : '마지막으로 보낸 줄에서 멀어서 멈췄어요. 위치가 맞으면 누르세요. 지금 줄을 보내고 자동으로 이어 갑니다'
               }
             >
-              {autoHold.unsure ? '안 나갔을 수 있어요 · 다시 보내기' : stopped ? '지금 줄 보내기' : '지금 줄부터 이어가기'}
+              {autoHold.unsure ? '안 나갔을 수 있어요 · 다시 보내기' : stopped ? `${nowLine} 보내기` : `${nowLine}부터 이어가기`}
             </button>
           ) : (
             <span className={`pp-mode-note${autoHold ? ' hold' : ''}`}>
