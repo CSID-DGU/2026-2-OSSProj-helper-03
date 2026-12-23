@@ -101,6 +101,34 @@ def test_too_big_cue_file_is_refused_with_a_reason(monkeypatch):
         assert receive_until(ws, lambda g: any(m["type"] == "input.status" for m in g))
 
 
+def test_cue_file_is_a_name_not_a_path(monkeypatch, tmp_path):
+    """cue_file 로는 데이터 폴더 안의 파일만, 이름으로만 연다. 다른 파일의 내용이 오류 글로 나가지 않음."""
+    data, secret = tmp_path / "data", tmp_path / "secret.txt"
+    (data / "1막").mkdir(parents=True)
+    (data / "1막" / "내 대본[1].csv").write_text(SAMPLE_CSV.read_text(encoding="utf-8"), encoding="utf-8")
+    (data / "폴더.csv").mkdir()
+    secret.write_text("TOKEN=first-line", encoding="utf-8")
+    monkeypatch.setenv("HELPER_DATA_DIR", str(data))
+    assert srv.find_cue_file("내 대본[1].csv").parent.name == "1막"                # 아래 폴더까지 이름으로 찾음
+    for name in (str(secret), secret.as_posix(), "../secret.txt", "..\\secret.txt", "C:secret.txt", "//pc/share/a.csv",
+                 "\\\\pc\\share\\a.csv", "1막/내 대본[1].csv", "..", ".", "", None, 5):
+        with pytest.raises(ValueError, match="파일 이름만"):
+            srv.find_cue_file(name)
+    for name in ("*", "*.csv", "내 대본?1?.csv", "폴더.csv", "secret.txt"):          # 별표는 글자 그대로, 폴더는 파일이 아님
+        with pytest.raises(FileNotFoundError):
+            srv.find_cue_file(name)
+
+
+@pytest.mark.parametrize("mode", ["browser", "text"])
+def test_internet_server_needs_the_cue_file_contents(monkeypatch, mode):
+    """녹음 재생을 막은 서버(배포본)는 화면이 큐 파일 내용을 안 보내면 폴더를 뒤지지 않고 바로 거절."""
+    monkeypatch.setenv("HELPER_INPUTS", "browser,text")
+    monkeypatch.setattr(srv, "find_cue_file", lambda name: pytest.fail("서버 폴더에서 큐를 찾음"))
+    with pytest.raises(ValueError, match="내용이 없습니다"):
+        srv.read_cues({"cue_file": "sample_cues.csv"}, mode)
+    assert srv.read_cues({"cue_file": "a.csv", "cue_csv": SAMPLE_CSV.read_text(encoding="utf-8")}, mode)[0]
+
+
 def test_inputs_limited(monkeypatch):
     monkeypatch.setenv("HELPER_INPUTS", "browser,text")
     with TestClient(srv.app) as client:

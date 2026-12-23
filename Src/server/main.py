@@ -7,7 +7,8 @@
 - session.start {show_id, cue_file, cue_csv?, input?} : 큐를 읽고 시작.
       input = file(녹음 파일 재생) / mic(마이크) / text(대사 입력 테스트) / browser(브라우저가 보낸 소리).
       없으면 .env 의 HELPER_INPUT. 큐는 cue_csv(화면이 보낸 큐 파일 내용, CSV 또는 자막 JSON)가 있으면 그것을, 없으면
-      cue_file 이름을 HELPER_DATA_DIR 에서 찾는다 (녹음 재생은 큐 파일 옆 녹음을 틀어야 해서 항상 폴더에서)
+      cue_file 이름(경로 없이)을 HELPER_DATA_DIR 에서 찾는다 (녹음 재생은 큐 파일 옆 녹음을 틀어야 해서 항상 폴더에서).
+      녹음 재생을 막은 서버(HELPER_INPUTS 에 file 이 없음)는 폴더에서 찾지 않으므로 cue_csv 가 꼭 있어야 함
       resume = true, resume_cue_id = 마지막 위치: 연결이 끊겼다 다시 붙은 화면이 같은 회차를 이어서 연다.
       배포본(Cloud Run --timeout 3600)은 WebSocket 을 1시간에 끊고, 끊기면 서버는 회차를 닫으므로 1시간 넘는 공연에 필요.
       추적은 그 큐에서 다시 시작하고, 관객 화면은 비우지 않는다. 녹음 재생(file)은 녹음이 처음부터 다시 돌아서 안 됨
@@ -53,6 +54,7 @@ GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면
 - HELPER_LOG_DIR=off               : 회차 기록을 남기지 않음
 """
 import asyncio
+import glob
 import hmac
 import itertools
 import json
@@ -60,7 +62,7 @@ import logging
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -132,13 +134,13 @@ def get_engine(name: str) -> STTEngine:
 
 
 def find_cue_file(name: str) -> Path:
-    """화면은 파일 이름만 보낸다 → 데이터 폴더 · 샘플 폴더에서 같은 이름을 찾는다."""
-    p = Path(name)
-    if p.is_absolute() and p.exists():
-        return p
+    """화면은 파일 이름만 보낸다 → 데이터 폴더 · 샘플 폴더에서 같은 이름을 찾는다. 경로가 든 이름은 받지 않는다.
+    예전에는 경로도 받아서 데이터 폴더 밖의 파일이 열렸음 (12/23)."""
+    if not isinstance(name, str) or name in ("", ".", "..") or name != PureWindowsPath(name).name:   # / 와 \ 와 C: 를 모두 가름
+        raise ValueError("큐 파일은 경로 없이 파일 이름만 보내야 합니다")
     roots = [r for r in (env_path("HELPER_DATA_DIR"), SRC / "ui" / "mock") if r and r.exists()]
     for root in roots:
-        hit = next(iter(sorted(root.rglob(p.name))), None)
+        hit = next((p for p in sorted(root.rglob(glob.escape(name))) if p.is_file()), None)   # 이름의 * 는 글자 그대로
         if hit:
             return hit
     raise FileNotFoundError(f"큐 파일 '{name}' 를 찾을 수 없음 (HELPER_DATA_DIR={env('HELPER_DATA_DIR')})")
@@ -172,6 +174,8 @@ def read_cues(msg: dict, mode: str):
         if len(text) > CUE_CSV_MAX:
             raise ValueError(f"큐 파일이 너무 큽니다 ({CUE_CSV_MAX // 10_000}만 글자까지)")
         return parse_cues(text), None, str(msg.get("cue_file") or "화면에서 보낸 큐")
+    if "file" not in allowed_inputs():   # 인터넷 서버: 큐 파일을 두지 않으므로 폴더에서 찾지 않는다
+        raise ValueError("큐 파일 내용이 없습니다. 시작 화면에서 대본 파일을 다시 골라 주세요")
     path = find_cue_file(msg.get("cue_file", ""))
     return load_cues(path), path, path.name
 
