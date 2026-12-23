@@ -423,6 +423,14 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
       abandon(ws)
       connect()
     }, QUIET_CHECK_MS)
+    // 같은 탭에서 다른 주소로 가면 크롬이 떠난 페이지를 연결째 재워 두어 회차가 계속 살아 있고, 다시 연 화면이 '다른 사람이 쓰고
+    // 있습니다'로 막혔다 (12/24, 60초 넘게). 떠날 때 연결을 닫아 자리를 비운다. 뒤로 와서 페이지가 깨어나면 끊긴 때처럼 다시 붙어 이어 연다
+    const leave = () => {
+      if (!socketRef.current) return
+      abandon(socketRef.current)
+      retry()
+    }
+    window.addEventListener('pagehide', leave)
     reconnectRef.current = () => {
       if (disposed || socketRef.current) return
       clearTimeout(retryTimer)
@@ -430,6 +438,7 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
     }
     return () => {
       disposed = true
+      window.removeEventListener('pagehide', leave)
       clearTimeout(retryTimer)
       clearTimeout(connectTimer)
       clearInterval(quietTimer)

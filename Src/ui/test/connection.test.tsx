@@ -69,6 +69,41 @@ describe('같은 화면이 회차를 넘겨받기', () => {
   })
 })
 
+describe('회차 중에 같은 탭에서 다른 주소로 감', () => {
+  const leave = () => act(() => void window.dispatchEvent(new Event('pagehide')))
+
+  it('떠날 때 연결을 닫아 자리를 비우고, 뒤로 오면 다시 붙어 한 번만 이어 연다', () => {
+    engine().emit(position(4))
+    leave()
+    expect(engine().readyState).toBe(FakeSocket.CLOSED)
+    wait(1000) // 재워 둔 페이지가 깨어남
+    expect(FakeSocket.all).toHaveLength(2)
+    engine().open()
+    wait(20_000)
+    expect(starts()).toMatchObject([{ resume: true, resume_cue_id: 4 }])
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('탭을 숨기거나 최소화하는 것, 같이 보기 창을 닫는 것으로는 닫지 않는다', () => {
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    const popout = frame.contentWindow!
+    popout.close = () => {}
+    vi.spyOn(window, 'open').mockReturnValue(popout)
+    press('같이 보기')
+    act(() => void popout.dispatchEvent(new Event('pagehide')))
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    expect([engine().readyState, FakeSocket.all.length]).toEqual([FakeSocket.OPEN, 1])
+    frame.remove()
+  })
+
+  it('다른 창에 회차를 넘겨준 뒤(4409)에는 떠났다 와도 다시 붙지 않는다', () => {
+    engine().drop(4409)
+    leave()
+    wait(120_000)
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+})
+
 describe('이어 열기가 동시 회차로 거절되면', () => {
   const banner = () => screen.queryByText(/회차를 다시 잇는 중/, { selector: '.pp-banner' })
 
