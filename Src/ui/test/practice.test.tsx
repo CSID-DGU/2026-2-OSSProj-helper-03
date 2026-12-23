@@ -222,4 +222,65 @@ describe('무엇을 눌러도 안내와 화면이 맞는다', () => {
     expect(coach().textContent).toContain('보낼 말을 누르고')
     expect(pieces()).toHaveLength(2)
   })
+
+  it("복귀를 보는 단계는 오래 봐도 '복귀'가 그대로다", () => {
+    toSend()
+    press(/^전부 송출/)
+    act(() => vi.advanceTimersByTime(60_000))
+    expect(coach().textContent).toContain("'복귀'와 번호가 보여요")
+    expect(screen.getByRole('region', { name: '지금 대사' }).textContent).toMatch(/^복귀#105/)
+  })
+
+  // 많이 눌러 보므로 화면을 글자로 바로 찾는다 (역할로 찾으면 열 배쯤 느림)
+  const all = () => [...document.querySelectorAll('button')]
+  const has = (name: string) => all().some((b) => b.textContent === name)
+  const tap = (name: string) => fireEvent.click(all().find((b) => b.textContent === name)!)
+  const heardShown = () => document.querySelector('[aria-label="들린 말 후보"]') !== null
+  const guide = () => document.querySelector('[aria-label="연습 안내"]')?.textContent ?? ''
+  const nowLine = () => document.querySelector('[aria-label="지금 대사"]')?.textContent ?? ''
+  const finished = () => guide().startsWith('연습 6 / 6')
+
+  /** 안내가 말하는 것이 지금 화면에 있는지 */
+  const matches = () => {
+    const text = guide()
+    if (text.includes('보낼 말을 누르고')) return heardShown()
+    if (text.includes('지우기를 누르세요')) return heardShown() && has('지우기')
+    if (text.includes('들린 말이 안 보여요')) return !heardShown() && has('음성인식 다시 켜기')
+    if (text.includes("'복귀'")) return nowLine().startsWith('복귀#')
+    if (text.includes('음성인식 다시 켜기를')) return has('음성인식 다시 켜기')
+    if (text.includes('음성인식 멈추기를')) return has('음성인식 멈추기')
+    return text.includes('시작 화면으로') || text.includes('다음 대사가 나와요')
+  }
+
+  /** 안내가 시키는 것을 한 번 한다 */
+  const obey = () => {
+    const text = guide()
+    if (text.includes('음성인식 다시 켜기를')) tap('음성인식 다시 켜기')
+    else if (text.includes('음성인식 멈추기를')) tap('음성인식 멈추기')
+    else if (text.includes('지우기를 누르세요')) tap('지우기')
+    else if (text.includes('보낼 말을 누르고')) fireEvent.doubleClick(document.querySelector('.pp-piece')!)
+    else tap('다음')
+  }
+
+  it('아무거나 스무 번씩 눌러도 안내와 화면이 어긋나지 않고, 거기서 안내대로 하면 끝난다', () => {
+    let seed = 1216
+    const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n // 늘 같은 순서로 누르게
+    for (let walk = 0; walk < 25; walk++) {
+      const did: string[] = []
+      for (let i = 0; i < 20 && !finished(); i++) {
+        const buttons = all().filter((b) => !b.disabled && b.textContent !== '그만하기')
+        const b = buttons[pick(buttons.length)]
+        did.push(`${guide().slice(0, 8)} ${b.textContent}`)
+        fireEvent.click(b)
+        if (pick(4) === 0) act(() => vi.advanceTimersByTime(12_000)) // 가끔은 한참 읽음
+        const field = document.querySelector<HTMLElement>('.pp-adlib-text')
+        if (field && pick(3) === 0) act(() => field.focus())
+        expect(matches(), `${did.join(' → ')}\n안내: ${guide()}`).toBe(true)
+      }
+      for (let i = 0; i < 8 && !finished(); i++) obey()
+      expect(finished(), `막힘: ${did.join(' → ')}`).toBe(true)
+      tap('시작 화면으로')
+      tap('1분 연습 다시 하기')
+    }
+  })
 })

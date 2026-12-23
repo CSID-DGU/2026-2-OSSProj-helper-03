@@ -54,7 +54,8 @@ export function PracticeScreen({ onDone }: { onDone: () => void }) {
         heard || returned
           ? { type: 'deviation.alert', deviation_type: 'adlib', since: at, return_cue_id: returned ? cueId : null }
           : null,
-      deviationAt: heard || returned ? at : null,
+      // 실제 회차의 '복귀' 강조는 10초 뒤 꺼지지만, 연습은 안내를 읽는 동안 그대로 둔다 (Infinity = 아직 10초가 안 지남)
+      deviationAt: returned ? Infinity : heard ? at : null,
       deviationLog: [],
       recognitionLog: heard ? [{ at: at + 1, heardAt: at + 1, cueId, confidence: 0, transcript: heard }] : [],
       input: null,
