@@ -78,34 +78,51 @@ def parse_cues(source: str) -> list[Cue]:
     """CSV 또는 자막 파일(JSON) 문자열 → Cue 목록 (order 순). 형식이 틀리면 ValueError (줄 번호 포함)."""
     if source.lstrip("﻿ \t\r\n").startswith("{"):
         return parse_subtitle_json(source)
-    rows = list(csv.DictReader(io.StringIO(source.lstrip("﻿"))))
+    # 빈 줄(엑셀이 남긴 ",,,,", 띄어쓰기만 있는 줄)은 건너뛴다. 줄 번호는 화면(cues.ts)과 같게 남은 줄로 셈
+    rows = [r for r in csv.reader(io.StringIO(source.lstrip("﻿"), newline=None)) if any(cell.strip() for cell in r)]
     if not rows:
         raise ValueError("빈 파일입니다.")
-    cols = set(rows[0].keys())
+    header, body = [name.strip() for name in rows[0]], rows[1:]
+    cols = set(header)
     if {"id", "order", "type", "text"} <= cols:
         id_col, order_col, text_col = "id", "order", "text"
     elif {"cue_id", "type", "text_ko"} <= cols:
         id_col, order_col, text_col = "cue_id", None, "text_ko"
     else:
         raise ValueError(f"알 수 없는 열 구성: {sorted(cols)}")
+    if not body:
+        raise ValueError("대본 줄이 없습니다. 제목 줄 아래에 대사를 넣어 주세요")
 
-    cues = []
-    for i, r in enumerate(rows):
-        line = i + 2
+    cues, seen = [], set()
+    for i, cells in enumerate(body):
+        line, r = i + 2, {name: cell.strip() for name, cell in zip(header, cells)}
         try:
-            cid = int(r[id_col])
-            order = int(r[order_col]) if order_col else i + 1
-        except (TypeError, ValueError):
+            cid = whole(r.get(id_col, ""))
+            order = whole(r.get(order_col) or "0") if order_col else i + 1   # 순서 칸이 비면 화면처럼 0
+        except ValueError:
             raise ValueError(f"{line}번째 줄: 큐 번호가 숫자가 아닙니다.") from None
-        ctype = TYPE_ALIASES.get((r.get("type") or "").strip())
+        if cid in seen:            # 번호로 줄을 찾으므로 겹치면 송출 · 위치 맞추기가 다른 줄로 감
+            raise ValueError(f"{line}번째 줄: 앞에서 이미 나온 id({cid})입니다.")
+        seen.add(cid)
+        ctype = TYPE_ALIASES.get(r.get("type", ""))
         if ctype is None:
-            raise ValueError(f'{line}번째 줄: 알 수 없는 유형 "{r.get("type")}"')
-        text = (r.get(text_col) or "").strip()
+            raise ValueError(f'{line}번째 줄: 알 수 없는 유형 "{r.get("type", "")}"')
+        text = r.get(text_col, "")
         ctype = tracked_type(ctype, text)
-        act, scene = (r.get("act") or "").strip(), (r.get("scene") or "").strip()
-        cues.append(Cue(cid, order, ctype, (r.get("speaker") or "").strip(), text, to_jamo(spoken_text(text)),
+        act, scene = r.get("act", ""), r.get("scene", "")
+        cues.append(Cue(cid, order, ctype, r.get("speaker", ""), text, to_jamo(spoken_text(text)),
                         f"{act}-{scene}" if act or scene else ""))
     return sorted(cues, key=lambda c: c.order)
+
+
+def whole(cell: str) -> int:
+    """번호 칸 → 정수. 엑셀이 "1.0" 으로 적은 것도 받는다. 숫자가 아니거나 1.5 면 ValueError."""
+    try:
+        return int(cell)
+    except ValueError:
+        if not float(cell).is_integer():
+            raise
+        return int(float(cell))
 
 
 def parse_subtitle_json(source: str, lang: str = "kor") -> list[Cue]:
@@ -130,6 +147,8 @@ def parse_subtitle_json(source: str, lang: str = "kor") -> list[Cue]:
     for i, item in enumerate(contents):
         n = i + 1
         idx = item.get("idx") if isinstance(item, dict) else None
+        if isinstance(idx, float) and idx.is_integer():     # 1.0
+            idx = int(idx)
         if isinstance(idx, bool) or not isinstance(idx, int):
             raise ValueError(f"{n}번째 자막: idx가 숫자가 아닙니다.")
         if idx in seen:

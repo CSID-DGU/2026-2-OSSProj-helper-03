@@ -115,3 +115,36 @@ def test_markup_in_csv_and_plain_text_unchanged():
     cues = parse_cues(src)
     assert cues[0].jamo == to_jamo("세 시에 만나") and [c.type for c in cues] == ["dialogue", "notice", "dialogue"]
     assert cues[2].spoken == "그냥 대사" and cues[2].jamo == to_jamo("그냥 대사")
+
+
+HEAD, ROWS = "id,order,type,speaker,text\n", "1,1,dialogue,가,안녕하세요\n2,2,dialogue,나,반갑습니다\n"
+
+
+@pytest.mark.parametrize("source", [
+    HEAD + ROWS + ",,,,\n,,,,\n",                                      # 엑셀이 남긴 빈 줄
+    ",,,,\n" + HEAD + "  \n" + ROWS + " \n",                           # 띄어쓰기만 있는 줄, 제목 앞의 빈 줄
+    "id, order, type, speaker, text\n" + ROWS,                          # 제목 줄에 띄어쓰기
+    HEAD + ROWS.replace("1,1,", "1.0,1.0,").replace("2,2,", " 2 ,2.0,"),
+    HEAD + ROWS.replace("1,1,", "1,,").replace("2,2,", "2,,"),            # 순서 칸이 빔: 파일 순서
+    (HEAD + ROWS).replace("\n", "\r"), (HEAD + ROWS).replace("\n", "\r\n"),
+    HEAD + ROWS.replace("안녕하세요", "안녕하세요,,"),                      # 제목보다 칸이 많은 줄
+    '{"contents": [{"idx": 1.0, "subtitles": [{"lang": "kor", "text": "안녕하세요"}]}, '
+    '{"idx": 2.0, "subtitles": [{"lang": "kor", "text": "반갑습니다"}]}]}',
+])
+def test_files_the_screen_opens_also_open_here(source):
+    """화면(cues.ts)이 여는 파일은 엔진도 연다. 다르면 '2줄'로 보인 뒤 시작을 눌러야 오류가 났음."""
+    assert [(c.id, c.type, c.text) for c in parse_cues(source)] == [(1, "dialogue", "안녕하세요"), (2, "dialogue", "반갑습니다")]
+
+
+@pytest.mark.parametrize("source, message", [
+    (HEAD + ROWS + "1,3,dialogue,가,또\n", r"4번째 줄: 앞에서 이미 나온 id\(1\)"),
+    (HEAD + ROWS + ",,,,\n1.0,3,dialogue,가,또\n", r"4번째 줄: 앞에서 이미 나온 id\(1\)"),   # 줄 번호는 빈 줄을 뺀 것 (화면과 같음)
+    (HEAD + ROWS + ",3,dialogue,가,번호 없음\n", "4번째 줄: 큐 번호"),
+    (HEAD + "1.5,1,dialogue,가,나\n", "2번째 줄: 큐 번호"),
+    (HEAD + "nan,1,dialogue,가,나\n", "2번째 줄: 큐 번호"),
+    (HEAD + "1,inf,dialogue,가,나\n", "2번째 줄: 큐 번호"),
+    (HEAD, "대본 줄이 없습니다"), ("", "빈 파일"), (" \n,,\n", "빈 파일"),
+])
+def test_csv_errors(source, message):
+    with pytest.raises(ValueError, match=message):
+        parse_cues(source)
