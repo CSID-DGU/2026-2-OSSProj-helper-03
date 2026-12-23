@@ -96,6 +96,12 @@ describe('안내대로', () => {
     nothingLeaked(false)
   })
 
+  it("안내와 '음성인식 멈추기' 버튼을 같이 위에 붙여 둔다 (내려도 안내가 버튼을 덮지 않게)", () => {
+    const top = coach().parentElement!
+    expect(top.className).toBe('pp-practice-top')
+    expect(top.contains(button('음성인식 멈추기'))).toBe(true)
+  })
+
   it('보낸 애드리브에 메모를 써도 기록에 남기지 않는다', () => {
     toSend()
     press(/^전부 송출/)

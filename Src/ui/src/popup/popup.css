@@ -122,11 +122,21 @@
   background: var(--pp-blue-soft);
 }
 
-/* 1분 연습 안내 (PracticeScreen). 아래로 내려도 보이게 위에 붙여 둔다 */
-.pp-coach {
+/* 1분 연습 안내 (PracticeScreen)와 그 아래 음성인식 버튼. 아래로 내려도 둘 다 보이게 같이 위에 붙여 둔다
+   (안내만 붙였더니 작은 창에서 내렸을 때 '음성인식 멈추기'를 덮었음) */
+.pp-practice-top {
   position: sticky;
-  top: 8px;
+  top: 0;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: -8px;
+  padding: 8px;
+  background: var(--pp-bg);
+}
+
+.pp-coach {
   display: flex;
   flex-direction: column;
   gap: 6px;
