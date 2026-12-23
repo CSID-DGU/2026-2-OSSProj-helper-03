@@ -7,6 +7,7 @@ import {
   type DeviationType,
   type EngineError,
   type InputStatus,
+  type LinkPing,
   type PositionUpdate,
   type ServerMessage,
 } from './protocol'
@@ -139,7 +140,7 @@ const initialState: EngineState = {
 
 type Action =
   | { kind: 'connection'; connection: Connection }
-  | { kind: 'message'; msg: ServerMessage; at: number }
+  | { kind: 'message'; msg: Exclude<ServerMessage, LinkPing>; at: number }
   | { kind: 'reset' }
   | { kind: 'resumed'; at: number }
 
@@ -236,6 +237,15 @@ function logDeviation(log: DeviationLogEntry[], msg: DeviationAlert, at: number)
 const RETRY_MIN_MS = 1000
 const RETRY_MAX_MS = 5000
 
+// 전달만 멈춘 연결 알아채기. 와이파이에서 패킷만 사라지면 연결은 열린 채라 onclose 가 45초쯤 뒤에야 온다. 그동안 '보냄'으로 보인
+// 송출이 사라지거나, 풀린 뒤 한꺼번에 나갔다 (QA 12/23). 엔진이 1초마다 보내는 link.ping 이 끊기면 화면이 먼저 버리고 새로 붙는다
+/** 이 시간 동안 아무것도 안 오면 멈춘 것으로 본다. 2 ~ 3초 끊김은 TCP 가 스스로 잇지만, 5초를 넘으면 다시 보내는 간격이
+ *  벌어져(4.8 → 9.6초) 새로 붙는 쪽이 빠르다. 신호 여섯 번을 잇달아 놓친 것이라 멀쩡한 연결에서는 안 생긴다 */
+const QUIET_MS = 6000
+const QUIET_CHECK_MS = 1000
+/** 다시 붙는 연결이 이 시간 안에 안 열리면 버리고 다시 시도한다 (멈춘 동안 새로 붙으려 하면 열리지도 닫히지도 않음) */
+const CONNECT_MS = 8000
+
 /** 엔진과 WebSocket으로 연결하고, 받은 메시지를 화면용 상태로 모은다. 끊기면 자동으로 다시 연결한다. */
 // attempt 가 바뀌면 주소가 같아도 새로 연결한다 (틀린 접속 코드로 '연결'을 다시 누른 때)
 export function useEngine(url: string = ENGINE_URL, attempt = 0) {
@@ -247,36 +257,83 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
     let retryMs = RETRY_MIN_MS
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     let disposed = false
+    let connectTimer: ReturnType<typeof setTimeout> | undefined
+    /** 이 엔진이 link.ping 을 보낼 줄 아는지. 모르면 예전처럼 브라우저가 끊겼다고 할 때까지 기다린다 */
+    let pings = false
+    /** 지금 연결에서 마지막으로 무엇이든 받은 때 (performance.now). 이 연결에 link.ping 이 온 적이 없으면 null */
+    let heardAt: number | null = null
+    /** 조용한 것을 한 번 봤음. 화면이 멈췄다 깨어나면 쌓인 메시지보다 이 확인이 먼저 돌 수 있어 한 번 더 보고 버린다 */
+    let suspect = false
+
+    const retry = () => {
+      dispatch({ kind: 'connection', connection: 'closed' })
+      retryTimer = setTimeout(connect, retryMs)
+      retryMs = Math.min(retryMs * 2, RETRY_MAX_MS)
+    }
+    /** 이 연결을 더 보지 않는다. 늦게 온 메시지 · 닫힘이 새 연결의 상태를 바꾸지 않게 손을 다 뗀다 */
+    const abandon = (ws: WebSocket) => {
+      ws.onopen = ws.onmessage = ws.onclose = null
+      ws.close()
+      clearTimeout(connectTimer)
+      if (socketRef.current === ws) socketRef.current = null
+      heardAt = null
+      suspect = false
+    }
 
     const connect = () => {
       dispatch({ kind: 'connection', connection: 'connecting' })
       const ws = new WebSocket(url)
       socketRef.current = ws
+      heardAt = null
+      if (pings) {
+        connectTimer = setTimeout(() => {
+          abandon(ws)
+          retry()
+        }, CONNECT_MS)
+      }
 
       ws.onopen = () => {
+        clearTimeout(connectTimer)
         retryMs = RETRY_MIN_MS
+        ws.send(JSON.stringify({ type: 'link.hello' } satisfies ClientMessage))
         dispatch({ kind: 'connection', connection: 'open' })
       }
       ws.onmessage = (event) => {
         const msg = parseServerMessage(String(event.data))
-        if (msg) dispatch({ kind: 'message', msg, at: Date.now() })
+        suspect = false
+        if (heardAt !== null) heardAt = performance.now()
+        if (msg?.type === 'link.ping') {
+          pings = true
+          heardAt = performance.now()
+        } else if (msg) dispatch({ kind: 'message', msg, at: Date.now() })
         else console.warn('[engine] 알 수 없는 메시지', event.data)
       }
       ws.binaryType = 'arraybuffer'
       ws.onclose = (event) => {
+        clearTimeout(connectTimer)
         if (socketRef.current === ws) socketRef.current = null
+        heardAt = null
         if (disposed) return
         if (event.code === CLOSE_DENIED || event.code === CLOSE_TAKEN) {
           dispatch({ kind: 'connection', connection: event.code === CLOSE_DENIED ? 'denied' : 'taken' })
           return
         }
-        dispatch({ kind: 'connection', connection: 'closed' })
-        retryTimer = setTimeout(connect, retryMs)
-        retryMs = Math.min(retryMs * 2, RETRY_MAX_MS)
+        retry()
       }
     }
 
     connect()
+    const quietTimer = setInterval(() => {
+      const ws = socketRef.current
+      if (!ws || heardAt === null || performance.now() - heardAt < QUIET_MS) return
+      if (!suspect) {
+        suspect = true
+        return
+      }
+      console.warn('[engine] 연결은 열려 있는데 신호가 끊겨 새로 붙음')
+      abandon(ws)
+      connect()
+    }, QUIET_CHECK_MS)
     reconnectRef.current = () => {
       if (disposed || socketRef.current) return
       clearTimeout(retryTimer)
@@ -285,6 +342,8 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
     return () => {
       disposed = true
       clearTimeout(retryTimer)
+      clearTimeout(connectTimer)
+      clearInterval(quietTimer)
       socketRef.current?.close()
       socketRef.current = null
     }

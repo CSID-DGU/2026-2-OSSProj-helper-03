@@ -141,7 +141,16 @@ export interface ListenSet {
   on: boolean
 }
 
+/**
+ * (추가) 연결이 열리면 화면이 한 번 보낸다. 이것을 아는 엔진은 link.ping 을 1초마다 보낸다. 모르는 엔진(12/23 이전 배포)은
+ * 무시하므로 아무것도 안 오고, 화면은 예전 방식으로 동작한다. 예전 화면 · 평가 도구는 안 보내므로 엔진도 더 보내는 것이 없다
+ */
+export interface LinkHello {
+  type: 'link.hello'
+}
+
 export type ClientMessage =
+  | LinkHello
   | ListenSet
   | SessionStart
   | SessionEnd
@@ -228,7 +237,16 @@ export interface EngineError {
   busy?: boolean
 }
 
-export type ServerMessage = PositionUpdate | DeviationAlert | InputStatus | CueOnAir | EngineError
+/**
+ * (추가) 연결이 살아 있다는 신호. link.hello 를 보낸 화면에 회차가 없을 때도 1초마다 온다. 와이파이에서 패킷만 사라지면 연결은
+ * 열린 채 아무것도 안 오므로, 화면은 이것이 끊긴 것으로 멈춤을 알아챈다. t = 엔진이 켜진 뒤 흐른 시간(ms). 시각이 아니다
+ */
+export interface LinkPing {
+  type: 'link.ping'
+  t: number
+}
+
+export type ServerMessage = PositionUpdate | DeviationAlert | InputStatus | CueOnAir | EngineError | LinkPing
 
 const SERVER_TYPES = new Set<ServerMessage['type']>([
   'position.update',
@@ -236,6 +254,7 @@ const SERVER_TYPES = new Set<ServerMessage['type']>([
   'input.status',
   'cue.onair',
   'engine.error',
+  'link.ping',
 ])
 
 /** 받은 문자열을 ServerMessage로 해석. 모르는 형식이면 null */

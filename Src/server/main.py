@@ -3,6 +3,7 @@
 실행 (Src 폴더에서):  uvicorn server.main:app --port 8000
 
 화면 → 엔진
+- link.hello                        : 연결이 열리면 한 번. 이 화면에는 link.ping 을 1초마다 보낸다 (안 보낸 예전 화면 · 평가 도구에는 안 감)
 - session.start {show_id, cue_file, cue_csv?, input?} : 큐를 읽고 시작.
       input = file(녹음 파일 재생) / mic(마이크) / text(대사 입력 테스트) / browser(브라우저가 보낸 소리).
       없으면 .env 의 HELPER_INPUT. 큐는 cue_csv(화면이 보낸 큐 파일 내용, CSV 또는 자막 JSON)가 있으면 그것을, 없으면
@@ -35,6 +36,8 @@ GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면
 - settings.update {alert_threshold} : 지금은 기록만
 엔진 → 화면: position.update / deviation.alert / input.status / engine.error (회차를 못 엶 · 음성인식이 계속 실패 · 시간 제한)
       engine.error 의 busy = true: 동시 회차 수가 차서 못 엶. 화면은 이어 열기가 이것으로 거절되면 3초마다 다시 시도한다
+      link.ping {t} = 연결이 살아 있다는 신호 (회차가 없거나 여는 중이어도). 와이파이에서 패킷만 사라지면 연결은 열린 채 아무것도 안 가므로,
+      화면은 이것이 끊기면 그 연결을 버리고 새로 붙어 이어 연다. t = 엔진이 켜진 뒤 흐른 시간(ms)
 회차마다 인식 글자 · 추적 위치 · 알림을 HELPER_LOG_DIR(기본 Src/logs)에 JSONL 로 남긴다 (engine/session_log.py)
 
 인터넷에 올릴 때 (Src/DEPLOY.md)
@@ -82,6 +85,7 @@ _deadlines: dict[str, float] = {}            # client_id → 회차 마감 시�
 _on_air: object = None            # 관객 화면을 맡은 쪽: 마지막으로 회차를 연 화면의 client_id (없으면 그 연결). 회차를 끝내면 None
 _TAKEN = object()                 # 보내기 줄에 넣는 표시: 회차를 넘겨줬으니 이 연결을 닫는다
 CLOSE_TAKEN = 4409                # 같은 화면의 새 연결이 회차를 넘겨받아 예전 연결을 닫을 때의 닫기 코드
+PING_SEC = 1.0                    # link.hello 를 보낸 화면에 이 간격으로 link.ping
 CLIENT_ID_MAX = 100               # client_id 최대 글자 수 (넘으면 없는 것으로 봄)
 DEADLINE_KEEP_SEC = 24 * 3600     # 지난 마감도 이만큼은 기억한다 (늦게 온 이어 열기를 거절하려고). 그 뒤에는 지움
 
@@ -235,6 +239,11 @@ def limit_error(limit_sec: float) -> dict:
     return engine_error(f"한 회차는 {minutes(limit_sec)}까지 쓸 수 있어 멈췄습니다. 시작 화면에서 다시 시작하세요", "limit")
 
 
+def now_ms() -> int:
+    """엔진이 켜진 뒤 흐른 시간(ms). 화면 컴퓨터와 시계가 달라도 되게, 시각이 아니라 이 값을 주고받는다."""
+    return int(time.monotonic() * 1000)
+
+
 def client_id_of(msg: dict) -> str | None:
     """session.start 의 client_id. 없거나 글자가 아니거나 너무 길면 None (넘겨받기 · 마감 기억을 하지 않고 예전처럼 동작)."""
     cid = msg.get("client_id")
@@ -282,7 +291,14 @@ async def ws_endpoint(ws: WebSocket):
                 return
             await ws.send_text(json.dumps(msg, ensure_ascii=False))
 
+    async def pinger():
+        """연결이 살아 있다는 신호. 회차를 여는 동안이나 시작 화면처럼 엔진이 아무것도 안 보내는 때에도 보낸다."""
+        while True:
+            emit({"type": "link.ping", "t": now_ms()})
+            await asyncio.sleep(PING_SEC)
+
     send_task = asyncio.create_task(sender())
+    ping_task: asyncio.Task | None = None
     pipe: Pipeline | None = None
     show_id: str | None = None   # 관객 화면 메시지에 같이 보냄
     limit_task: asyncio.Task | None = None
@@ -353,7 +369,9 @@ async def ws_endpoint(ws: WebSocket):
                 log.warning("JSON 이 아닌 메시지 무시")
                 continue
             kind = msg.get("type")
-            if kind == "session.start":
+            if kind == "link.hello":
+                ping_task = ping_task or asyncio.create_task(pinger())
+            elif kind == "session.start":
                 stop_pipe()
                 cid = client_id_of(msg)
                 me = cid or me
@@ -501,3 +519,5 @@ async def ws_endpoint(ws: WebSocket):
         log.info("화면 연결 끊김")
         stop_pipe()
         send_task.cancel()
+        if ping_task:
+            ping_task.cancel()

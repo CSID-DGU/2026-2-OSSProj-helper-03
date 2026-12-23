@@ -492,3 +492,44 @@ def test_two_running_sessions_can_both_send(sample_cues, monkeypatch, clean_seat
                 ws.send_json({"type": "position.set", "cue_id": line.id})
                 wait_for(ws, "position.update")
                 assert srv.audience.current["kind"] == "line" and srv.audience.current["show_id"] == name
+
+
+# ── 멈춘 연결 알아채기: link.hello 를 보낸 화면에만 1초마다 link.ping ──
+
+def test_ping_only_after_hello(monkeypatch, clean_seats):
+    """link.hello 를 보낸 화면에는 회차가 없을 때(시작 화면)도 1초마다 link.ping 이 온다. t 는 엔진 시계(ms)로 늘어난다.
+    보내지 않은 쪽(예전 화면 · 평가 도구)에는 지금처럼 아무것도 더 안 온다."""
+    monkeypatch.setattr(srv, "PING_SEC", 0.1)
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as old, client.websocket_connect("/ws") as new:
+            new.send_json({"type": "link.hello"})
+            new.send_json({"type": "link.hello"})                    # 두 번 보내도 한 벌만
+            began = time.monotonic()
+            pings = [new.receive_json() for _ in range(6)]
+            assert all(m["type"] == "link.ping" and isinstance(m["t"], int) for m in pings)
+            assert [m["t"] for m in pings] == sorted({m["t"] for m in pings})
+            assert time.monotonic() - began > 0.4
+            old.send_json(start_text("a"))
+            assert {old.receive_json()["type"] for _ in range(3)} == {"input.status"}
+            old.send_json({"type": "session.end", "show_id": "a"})
+
+
+def test_ping_keeps_coming_while_a_session_is_being_opened(monkeypatch, clean_seats):
+    """회차를 여는 동안(음성인식 준비에 몇 초 걸릴 수 있음)에는 input.status 가 없다. 그때도 link.ping 은 온다
+    (화면이 멀쩡한 연결을 멈춘 것으로 보고 끊지 않게)."""
+    monkeypatch.setattr(srv, "PING_SEC", 0.05)
+    opened = srv.start_session
+
+    def slow(msg, emit):
+        time.sleep(0.5)
+        return opened(msg, emit)
+
+    monkeypatch.setattr(srv, "start_session", slow)
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "link.hello"})
+        ws.send_json(start_text("a"))
+        before = 0
+        while ws.receive_json()["type"] != "input.status":
+            before += 1
+        assert before >= 5
+        ws.send_json({"type": "session.end", "show_id": "a"})
