@@ -185,3 +185,41 @@ describe('안내와 다르게 눌러도 막히지 않는다', () => {
     nothingLeaked(false)
   })
 })
+
+describe('무엇을 눌러도 안내와 화면이 맞는다', () => {
+  it("보내 볼 단계에서 '지우기'를 누르면 같은 말을 다시 띄우고 알려 준다", () => {
+    toSend()
+    fireEvent.click(pieces()[0])
+    press('지우기')
+    expect(step()).toBe('연습 2 / 6')
+    expect(coach().textContent).toContain('다시 띄웠어요')
+    expect(pieces()).toHaveLength(2)
+    expect(pieces().map((p) => p.getAttribute('aria-pressed'))).toEqual(['false', 'false'])
+
+    press('지우기') // 몇 번을 지워도
+    press(/^전부 송출/)
+    expect(step()).toBe('연습 3 / 6')
+    press('다음')
+    press('지우기')
+    listenToEnd()
+  })
+
+  it('보낼 말을 고른 채 음성인식을 멈추면 들린 말도 같이 사라지고, 켜면 다시 뜬다', () => {
+    toSend()
+    fireEvent.click(pieces()[0])
+    press('음성인식 멈추기')
+    expect(coach().textContent).toContain('들린 말이 안 보여요')
+    expect(screen.queryByLabelText('들린 말 후보')).toBeNull()
+    press('음성인식 다시 켜기')
+    expect(pieces()).toHaveLength(2)
+  })
+
+  it("멈춘 동안 '직접 쓰기'를 열었어도 다시 켜면 들린 말이 뜬다", () => {
+    press('음성인식 멈추기')
+    toSend()
+    press('직접 쓰기')
+    press('음성인식 다시 켜기')
+    expect(coach().textContent).toContain('보낼 말을 누르고')
+    expect(pieces()).toHaveLength(2)
+  })
+})
