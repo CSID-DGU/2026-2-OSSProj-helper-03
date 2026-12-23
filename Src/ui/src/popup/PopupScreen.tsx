@@ -142,7 +142,9 @@ export function PopupScreen(props: Props) {
   // 지금 대사 아래에 그 대사 뒤에 보낸 애드리브를 파란색으로 함께 보여 준다 (원래 대본에 함께 띄우기)
   const adlibsHere = current ? sent.filter((s) => s.anchorId === current.id && isOut(deliveryOf(engine, s.n))).slice(-2) : []
 
-  const stale = connection === 'open' && lastMessageAt !== null && now - lastMessageAt > STALE_MS
+  // 회차를 못 열었거나 시간 제한으로 멈췄으면 엔진이 조용한 것이 당연하다
+  const stopped = error !== null && error.during !== 'recognize'
+  const stale = connection === 'open' && !stopped && lastMessageAt !== null && now - lastMessageAt > STALE_MS
   const shownError = error && error.at !== dismissedErrorAt ? error : null
 
   const head = (
@@ -224,7 +226,12 @@ export function PopupScreen(props: Props) {
           </p>
         )
       )}
-      {connection === 'open' && stale && listening && <p className="pp-banner warn">엔진 응답이 늦어요</p>}
+      {stale && listening && (
+        <p className="pp-banner warn">
+          엔진 응답이 늦어요. 와이파이가 느릴 수 있어요
+          {lastDelivery && !isOut(lastDelivery) && '. 이 안내가 사라지면 다시 보내기를 눌러 주세요'}
+        </p>
+      )}
       {shownError && (
         <p className="pp-banner error">
           {shownError.message}

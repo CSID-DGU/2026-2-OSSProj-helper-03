@@ -270,9 +270,10 @@ export function AssistScreen(props: Props) {
   const cleared = clears.some((n) => n === airing)
 
   const resend = () => {
-    if (!tried || tried.n === null) return
-    if (tried.again === 'subtitle') props.onResend(tried.n)
-    else if (tried.again === 'clear') clearScreen()
+    if (!tried) return
+    if (tried.again === 'subtitle') {
+      if (tried.n !== null) props.onResend(tried.n)
+    } else if (tried.again === 'clear') clearScreen()
     else sendCue(tried.again)
   }
   const missed = tried && (tried.n === null ? 'offline' : deliveryOf(engine, tried.n))
@@ -359,7 +360,8 @@ export function AssistScreen(props: Props) {
                   : `송출되지 않았습니다${whyText(missed) ? ` (${whyText(missed)})` : ''}`}{' '}
               · {tried.what}
             </span>
-            {missed !== 'offline' && (
+            {/* 끊겨서 못 보낸 임시 자막은 쓴 글이 애드리브 칸에 그대로 있어서 거기서 보낸다 */}
+            {(missed !== 'offline' || tried.again !== 'subtitle') && (
               <button className="small" disabled={connection !== 'open'} onClick={resend}>
                 다시 보내기
               </button>

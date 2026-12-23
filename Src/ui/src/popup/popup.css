@@ -304,6 +304,11 @@
   color: var(--pp-sub);
 }
 
+/* 좁은 창에서 '직접 쓰기'가 두 줄로 갈리지 않게 */
+.pp-adlib-idle .pp-ghost {
+  flex: none;
+}
+
 /* 못 보낸 글과 들린 말을 오가는 단추 */
 .pp-left {
   display: flex;

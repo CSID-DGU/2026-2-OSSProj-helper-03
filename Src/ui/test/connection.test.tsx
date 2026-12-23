@@ -194,6 +194,20 @@ describe('끊긴 동안 누른 송출', () => {
     expect(screen.queryByText(/송출되지 않았습니다/)).toBeNull()
   })
 
+  it("팀 화면: 끊겨서 못 보낸 줄은 다시 붙은 뒤 알림의 '다시 보내기'로도 보낸다", () => {
+    press('팀 화면')
+    engine().drop()
+    key('ArrowDown')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '다시 보내기' }).disabled).toBe(true)
+    wait(1000)
+    engine().open()
+    engine().emit(alive)
+    expect(cues()).toEqual([])
+    press('다시 보내기')
+    expect(cues()).toEqual([1])
+    expect(screen.queryByText(/송출되지 않았습니다/)).toBeNull()
+  })
+
   it('팀 화면: 관객 화면 비우기도 못 나갔으면 비운 것으로 보이지 않는다', () => {
     press('팀 화면')
     key('ArrowDown')
@@ -440,6 +454,28 @@ describe('송출이 실제로 나갔는지', () => {
       wait(2100)
     }
     expect(cues()).toEqual([2, 3, 3, 3, 3])
+  })
+})
+
+describe("'엔진 응답이 늦어요'", () => {
+  const banner = () => screen.queryByText(/엔진 응답이 늦어요/)?.textContent
+  it('못 나간 애드리브가 있으면 할 일도 알려 준다', () => {
+    engine().emit(alive, { type: 'link.ping', t: 5000 })
+    wait(5500)
+    expect(banner()).toBe('엔진 응답이 늦어요. 와이파이가 느릴 수 있어요')
+    engine().emit(alive, { type: 'link.ping', t: 10_500 })
+    expect(banner()).toBeUndefined()
+    typeAdlib('찻잔이 또 깨졌네')
+    press(/^송출/)
+    wait(5500)
+    expect(banner()).toBe('엔진 응답이 늦어요. 와이파이가 느릴 수 있어요. 이 안내가 사라지면 다시 보내기를 눌러 주세요')
+  })
+
+  it('시간 제한으로 멈춘 뒤에는 띄우지 않는다', () => {
+    engine().emit(alive, { type: 'engine.error', message: '한 회차는 10분까지 쓸 수 있어 멈췄습니다', during: 'limit' })
+    wait(8000)
+    expect(banner()).toBeUndefined()
+    expect(screen.getAllByText(/10분까지/)).not.toHaveLength(0)
   })
 })
 
