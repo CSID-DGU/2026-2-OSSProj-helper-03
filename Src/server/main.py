@@ -54,6 +54,7 @@ GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면
 """
 import asyncio
 import hmac
+import itertools
 import json
 import logging
 import time
@@ -86,6 +87,9 @@ _audio_file: Path | None = None   # 진행 중인 녹음 재생 회차의 녹음
 _live: set[Pipeline] = set()      # 지금 돌고 있는 회차 (HELPER_MAX_SESSIONS)
 _starting = 0                     # 여는 중인 회차 수. 엔진을 준비하는 사이에 다른 회차가 열려 제한을 넘지 않게 자리를 잡아 둔다
 _seats: dict[str, Callable[[], None]] = {}   # client_id → 그 화면의 회차를 맡은 연결이 자리를 내주는 함수 (넘겨받기)
+_order = itertools.count(1)       # 화면 연결마다 붙은 순서
+_connected: set[int] = set()      # 지금 붙어 있는 화면 연결의 순서
+_newest: dict[str, int] = {}      # client_id → 그 화면으로 회차를 열거나 끝낸 연결 가운데 가장 나중에 붙은 것의 순서
 _deadlines: dict[str, float] = {}            # client_id → 회차 마감 시각 (time.monotonic). 이어 열어도 그대로 둔다
 _on_air: object = None            # 관객 화면을 맡은 쪽: 마지막으로 회차를 연 화면의 client_id (없으면 그 연결). 회차를 끝내면 None
 _TAKEN = object()                 # 보내기 줄에 넣는 표시: 회차를 넘겨줬으니 이 연결을 닫는다
@@ -271,6 +275,13 @@ def client_id_of(msg: dict) -> str | None:
     return cid if isinstance(cid, str) and 0 < len(cid) <= CLIENT_ID_MAX else None
 
 
+def forget_old_connections():
+    """더 먼저 붙은 연결이 하나도 안 남았으면 그 화면의 순서를 지운다 (늦게 도착할 것이 없음)."""
+    oldest = min(_connected, default=float("inf"))
+    for cid in [c for c, order in _newest.items() if order <= oldest]:
+        del _newest[cid]
+
+
 def forget_old_deadlines(now: float):
     """지난 지 오래된 마감을 지운다 (기록이 끝없이 쌓이지 않게)."""
     for cid in [c for c, d in _deadlines.items() if d + DEADLINE_KEEP_SEC < now]:
@@ -385,6 +396,12 @@ async def ws_endpoint(ws: WebSocket):
         멈춘 뒤). 예전에는 안 가려서, 공연 중에 들어왔다가 거절된 사람이 '처음으로'만 눌러도 관객 화면이 '끝'이 됐음."""
         return pipe is not None or _on_air == me
 
+    def outdated(who: object) -> bool:
+        """같은 화면이 나보다 나중에 붙은 연결로 이미 회차를 열거나 끝냈는지. 그러면 이 연결은 화면이 버린 것이고, 지금 온 메시지는 전달이
+        멈춘 동안 갇혀 있던 것이다. 예전에는 갇혀 있던 session.start 가 늦게 닿으면 '새 연결로 다시 온 것'으로 보고 지금 쓰는 연결의 회차를
+        빼앗아 끝냈음 (12/24)"""
+        return _newest.get(who, order) > order
+
     async def time_limit(p: Pipeline, wait: float):
         await asyncio.sleep(max(0.0, wait))
         if pipe is p:
@@ -392,6 +409,8 @@ async def ws_endpoint(ws: WebSocket):
             stop_pipe()
             emit(limit_error(limit_sec))
 
+    order = next(_order)
+    _connected.add(order)
     try:
         while True:
             data = await ws.receive()
@@ -412,11 +431,17 @@ async def ws_endpoint(ws: WebSocket):
                 log.warning("모양이 틀린 메시지 무시: %.200s", msg)
                 continue
             kind = msg.get("type")
+            cid = client_id_of(msg) if kind in ("session.start", "session.end") else None
+            if outdated(cid or me):
+                log.info("화면이 이미 새 연결로 옮겨 가서, 예전 연결에 늦게 온 것을 버리고 닫음: %.50r", kind)
+                hand_over()
+                continue
+            if cid:
+                _newest[cid] = order
             if kind == "link.hello":
                 ping_task = ping_task or asyncio.create_task(pinger())
             elif kind == "session.start":
                 stop_pipe()
-                cid = client_id_of(msg)
                 me = cid or me
                 resume = bool(msg.get("resume"))
                 holder = _seats.get(cid) if cid else None
@@ -474,7 +499,6 @@ async def ws_endpoint(ws: WebSocket):
                         _deadlines[cid] = deadline
                     limit_task = asyncio.create_task(time_limit(pipe, deadline - now))
             elif kind == "session.end":
-                cid = client_id_of(msg)
                 if cid and not pipe:
                     # 끊긴 동안 '회차 종료'를 누른 화면이 다시 붙어 보낸 것. 엔진이 예전 연결이 끊긴 줄 아직 모르면 그 회차를 멈춘다
                     me = cid
@@ -584,6 +608,8 @@ async def ws_endpoint(ws: WebSocket):
         pass
     finally:
         log.info("화면 연결 끊김")
+        _connected.discard(order)
+        forget_old_connections()
         stop_pipe()
         send_task.cancel()
         if ping_task:

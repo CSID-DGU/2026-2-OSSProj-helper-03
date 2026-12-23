@@ -215,6 +215,7 @@ def clean_seats():
     def clear():
         srv._seats.clear()
         srv._deadlines.clear()
+        srv._newest.clear()
         srv._on_air = None
 
     clear()
@@ -492,6 +493,85 @@ def test_two_running_sessions_can_both_send(sample_cues, monkeypatch, clean_seat
                 ws.send_json({"type": "position.set", "cue_id": line.id})
                 wait_for(ws, "position.update")
                 assert srv.audience.current["kind"] == "line" and srv.audience.current["show_id"] == name
+
+
+# ── 버린 옛 연결에 갇혀 있던 것이 늦게 닿음: 나중에 붙은 연결이 이긴다 ──
+
+LATE_START = start_text("늦음", client_id="page-1")
+
+
+@pytest.mark.parametrize("late", [LATE_START, {**LATE_START, "resume": True, "resume_cue_id": 103}], ids=["시작 버튼", "이어 열기"])
+@pytest.mark.parametrize("ended", [False, True], ids=["회차 중", "끝낸 뒤"])
+def test_start_stuck_in_an_abandoned_connection_does_not_steal_the_session(sample_cues, monkeypatch, clean_seats, late, ended):
+    """session.start 를 보낸 순간 전달이 멈추면 화면은 그 연결을 버리고 새로 붙어 이어 연다. 그 뒤에 갇혀 있던 session.start 가 닿아도 지금
+    쓰는 회차를 빼앗지 않고, 관객 화면도 그대로다. 새 연결이 회차를 끝낸 뒤에 닿아도 다시 열지 않는다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as old, client.websocket_connect("/ws") as new:
+        new.send_json(start_text("가", client_id="page-1", resume=True))
+        wait_for(new, "input.status")
+        new.send_json({"type": "cue.send", "cue_id": line.id, "n": 1})
+        assert ack_of(new, 1) == {"sent": True}
+        if ended:
+            new.send_json({"type": "session.end", "show_id": "가", "client_id": "page-1", "n": 2})
+            assert ack_of(new, 2) == {"sent": True}
+        shown = srv.audience.current
+        old.send_json(late)
+        assert close_code(old) == srv.CLOSE_TAKEN
+        assert srv.audience.current == shown and len(srv._live) == (0 if ended else 1)
+        if not ended:
+            new.send_json({"type": "position.set", "cue_id": line.id})
+            assert wait_for(new, "position.update")["cue_id"] == line.id
+    assert not srv._newest and not srv._connected
+
+
+@pytest.mark.parametrize("late", [{"type": "session.end", "show_id": "가", "client_id": "page-1"}, {"type": "session.end", "show_id": "가"},
+                                  {"type": "cue.send", "cue_id": 103}, {"type": "subtitle.send", "text": "지난 말", "source": "manual"}, {"type": "screen.clear"}],
+                         ids=["종료", "번호 없는 종료", "대본 줄", "직접 쓰기", "비우기"])
+def test_what_is_stuck_in_an_abandoned_connection_does_not_touch_the_new_session(sample_cues, monkeypatch, clean_seats, late):
+    """시간 제한으로 멈춘 옛 연결에 갇혀 있던 종료 · 송출이, 같은 화면이 새 연결로 회차를 연 뒤에 닿는 경우. 새 회차와 관객 화면은 그대로다."""
+    line = next(c for c in sample_cues if c.type == "dialogue" and c.id != 103)
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.3")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as old:
+        old.send_json(start_text("가", client_id="page-1"))
+        assert wait_for(old, "engine.error")["during"] == "limit"
+        monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "60")
+        with client.websocket_connect("/ws") as new:
+            new.send_json(start_text("나", client_id="page-1"))
+            wait_for(new, "input.status")
+            new.send_json({"type": "cue.send", "cue_id": line.id, "n": 1})
+            assert ack_of(new, 1) == {"sent": True}
+            shown = srv.audience.current
+            old.send_json(late)
+            assert close_code(old) == srv.CLOSE_TAKEN
+            assert srv.audience.current == shown and len(srv._live) == 1 and "page-1" in srv._deadlines
+            new.send_json({"type": "screen.clear", "n": 2})
+            assert ack_of(new, 2) == {"sent": True}
+
+
+def test_later_connection_always_wins(monkeypatch, clean_seats):
+    """멀쩡한 넘겨받기는 그대로: 붙은 차례대로 넘겨받고, 거절된 뒤 같은 연결로 다시 시도해도 열린다. 다른 화면과는 상관없다."""
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as other, client.websocket_connect("/ws") as b, \
+                client.websocket_connect("/ws") as c:
+            other.send_json(start_text("남", client_id="page-2"))
+            wait_for(other, "input.status")
+            for ws in (a, a):
+                ws.send_json(start_text(client_id="page-1", resume=True))
+                assert wait_for(ws, "engine.error")["busy"] is True
+            other.send_json({"type": "session.end", "show_id": "남", "client_id": "page-2"})
+            done(other)
+            for before, ws in ((None, a), (a, b), (b, c)):
+                ws.send_json(start_text(client_id="page-1", resume=True))
+                wait_for(ws, "input.status")
+                assert before is None or close_code(before) == srv.CLOSE_TAKEN
+                assert len(srv._live) == 1
+            c.send_json({"type": "session.end", "show_id": "t", "client_id": "page-1"})
+            done(c)
+            other.send_json(start_text("남", client_id="page-2"))     # 먼저 붙은 연결이라도 다른 화면이면 열린다
+            wait_for(other, "input.status")
+    assert not srv._newest
 
 
 # ── 멈춘 연결 알아채기: link.hello 를 보낸 화면에만 1초마다 link.ping ──
