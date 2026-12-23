@@ -43,7 +43,8 @@ uvicorn server.main:app --port 8000
 ```
 
 - **처음 켤 때 whisper 모델(small, 약 460MB)을 받습니다.** 다 받을 때까지 8000번 포트가 안 열려서 화면에는 '엔진 연결 끊김'으로 보입니다. 인터넷 속도에 따라 몇 분 걸리고(12/23 확인 때 7분), 엔진 창에 '받는 중'이 나옵니다. 서버를 켜기 전에 `python -m engine.stt.whisper`로 미리 받아 둘 수 있습니다. 두 번째부터는 받지 않습니다. `HELPER_STT=google`이면 모델을 받지 않습니다
-- PowerShell에서 `activate`나 `npm`이 "이 시스템에서 스크립트를 실행할 수 없으므로"라며 막히면, 그 창에서 `Set-ExecutionPolicy -Scope Process RemoteSigned`를 먼저 칩니다 (그 창에만 적용되고, 창을 새로 열면 다시 쳐야 함). 매번 치기 번거로우면 `-Scope CurrentUser`로 바꿔 한 번만 합니다.
+- 12/23 전에 이 컴퓨터에서 엔진을 켠 적이 있으면 모델이 `Src\hub`에 있을 수 있습니다. 업데이트를 받은 뒤에는 그 폴더를 보지 않으니, `.env`에 `HF_HOME=.`을 적거나 (다시 받지 않아도 됨) 받기 명령을 한 번 더 합니다.
+- PowerShell에서 `activate`나 `npm`이 "이 시스템에서 스크립트를 실행할 수 없으므로"라며 막히면, 그 창에서 `Set-ExecutionPolicy -Scope Process RemoteSigned`를 먼저 칩니다 ('바꾸겠습니까?'라고 물으면 Y. 그 창에만 적용되고, 창을 새로 열면 다시 쳐야 함). 매번 치기 번거로우면 `-Scope CurrentUser`로 바꿔 한 번만 합니다.
 
 `.env`에서 정하는 것:
 

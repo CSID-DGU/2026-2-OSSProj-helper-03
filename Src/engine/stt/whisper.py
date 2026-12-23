@@ -9,8 +9,9 @@
 """
 import logging
 import os
+from pathlib import Path
 
-from ..config import env, env_float, env_int
+from ..config import SRC, env, env_float, env_int
 from .base import MissingConfig, STTEngine
 
 log = logging.getLogger("helper.whisper")
@@ -26,6 +27,14 @@ def offline() -> bool:
     """HF_HUB_OFFLINE=1 로 켰나 (인터넷에서 모델을 받지 않음)."""
     from huggingface_hub.constants import HF_HUB_OFFLINE
     return HF_HUB_OFFLINE
+
+
+def in_old_dir(name: str) -> bool:
+    """예전에 Src/hub 로 받아진 모델이 있는데 지금은 다른 폴더를 보고 있나 (12/23 전에는 .env 의 HF_HOME 이 비어 있으면
+    엔진을 켠 폴더 밑 hub 에 받았음)."""
+    hub = SRC / "hub"
+    return (Path(model_dir()).resolve() != hub.resolve()
+            and any(hub.glob(f"models--*whisper-{name}/snapshots/*/model.bin")))
 
 
 def _no_model(ex: Exception) -> bool:
@@ -55,9 +64,12 @@ class WhisperEngine(STTEngine):
             if not _no_model(ex):
                 raise
             error = ex
+        old = in_old_dir(self.model_name)
         if not offline():
             log.info("whisper 모델(%s)을 인터넷에서 받는 중: %s (small 은 약 460MB, 몇 분 걸림. 다 받을 때까지 화면이 "
                      "연결되지 않음)", self.model_name, model_dir())
+            if old:
+                log.info("예전에 받은 모델이 Src\\hub 에 있음. 다시 받지 않으려면 엔진을 끄고 .env 에 HF_HOME=. 을 적기")
             try:
                 self.model = self._load()
                 log.info("whisper 모델을 다 받음")
@@ -67,6 +79,7 @@ class WhisperEngine(STTEngine):
                     raise
                 error = ex
         raise MissingConfig(f"whisper 모델({self.model_name})이 {model_dir()} 에 없음. "
+                            + ("예전에 받은 모델이 Src\\hub 에 있으니 .env 에 HF_HOME=. 을 적으면 됨. 아니면 " if old else "") +
                             "인터넷이 될 때 Src 폴더에서 python -m engine.stt.whisper 로 받아야 함") from error
 
     def _load(self, **kw):

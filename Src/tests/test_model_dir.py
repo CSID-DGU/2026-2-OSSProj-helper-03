@@ -130,3 +130,26 @@ def test_other_errors_are_not_reported_as_missing_model(monkeypatch):
     with pytest.raises(RuntimeError, match="memory"):
         m.engine.setup()
     assert m.calls == [True]
+
+
+@pytest.mark.parametrize("home, size, file, told", [
+    ("다른 폴더", "small", "model.bin", True),
+    ("Src", "small", "model.bin", False),            # HF_HOME=. 으로 이미 그 폴더를 봄
+    ("다른 폴더", "medium", "model.bin", False),      # 다른 크기
+    ("다른 폴더", "small", "config.json", False),     # 받다 만 것
+])
+def test_old_model_in_src_hub_is_pointed_out(monkeypatch, tmp_path, caplog, home, size, file, told):
+    """예전에 Src/hub 로 받아진 모델이 있으면 '모델 없음' 글과 받는 중 안내에 HF_HOME=. 을 적으면 된다고 알려 준다."""
+    from engine.stt import whisper
+
+    snap = tmp_path / "Src" / "hub" / "models--Systran--faster-whisper-small" / "snapshots" / "a"
+    snap.mkdir(parents=True)
+    (snap / file).touch()
+    m = FakeModels(monkeypatch, NONE, NONE)
+    monkeypatch.setattr(whisper, "SRC", tmp_path / "Src")
+    monkeypatch.setattr(whisper, "model_dir", lambda: str(tmp_path / home / "hub"))
+    m.engine.model_name = size
+    with caplog.at_level("INFO", logger="helper.whisper"), pytest.raises(MissingConfig) as e:
+        m.engine.setup()
+    assert ("HF_HOME=." in str(e.value)) == ("HF_HOME=." in caplog.text) == told
+    assert "python -m engine.stt.whisper" in str(e.value)
