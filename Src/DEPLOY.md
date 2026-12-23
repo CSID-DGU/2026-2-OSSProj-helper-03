@@ -125,6 +125,8 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
    gcloud run deploy helper-engine --source . --region asia-northeast3 --build-service-account "projects/$P/serviceAccounts/helper-build@$P.iam.gserviceaccount.com" --service-account "helper-engine@$P.iam.gserviceaccount.com" --allow-unauthenticated --timeout 3600 --max-instances 1 --concurrency 250 --memory 1Gi --update-env-vars "GOOGLE_CLOUD_PROJECT=$P"
    ```
 
+3. 회차가 없을 때 올리고, 올린 뒤에는 오퍼레이터 화면과 관객 휴대폰을 모두 새로 고칩니다. 앞 버전으로 되돌렸을 때도 똑같이 합니다. 올리기 전에 붙어 있던 연결은 길면 1시간 동안 옛 엔진에 남아서, 새 엔진에서 연 회차의 자막이 그 휴대폰에는 안 갈 수 있습니다. (Cloud Run 문서를 보고 짐작한 것이고, 올린 서비스에서 해 보지는 않았습니다.)
+
 접속 코드만 바꿀 때는 '엔진 올리기 1. Google Cloud Run' 1번의 명령으로 `$CODE`를 새로 만든 뒤 아래 한 줄을 실행합니다. 다시 빌드하지 않습니다. 돌고 있던 회차가 끊기니 회차가 없을 때 합니다.
 
 ```
