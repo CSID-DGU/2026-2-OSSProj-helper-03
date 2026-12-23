@@ -10,6 +10,8 @@ export type DeliveryStatus = 'sending' | 'unsure' | 'sent' | 'failed'
 export interface Delivery {
   status: DeliveryStatus
   why?: SendAck['why']
+  /** 못 나갔거나 모르게 된 시각 (epoch ms) */
+  at?: number
 }
 
 const SENT: Delivery = { status: 'sent' }
@@ -19,6 +21,11 @@ export const deliveryOf = (engine: { sends?: Record<number, Delivery> }, n: numb
 
 /** 나갔거나 나가는 중인지 (아니면 다시 보낼 수 있게 한다) */
 export const isOut = (d: Delivery | undefined): boolean => d?.status === 'sent' || d?.status === 'sending'
+
+/** 자동 넘기기가 지금 줄을 저절로 다시 보내도 되는지: 전달이 멈춰 못 나간 것이고, 그 뒤에 엔진에서 무엇이든 와서 연결이 살아난 때.
+ *  늦게 닿은 것 말고 엔진이 안 내보낸 것(모르는 줄, 송출 프로그램 고장)은 다시 보내도 같으므로 뺀다 */
+export const canRetry = (d: Delivery, lastMessageAt: number | null): boolean =>
+  (d.status === 'unsure' || (d.status === 'failed' && d.why === 'late')) && lastMessageAt !== null && lastMessageAt > (d.at ?? 0)
 
 /** 팀 화면 대본 목록 · 송출 칸의 표시 */
 export const DELIVERY_TAG: Record<DeliveryStatus, string> = {

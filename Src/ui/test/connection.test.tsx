@@ -356,13 +356,12 @@ describe('송출이 실제로 나갔는지', () => {
     expect(preview()).toBe('찻잔이 또 깨졌네')
   })
 
-  it("자동: 안 나갔을 수 있는 줄을 저절로 다시 보내지 않고 알린다. 누르면 보내고, 다음 줄부터는 저절로 이어 간다", () => {
+  it("자동: 멈춘 동안에는 안 나갔을 수 있는 줄을 저절로 다시 보내지 않고 알린다. 누르면 보내고, 다음 줄부터는 저절로 이어 간다", () => {
     ping(5000)
     press('자동')
     engine().emit(position(2))
     expect(cues()).toEqual([2])
-    wait(2100)
-    engine().emit(position(2))
+    wait(4000)
     expect(cues()).toEqual([2])
     press('안 나갔을 수 있어요 · 다시 보내기')
     expect(cues()).toEqual([2, 2])
@@ -373,16 +372,74 @@ describe('송출이 실제로 나갔는지', () => {
     expect(has('안 나갔을 수 있어요 · 다시 보내기')).toBe(false)
   })
 
-  it('자동: 끊겼다 다시 붙은 뒤에도 답을 못 받은 줄을 저절로 보내지 않는다', () => {
+  it('자동: 멈췄다 풀렸는데 아직 그 줄이면 저절로 다시 보내고, 이미 다음 줄이면 다음 줄만 보낸다', () => {
+    ping(5000)
+    press('자동')
+    engine().emit(position(2))
+    wait(5000)
+    ack(lastCue()?.n ?? 0, 'late')
+    expect(cues()).toEqual([2])
+    wait(10)
+    engine().emit(alive)
+    expect(cues()).toEqual([2, 2])
+    ack(lastCue()?.n ?? 0)
+    wait(3000)
+    engine().emit(alive)
+    expect(cues()).toEqual([2, 2])
+
+    engine().emit(position(3))
+    wait(2100)
+    engine().emit(position(4))
+    expect(cues()).toEqual([2, 2, 3, 4])
+  })
+
+  it('자동: 새로 붙었으면 그 줄이 다시 들려야 보낸다 (엔진이 되돌려준 끊기기 전 위치만으로는 보내지 않음)', () => {
     ping(5000)
     press('자동')
     engine().emit(position(2))
     reconnect()
     ping(20)
-    engine().emit(position(2))
+    engine().emit(position(2, { confidence: 1 }), alive)
+    wait(1000)
+    engine().emit(alive)
     expect(cues()).toEqual([])
-    engine().emit(position(3))
+    expect(has('안 나갔을 수 있어요 · 다시 보내기')).toBe(true)
+    engine().emit(position(2, { transcript: '바람이 많이 부네' }))
+    expect(cues()).toEqual([2])
+  })
+
+  it('자동: 새로 붙은 뒤 배우가 이미 다음 줄이면 못 나간 줄은 보내지 않는다', () => {
+    ping(5000)
+    press('자동')
+    engine().emit(position(2))
+    reconnect()
+    ping(20)
+    engine().emit(position(2, { confidence: 1 }), position(3, { transcript: '창문을 닫을까' }))
     expect(cues()).toEqual([3])
+  })
+
+  it('자동: 수동이거나, 불확실하거나, 송출 프로그램 고장이면 저절로 다시 보내지 않는다. 네 번까지만 보낸다', () => {
+    ping(5000)
+    press('자동')
+    engine().emit(position(2))
+    ack(lastCue()?.n ?? 0, 'channel')
+    wait(10)
+    engine().emit(alive)
+    expect(cues()).toEqual([2])
+
+    engine().emit(position(3))
+    press('수동')
+    wait(2100)
+    engine().emit(alive)
+    expect(cues()).toEqual([2, 3])
+    engine().emit(position(3, { confidence: 0.5 }))
+    press('자동')
+    expect(cues()).toEqual([2, 3])
+    for (let i = 0; i < 8; i++) {
+      engine().emit(position(3))
+      wait(2100)
+    }
+    expect(cues()).toEqual([2, 3, 3, 3, 3])
   })
 })
 
