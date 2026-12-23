@@ -294,5 +294,5 @@ describe('저절로 나가는 줄', () => {
     expect(on.shown).toBeGreaterThan(1)
     expect(off.log.filter((l) => l.includes('송출')).length).toBeGreaterThan(1)
     expect(off.recognized.length).toBeGreaterThan(5)
-  })
+  }, 20_000) // 회차를 두 번 흘려 보내느라 3 ~ 4초 걸림. 바쁜 컴퓨터에서 기본 제한(5초)을 넘긴 적이 있음
 })
