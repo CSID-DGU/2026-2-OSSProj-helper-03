@@ -454,6 +454,23 @@ def test_early_soft_alert_counts_sound_time_not_arrival():
         assert d.update(miss(), 1, 12900 if not kw else 13900, **kw) is None
 
 
+def test_no_early_soft_alert_from_late_results_after_return():
+    """대본으로 돌아온 뒤에, 돌아오기 전의 안 맞는 결과 둘이 늦게 와도 약한 알림을 안 낸다 (떴다가 바로 닫혔음).
+    돌아온 뒤의 새 말이면 낸다. 대본으로 설명 안 되는 긴 말은 늦게 와도 낸다."""
+    def back(second):
+        d = DeviationDetector()
+        for t in (4000, 5000, 6000, 7000):                                 # 결과가 1초마다 옴
+            assert d.update(move(1), 1, t, audio_ms=t - 1500) is None
+        assert d.update(move(2), 2, 9500, audio_ms=8000) is None           # 돌아옴
+        assert d.update(miss(), 2, 9600, audio_ms=6000) is None            # 그 전의 말이 늦게 옴
+        return d, d.update(second, 2, 9700, audio_ms=7000)
+    d, late = back(miss())
+    assert late is None
+    new = d.update(miss(), 2, 10500, audio_ms=9000)
+    assert new and new.soft
+    assert back(long_miss(extra=14))[1].soft
+
+
 def test_pipeline_gives_detector_the_sound_time(sample_cues, silence, monkeypatch):
     """실시간 파이프라인도 조각 소리의 끝 시각을 감지기에 넘긴다."""
     seen, update = [], DeviationDetector.update
