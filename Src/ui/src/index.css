@@ -164,6 +164,16 @@ button.link {
   cursor: pointer;
 }
 
+/* '회차 종료'를 한 번 누른 뒤 (EndButton.tsx) */
+button.end-armed,
+.pp .pp-link.end-armed {
+  color: #fff !important;
+  background: #c0392b !important;
+  border-color: #c0392b;
+  padding-inline: 0 !important; /* 폭은 누르기 전 그대로 (EndButton.tsx) */
+  white-space: nowrap;
+}
+
 /* 접속 코드 (인터넷 서버) */
 .start .code-row {
   display: flex;

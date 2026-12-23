@@ -9,6 +9,12 @@ import { alert, position, rememberShow } from './fixtures'
 const T0 = 1_000_000
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+/** 회차 종료는 한 번 더 눌러야 끝난다 */
+const endShow = () => {
+  press('회차 종료')
+  wait(600)
+  press('정말 종료?')
+}
 const has = (name: string | RegExp) => screen.queryByRole('button', { name }) !== null
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms))
 const engine = () => FakeSocket.last
@@ -81,7 +87,7 @@ describe('팝업에서 자동 넘기기', () => {
     expect(has('자막 넘기기 자동')).toBe(true)
     press('팝업 화면')
     expect(screen.getByRole('button', { name: '자동' }).getAttribute('aria-pressed')).toBe('true')
-    press('회차 종료')
+    endShow()
     press('시작')
     expect(screen.getByRole('button', { name: '자동' }).getAttribute('aria-pressed')).toBe('false')
   })
@@ -90,7 +96,7 @@ describe('팝업에서 자동 넘기기', () => {
 it('팀 화면에서 끝내도 다음 회차는 팝업 화면으로 시작한다', () => {
   press('팀 화면')
   expect(document.documentElement.dataset.theme).toBe('dark')
-  press('회차 종료')
+  endShow()
   press('시작')
   expect(document.documentElement.dataset.theme).toBe('light')
   expect(has('팀 화면')).toBe(true)
@@ -99,8 +105,62 @@ it('팀 화면에서 끝내도 다음 회차는 팝업 화면으로 시작한다
 it('회차 중에 새로 고침 · 창 닫기를 누르면 브라우저가 한 번 물어본다. 회차 밖에서는 묻지 않는다', () => {
   const leaves = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true })) // 막으면 false
   expect(leaves()).toBe(false)
-  press('회차 종료')
+  endShow()
   expect(leaves()).toBe(true)
+})
+
+describe('회차 종료', () => {
+  const ended = () => engine().sentOf('session.end').length
+  /** 마우스로 누름 (detail = 몇 번째 연달아 누른 것인지. 키보드로 누르면 0) */
+  const click = (name: string, detail = 1) => fireEvent.click(screen.getByRole('button', { name }), { detail })
+
+  it.each(['팝업 화면', '팀 화면'])('%s: 한 번으로는 안 끝나고, 한 번 더 눌러야 끝난다', (view) => {
+    if (view === '팀 화면') press('팀 화면')
+    click('회차 종료')
+    wait(600)
+    expect(ended()).toBe(0)
+    click('정말 종료?')
+    expect(ended()).toBe(1)
+    expect(has('시작')).toBe(true)
+  })
+
+  it('실수로 두 번 연달아 눌러도 안 끝나고, 초점도 남지 않는다', () => {
+    click('회차 종료')
+    wait(200)
+    act(() => screen.getByRole('button', { name: '정말 종료?' }).focus()) // 브라우저는 누를 때마다 초점을 준다
+    click('정말 종료?', 2)
+    expect(ended()).toBe(0)
+    expect(has('정말 종료?')).toBe(true)
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('4초 안에 다시 안 누르면 처음으로 돌아간다', () => {
+    click('회차 종료')
+    wait(4000)
+    expect(has('회차 종료')).toBe(true)
+    click('회차 종료')
+    wait(600)
+    expect(ended()).toBe(0)
+  })
+
+  it('마우스로 누르면 초점을 빼서, 뒤이어 친 Enter · Space 가 종료를 누르지 않는다. 키보드로 누르면 초점은 그대로', () => {
+    const button = screen.getByRole('button', { name: '회차 종료' })
+    act(() => button.focus())
+    click('회차 종료')
+    expect(document.activeElement).toBe(document.body)
+    wait(4000)
+    act(() => button.focus())
+    click('회차 종료', 0)
+    expect(document.activeElement).toBe(button)
+    expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false) // 꾹 누르고 있어도 안 끝남
+    expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true)
+  })
+
+  it("서버가 멈춘 회차는 '처음으로'로 바로 나간다", () => {
+    engine().emit({ type: 'engine.error', message: '그만', during: 'limit' })
+    press('처음으로')
+    expect(has('시작')).toBe(true)
+  })
 })
 
 describe('끊겼다 다시 붙기', () => {
@@ -146,7 +206,7 @@ describe('끊겼다 다시 붙기', () => {
   })
 
   it('회차를 끝낸 뒤에는 다시 붙어도 열지 않는다', () => {
-    press('회차 종료')
+    endShow()
     expect(engine().sentOf('session.end')).toEqual([{ type: 'session.end', show_id: '시험 공연' }])
     reconnect()
     expect(engine().sent).toEqual([])

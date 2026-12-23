@@ -20,6 +20,7 @@ import { AdlibPanel, type SentSubtitle } from './AdlibPanel'
 import { AudioPlayer } from './AudioPlayer'
 import { BrightnessSlider, DimLayer } from './Brightness'
 import { AudienceQrButton } from '../AudienceQr'
+import { EndButton } from '../EndButton'
 import { DeviationCard, type HoldReason } from './DeviationCard'
 import { DeviationTimeline } from './DeviationTimeline'
 import { EdgeFlash } from './EdgeFlash'
@@ -301,9 +302,7 @@ export function AssistScreen(props: Props) {
               {props.popoutBlocked && <span className="badge badge-warn">팝업이 막혀 있음 (주소창 오른쪽에서 허용)</span>}
             </>
           )}
-          <button className="ghost small" onClick={onEnd}>
-            회차 종료
-          </button>
+          <EndButton className="ghost small" onEnd={onEnd} />
         </div>
         {shownError && (
           <div className="engine-error" role="alert">

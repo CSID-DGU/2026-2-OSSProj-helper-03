@@ -11,6 +11,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import type { AutoHold } from '../assist/SendPanel'
 import { AudienceQrButton } from '../AudienceQr'
 import type { Cue } from '../cues'
+import { EndButton } from '../EndButton'
 import type { InputChoice } from '../inputs'
 import type { DeviationType, SubtitleSource } from '../protocol'
 import { RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
@@ -257,9 +258,7 @@ export function PopupScreen(props: Props) {
               </button>
             </>
           )}
-          <button className="pp-link danger" onClick={onEnd}>
-            회차 종료
-          </button>
+          <EndButton className="pp-link danger" onEnd={onEnd} />
         </footer>
       )}
     </div>
