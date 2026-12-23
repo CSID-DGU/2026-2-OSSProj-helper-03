@@ -68,6 +68,7 @@ import logging
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path, PureWindowsPath
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -283,12 +284,19 @@ def minutes(sec: float) -> str:
     return f"{sec / 60:g}분" if sec >= 60 else f"{sec:g}초"
 
 
-def limit_error(limit_sec: float) -> dict:
-    return engine_error(f"한 회차는 {minutes(limit_sec)}까지 쓸 수 있어 멈췄습니다. 시작 화면에서 다시 시작하세요", "limit")
+BY_HAND = "자막은 이 화면에서 계속 손으로 보낼 수 있습니다. "
 
 
-def daily_error(daily_sec: float, during: str) -> dict:
-    return engine_error(f"이 서버에서 하루에 쓸 수 있는 음성인식 시간({minutes(daily_sec)})을 다 썼습니다. 서버를 올린 사람에게 알려 주세요", during)
+def limit_error(limit_sec: float, by_hand: bool) -> dict:
+    """by_hand: 멈춘 화면이 아직 관객 화면의 주인인지 (may_air). 공연 중이면 '처음으로'를 누르기 전에 알아야 한다"""
+    return engine_error(f"한 회차는 {minutes(limit_sec)}까지 쓸 수 있어 음성인식을 멈췄습니다. {BY_HAND if by_hand else ''}"
+                        "음성인식을 다시 켜려면 시작 화면에서 새로 시작하세요", "limit")
+
+
+def daily_error(daily_sec: float, during: str, by_hand: bool) -> dict:
+    """새로 시작하려던 것이면 요금이 없어 이 제한에 안 걸리는 '대사 입력'을 알려 준다 (그 입력을 받는 서버일 때)."""
+    how = BY_HAND if by_hand else "시작 화면의 '시험용 설정'에서 '대사 입력'을 고르면 음성인식 없이 열 수 있습니다. " if "text" in allowed_inputs() else ""
+    return engine_error(f"이 서버에서 하루에 쓸 수 있는 음성인식 시간({minutes(daily_sec)})을 다 썼습니다. {how}서버를 올린 사람에게 알려 주세요", during)
 
 
 def now_ms() -> int:
@@ -451,11 +459,12 @@ async def ws_endpoint(ws: WebSocket):
         보고 지금 쓰는 연결의 회차를 빼앗아 끝냈음 (12/24)"""
         return _newest.get(who, order) > order
 
-    async def time_limit(p: Pipeline, wait: float, error: dict):
+    async def time_limit(p: Pipeline, wait: float, error_of: Callable[[bool], dict]):
         await asyncio.sleep(max(0.0, wait))
         if pipe is p:
-            log.info("회차를 멈춤: %s", error["message"])
             stop_pipe()
+            error = error_of(may_air())
+            log.info("회차를 멈춤: %s", error["message"])
             emit(error)
 
     order = next(_order)
@@ -514,12 +523,12 @@ async def ws_endpoint(ws: WebSocket):
                 forget_old_deadlines(now)
                 if limit_sec > 0 and cid and resume and _deadlines.get(cid, now + 1) <= now:
                     log.info("이어 열기 거절: 회차 시간 제한(%s)이 이미 지남", minutes(limit_sec))
-                    emit(limit_error(limit_sec))
+                    emit(limit_error(limit_sec, may_air()))
                     continue
                 paid = (msg.get("input") or env("HELPER_INPUT", "file")) != "text"   # 대사 입력은 음성인식을 안 써서 세지 않음
                 if paid and daily_sec > 0 and _daily.left(daily_sec) < 1:   # 1초도 안 남음 (제한 타이머가 조금 일찍 울려도 다시 열리지 않게)
                     log.warning("회차를 열지 않음: 하루 음성인식 시간(%s)을 다 씀", minutes(daily_sec))
-                    emit(daily_error(daily_sec, "session.start"))
+                    emit(daily_error(daily_sec, "session.start", may_air()))
                     continue
                 if max_sessions and len(_live) + _starting >= max_sessions:
                     emit(engine_error(f"지금 다른 사람이 쓰고 있습니다 (동시에 {max_sessions}회차까지). "
@@ -559,9 +568,9 @@ async def ws_endpoint(ws: WebSocket):
                         log.warning("이어서 열 위치를 모름: #%s", cue_id)
                 else:
                     audience.publish(audience_message("none", show_id))
-                limits: list[tuple[float, dict]] = []   # (남은 시간, 다 됐을 때 보낼 오류)
+                limits: list[tuple[float, Callable[[bool], dict]]] = []   # (남은 시간, 다 됐을 때 보낼 오류)
                 if paid and daily_sec > 0:
-                    limits.append((_daily.left(daily_sec), daily_error(daily_sec, "limit")))
+                    limits.append((_daily.left(daily_sec), partial(daily_error, daily_sec, "limit")))
                 if limit_sec > 0:
                     # 처음 시작이면 새 마감, 이어 열기면 처음 정한 마감 그대로 (화면이 보낸 값은 쓰지 않고 엔진이 기억한 것만).
                     # client_id 가 없으면 기억할 곳이 없어 예전처럼 매번 새로 센다
@@ -571,7 +580,7 @@ async def ws_endpoint(ws: WebSocket):
                         deadline = now + limit_sec
                     if cid:
                         _deadlines[cid] = deadline
-                    limits.append((deadline - now, limit_error(limit_sec)))
+                    limits.append((deadline - now, partial(limit_error, limit_sec)))
                 if limits:
                     limit_task = asyncio.create_task(time_limit(pipe, *min(limits, key=lambda x: x[0])))
             elif kind == "session.end" and closed:   # 화면 번호(client_id)를 알아도 다른 사이트가 회차를 끝내지 못하게

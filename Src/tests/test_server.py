@@ -585,6 +585,18 @@ def test_stopped_show_is_not_given_back_after_someone_else_opened(sample_cues, m
             assert srv.audience.current == shown
 
 
+def test_notice_does_not_promise_sending_by_hand_when_it_would_not_go_out(monkeypatch, clean_seats):
+    """두 회차가 열리는 설정에서 나중에 연 사람이 있으면, 먼저 연 화면은 멈춘 뒤 관객 화면을 못 바꾼다. 안내에도 적지 않는다."""
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "2")
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.6")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+        a.send_json(start_text("가", client_id="page-1"))
+        wait_for(a, "input.status")
+        b.send_json(start_text("나", client_id="page-2"))
+        assert "손으로" not in wait_for(a, "engine.error")["message"]
+        assert "손으로 보낼 수" in wait_for(b, "engine.error")["message"]
+
+
 def test_hello_does_not_take_over_a_running_session(sample_cues, monkeypatch, clean_seats):
     """회차가 아직 돌고 있으면(엔진이 끊긴 줄 모름) 인사만으로는 넘겨받지 않는다. 넘겨받기는 지금처럼 session.start 가 한다."""
     line = next(c for c in sample_cues if c.type == "dialogue")
@@ -609,7 +621,8 @@ def test_resume_refused_by_the_limit_keeps_sending_under_the_same_show(sample_cu
         with client.websocket_connect("/ws") as b:
             b.send_json({"type": "link.hello"})
             b.send_json(start_text("가", client_id="page-1", resume=True, resume_cue_id=line.id))
-            assert wait_for(b, "engine.error")["during"] == "limit" and not srv._live
+            stopped = wait_for(b, "engine.error")
+            assert stopped["during"] == "limit" and "손으로 보낼 수" in stopped["message"] and not srv._live
             assert send_by_hand(b, line.id) == BY_HAND
 
 

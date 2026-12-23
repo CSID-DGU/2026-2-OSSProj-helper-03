@@ -187,10 +187,15 @@ def test_daily_limit_stops_and_then_refuses(engine, monkeypatch):
             assert open_session(ws)["type"] == "input.status"
             while (msg := ws.receive_json())["type"] != "engine.error":
                 pass
-            assert msg["during"] == "limit" and "하루" in msg["message"]
+            assert msg["during"] == "limit" and "하루" in msg["message"] and "손으로 보낼 수" in msg["message"] and "대사 입력" not in msg["message"]
+            ws.send_json({"type": "session.end", "show_id": "t"})
         with client.websocket_connect("/ws") as ws:
             for more in ({}, {"client_id": "다른 화면"}, {"resume": True}):
-                assert open_session(ws, **more)["during"] == "session.start"
+                msg = open_session(ws, **more)
+                assert msg["during"] == "session.start" and "'대사 입력'" in msg["message"] and "손으로" not in msg["message"]
+            monkeypatch.setenv("HELPER_INPUTS", "browser")                       # 대사 입력을 안 받는 서버에서는 권하지 않음
+            assert "대사 입력" not in open_session(ws)["message"]
+            monkeypatch.delenv("HELPER_INPUTS")
             assert open_session(ws, "text")["type"] == "input.status"
             srv._daily.since -= guard.DAY_SEC
             assert open_session(ws)["type"] == "input.status"
