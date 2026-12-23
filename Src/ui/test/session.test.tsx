@@ -96,6 +96,13 @@ it('팀 화면에서 끝내도 다음 회차는 팝업 화면으로 시작한다
   expect(has('팀 화면')).toBe(true)
 })
 
+it('회차 중에 새로 고침 · 창 닫기를 누르면 브라우저가 한 번 물어본다. 회차 밖에서는 묻지 않는다', () => {
+  const leaves = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true })) // 막으면 false
+  expect(leaves()).toBe(false)
+  press('회차 종료')
+  expect(leaves()).toBe(true)
+})
+
 describe('끊겼다 다시 붙기', () => {
   it('같은 회차를 마지막 위치에서 이어서 열고, 열려 있던 이탈은 닫는다', () => {
     expect(engine().sentOf('session.start')).toMatchObject([{ show_id: '시험 공연', cue_file: 'test.csv', input: 'mic' }])

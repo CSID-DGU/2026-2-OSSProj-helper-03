@@ -243,6 +243,18 @@ export default function App() {
     if (!listeningRef.current) send({ type: 'listen.set', on: false })
   }, [state.opens, send, resumed])
 
+  // 회차 중에 새로 고침 · 창 닫기를 누르면 브라우저가 한 번 물어본다 (나가면 그 회차로 돌아올 수 없음)
+  const inShow = show !== null
+  useEffect(() => {
+    if (!inShow) return
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = true // 예전 브라우저
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [inShow])
+
   // 화면을 닫을 때
   useEffect(() => stopCapture, [])
 
