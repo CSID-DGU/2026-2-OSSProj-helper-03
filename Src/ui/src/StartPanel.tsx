@@ -48,18 +48,24 @@ interface Saved {
   input: InputChoice
 }
 
-/** 지난번 설정. 없거나 읽을 수 없으면(사생활 보호 모드 등) 샘플 */
-function loadSaved(): Saved {
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** 지난번 설정. 없거나 읽을 수 없으면(사생활 보호 모드 등) 샘플. 대본만 못 열면 error 에 까닭 (샘플로 조용히 바뀌지 않게) */
+function loadSaved(): Saved & { error?: string } {
+  let saved: Saved | null = null
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Saved | null
-    if (saved && saved.csv && saved.cueFile) {
-      parseCueFile(saved.csv)   // 형식이 깨졌으면 샘플로
-      return { ...saved, input: AVAILABLE_INPUTS.includes(saved.input) ? saved.input : DEFAULT_INPUT }
-    }
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Saved | null
   } catch {
     // 저장 안 됨 · 깨진 값: 샘플로 시작
   }
-  return SAMPLE
+  if (!saved?.csv || !saved.cueFile) return SAMPLE
+  const input = AVAILABLE_INPUTS.includes(saved.input) ? saved.input : DEFAULT_INPUT
+  try {
+    parseCueFile(saved.csv)
+    return { ...saved, input }
+  } catch (e) {
+    return { ...SAMPLE, name: saved.name, input, error: `${saved.cueFile}: ${messageOf(e)}` }
+  }
 }
 
 function save(value: Saved) {
@@ -97,7 +103,7 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
   const [cueFile, setCueFile] = useState(initial.cueFile)
   const [csv, setCsv] = useState(initial.csv)
   const [cues, setCues] = useState<Cue[]>(() => parseCueFile(initial.csv))
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(initial.error ?? null)
   const [input, setInput] = useState<InputChoice>(initial.input)
   const [audioFile, setAudioFile] = useState<File | null>(null)
   const [codeDraft, setCodeDraft] = useState(code)
@@ -117,7 +123,7 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
     try {
       applyCsv(file.name, decodeCueFile(new Uint8Array(await file.arrayBuffer())))
     } catch (e) {
-      setError(`${file.name}: ${e instanceof Error ? e.message : String(e)}`)
+      setError(`${file.name}: ${messageOf(e)}`)
     }
   }
 

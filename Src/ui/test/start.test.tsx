@@ -1,6 +1,6 @@
 // 시작 화면 (src/StartPanel.tsx): 대본 파일 고르기, 시작 버튼이 꺼지는 때, 접속 코드
 
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import App from '../src/App'
 import { FakeSocket } from './fakeSocket'
@@ -102,4 +102,14 @@ describe('시작 버튼이 꺼진 까닭', () => {
     FakeSocket.last.drop()
     expect([go().disabled, why()]).toEqual([true, '엔진에 연결되면 시작할 수 있어요'])
   })
+})
+
+it('지난번 대본을 이제 열 수 없으면 샘플로 조용히 바꾸지 않고 알려 준다', () => {
+  cleanup()
+  localStorage.setItem('helper.start', JSON.stringify({ name: '시험 공연', cueFile: 'old.csv', csv: `${HEAD}1,1,대사,,응\n1,2,대사,,그래`, input: 'mic' }))
+  render(<App />)
+  FakeSocket.last.open()
+  expect(status()).toContain('old.csv: 3번째 줄: 앞에서 이미 나온 id(1)')
+  expect(screen.getByLabelText<HTMLInputElement>('공연 이름').value).toBe('시험 공연')
+  expect(go().disabled).toBe(true)
 })

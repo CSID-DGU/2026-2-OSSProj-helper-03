@@ -94,6 +94,7 @@ export function parseCueCsv(source: string): Cue[] {
   }
   if (body.length === 0) throw new Error('대본 줄이 없습니다. 제목 줄 아래에 대사를 넣어 주세요')
 
+  const seen = new Set<number>()
   return body
     .map((cells, i) => {
       const line = i + 2
@@ -101,7 +102,10 @@ export function parseCueCsv(source: string): Cue[] {
       const id = Number(get('id'))
       const order = Number(get('order'))
       const type = TYPE_ALIASES[get('type')]
-      if (!Number.isInteger(id)) throw new Error(`${line}번째 줄: id가 숫자가 아닙니다.`)
+      if (get('id') === '' || !Number.isInteger(id)) throw new Error(`${line}번째 줄: id가 숫자가 아닙니다.`)
+      // 번호가 겹치면 송출 · 위치 맞추기가 다른 줄로 갈 수 있음 (자막 JSON 과 같은 규칙)
+      if (seen.has(id)) throw new Error(`${line}번째 줄: 앞에서 이미 나온 id(${id})입니다.`)
+      seen.add(id)
       if (!Number.isInteger(order)) throw new Error(`${line}번째 줄: order가 숫자가 아닙니다.`)
       if (!type) throw new Error(`${line}번째 줄: 알 수 없는 유형 "${get('type')}"`)
       return { id, order, type: trackedType(type, get('text')), speaker: get('speaker'), text: get('text') }

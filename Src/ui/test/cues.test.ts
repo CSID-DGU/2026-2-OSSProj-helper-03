@@ -36,6 +36,8 @@ describe('CSV', () => {
     expect(() => parseCueCsv(`${HEAD}1,1,대사,,응\nx,2,대사,,응`)).toThrow('3번째 줄: id')
     expect(() => parseCueCsv(`${HEAD}1,1.5,대사,,응`)).toThrow('2번째 줄: order')
     expect(() => parseCueCsv(`${HEAD}1,1,춤,,응`)).toThrow('2번째 줄: 알 수 없는 유형 "춤"')
+    expect(() => parseCueCsv(`${HEAD}7,1,대사,,응\n8,2,대사,,응\n7,3,대사,,그래`)).toThrow('4번째 줄: 앞에서 이미 나온 id(7)')
+    expect(() => parseCueCsv(`${HEAD},1,대사,,응`)).toThrow('2번째 줄: id가 숫자가 아닙니다')
   })
 
   it('샘플 대본(1분 연습 · 모의 서버가 씀)을 읽는다', () => {
