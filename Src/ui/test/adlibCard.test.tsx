@@ -268,6 +268,75 @@ describe('고르던 것 붙잡아 두기', () => {
 })
 
 
+describe('못 보낸 글이 남아 있는 동안 들린 애드리브', () => {
+  const box = () => screen.queryByRole<HTMLTextAreaElement>('textbox')
+  const QUIET: State = { ...ADLIB, deviation: null, deviationLog: [], recognitionLog: [] }
+  /** 끊긴 동안 직접 쓴 글을 못 보낸 뒤, 다시 붙어 새 애드리브가 들림 */
+  const left = () => {
+    const c = card(QUIET)
+    press(/^직접 쓰기/)
+    fireEvent.change(box()!, { target: { value: '찻잔이 또 깨졌네' } })
+    c.onSend.mockReturnValueOnce(false)
+    press(/^송출/)
+    c.onSend.mockClear()
+    c.set({ deviation: alert('adlib', T0 + 5000), deviationLog: [logged(T0 + 5000)], anchorCueId: 6 })
+    c.hear(T0 + 6000, '우산이 또 없어졌네. 누가 가져간 거야?')
+    return c
+  }
+
+  it('쓴 글은 그대로 두고, 들린 말로 바꿔 봤다가 돌아올 수 있다', () => {
+    left()
+    expect(box()?.value).toBe('찻잔이 또 깨졌네')
+    press(/^들린 말 보기/)
+    expect(texts()).toEqual(['우산이 또 없어졌네.', '누가 가져간 거야?'])
+    press(/^쓴 글 보기/)
+    expect(box()?.value).toBe('찻잔이 또 깨졌네')
+    expect(screen.getByText(/송출되지 않았어요/)).toBeTruthy()
+  })
+
+  it('글을 보내면 원래 붙을 대사에 붙어 나가고, 그동안 들린 후보가 뜬다', () => {
+    const c = left()
+    press(/^송출/)
+    expect(c.subtitles()).toEqual([`${LINE4}\n찻잔이 또 깨졌네`])
+    expect(box()).toBeNull()
+    expect(texts()).toEqual(['우산이 또 없어졌네.', '누가 가져간 거야?'])
+  })
+
+  it('글을 지워도 후보는 남는다', () => {
+    left()
+    press(/^지우기/)
+    expect(box()).toBeNull()
+    expect(texts()).toHaveLength(2)
+  })
+
+  it('들린 말을 먼저 보내거나 지우면 쓴 글로 돌아온다', () => {
+    const c = left()
+    press(/^들린 말 보기/)
+    press(/^전부 송출/)
+    expect(c.subtitles()).toEqual(['[하나] 꿀도 한 숟갈 넣어 줘\n우산이 또 없어졌네.\n누가 가져간 거야?'])
+    expect(box()?.value).toBe('찻잔이 또 깨졌네')
+    c.hear(T0 + 7000, '아까 분명히 여기 있었는데')
+    press(/^들린 말 보기/)
+    press(/^지우기/)
+    expect(box()?.value).toBe('찻잔이 또 깨졌네')
+    c.set({ now: T0 + 60_000 })
+    press(/^송출/)
+    expect(c.subtitles()).toHaveLength(2)
+    expect(idle()).toBe(true)
+  })
+
+  it('끊기지 않고 보낸 직접 쓰기는 예전처럼 그때까지 들린 말도 보낸 것으로 친다', () => {
+    const c = card(QUIET)
+    press(/^직접 쓰기/)
+    fireEvent.change(box()!, { target: { value: '찻잔이 또 깨졌네' } })
+    c.set({ deviation: alert('adlib', T0), deviationLog: [logged(T0)] })
+    c.hear(T0 + 1000, '찻잔이 또 깨졌네')
+    expect(screen.queryByRole('button', { name: /^들린 말 보기/ })).toBeNull()
+    press(/^송출/)
+    expect(idle()).toBe(true)
+  })
+})
+
 describe('연결이 끊겨 못 보낸 알림', () => {
   const notice = () => screen.queryByText(/연결이 끊겨 송출되지 않았어요/)
 

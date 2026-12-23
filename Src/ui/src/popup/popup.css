@@ -304,6 +304,15 @@
   color: var(--pp-sub);
 }
 
+/* 못 보낸 글과 들린 말을 오가는 단추 */
+.pp-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
 .pp-adlib {
   display: flex;
   flex-direction: column;

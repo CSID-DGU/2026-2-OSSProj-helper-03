@@ -10,6 +10,7 @@
 // - 입력칸을 처음 누르면 맨 앞에 [ ] 를 넣고 그 안에 커서를 둔다. 인물 이름을 바로 쓰고, 비워 두면 보낼 때 지운다
 // - 송출: 고른 후보들을 원래 대사 아래에 한 줄씩. 안 골랐으면 들린 후보 전부. 보낸 후보 가운데 가장 뒤까지를 보낸 것으로 친다
 // - 연결이 끊겨 못 보냈으면 고른 것 · 쓴 글을 그대로 두고 '송출되지 않았어요'를 보여 준다 (예전에는 보낸 것처럼 비웠음)
+// - 못 보낸 글이 남아 있는 동안 새로 들린 애드리브는 '들린 말 보기'로 오가며 볼 수 있다. 글을 보내거나 지워도 후보는 남는다
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { adlibSubtitle, cleanAdlib, NAME_SLOT } from '../adlibText'
@@ -47,6 +48,10 @@ interface Props {
 export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchorCueId, cueById, onSend, consumedFloor = 0, onClear }: Props) {
   const [manual, setManual] = useState(false) // '직접 쓰기'로 열었음
   const [typed, setTyped] = useState('') // 직접 쓰기 글자
+  /** 연결이 끊겨 못 보낸 직접 쓰기 글: 처음 못 보낸 때의 마지막 인식 시각(그 뒤에 들린 말은 새 애드리브로 본다)과 그 글이 붙을 원래 대사.
+   *  예전에는 이 글이 남아 있으면 그동안 들린 후보가 안 보이고, 글을 보내면 후보도 보낸 것으로 쳤음 (QA 12/24) */
+  const [left, setLeft] = useState<{ at: number; anchorId: number | null } | null>(null)
+  const [peek, setPeek] = useState(false) // 못 보낸 글을 두고 들린 말을 보는 중
   const [consumedAt, setConsumedAt] = useState(0) // 전부 송출 · 지우기 때 마지막 인식 시각. 그 뒤 인식만 다시 모은다
   /** 이 카드가 모으고 있는 애드리브 (그 알림의 since) */
   const [lastSince, setLastSince] = useState<number | null>(null)
@@ -81,8 +86,6 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
   const active = deviation !== null && deviation.return_cue_id === null
   /** 지금 알림이 이 카드가 모으고 있는 그 애드리브인지 (고르던 중에 새 애드리브 알림이 오면 아님) */
   const tracking = active && deviation.since === lastSince
-  const anchor = anchorId !== null ? cueById.get(anchorId) : undefined
-
   // 입력칸을 처음 누르면 맨 앞 [ ] 안으로 커서. 마우스로 누르면 브라우저가 누른 자리에 커서를 두므로 뗄 때 한 번 더
   useLayoutEffect(() => {
     if (slotNext.current === null) return
@@ -99,11 +102,11 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
   // 후보를 고르던 중에 복귀 알림이 오면 카드가 통째로 닫혔음 (12/10). 이제 보낸 곳(consumedAt)만 기억한다
   let from = Infinity
   let to = Infinity
-  if (!manual && lastSince !== null) {
+  if ((!manual || left) && lastSince !== null) {
     from = heardFrom(deviationLog, lastSince)
     if (endedAt !== null) to = endedAt - RETURN_MSG_MARGIN_MS
   }
-  from = Math.max(from, consumedAt, consumedFloor)
+  from = Math.max(from, consumedAt, consumedFloor, left?.at ?? 0)
   const heardNow = recognitionLog.filter((e) => e.at > from && e.at < to)
   // 후보를 고르거나 고치는 중이면 그때 보던 후보는 그대로 붙잡아 둔다. 복귀 알림으로 모으는 구간이 바뀌거나 새 인식이
   // 들어오면 후보가 다시 나뉘어, 고르던 후보 · 고친 글자가 엉뚱한 후보에 붙거나 사라졌음 (12/9 시연 녹화).
@@ -134,11 +137,17 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
   const picked = pieces.filter((p) => sel.from === from && sel.starts.includes(p.start))
   const edited = pieces.some((p) => editMap[p.start] !== undefined)
 
-  const open = manual || picked.length > 0 || edited || ((tracking || lingering) && pieces.length > 0)
-  const thisCard = manual ? 'manual' : `${lastSince}`
+  const heardAny = picked.length > 0 || edited || ((tracking || lingering) && pieces.length > 0)
+  const open = manual || heardAny
+  if (peek && !heardAny) setPeek(false) // 볼 후보가 없어지면 쓴 글로. 그 뒤 새로 들려도 글을 고치는 중에 화면이 바뀌지 않게
+  /** 직접 쓰기 칸을 보여 주는지 (못 보낸 글이 있으면 후보가 있을 때만 후보로 바꿔 볼 수 있음) */
+  const writing = manual && !(peek && heardAny)
+  const thisCard = writing ? 'manual' : `${lastSince}`
+  const lineId = writing && left ? left.anchorId : anchorId
+  const anchor = lineId !== null ? cueById.get(lineId) : undefined
 
   const linesOf = (list: AdlibPiece[]) => list.map((p) => cleanAdlib(textOf(p))).filter(Boolean)
-  const outgoing = manual ? [cleanAdlib(typed)].filter(Boolean) : linesOf(picked.length > 0 ? picked : pieces)
+  const outgoing = writing ? [cleanAdlib(typed)].filter(Boolean) : linesOf(picked.length > 0 ? picked : pieces)
   const ready = outgoing.length > 0
 
   const toggle = (p: AdlibPiece) => {
@@ -152,16 +161,29 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
     setEdits({ from, map: { ...editMap, [start]: value } })
   }
 
-  const clearAll = () => {
+  /** 직접 쓴 글을 비운다 (들린 후보는 그대로) */
+  const dropTyped = () => {
     stopSlot()
     setManual(false)
     setTyped('')
+    setLeft(null)
+    setPeek(false)
+    setUnsentIn(null)
+    if (left) setConsumedAt((at) => Math.max(at, left.at))
+  }
+
+  const clearAll = () => {
+    stopSlot()
+    if (!left) {
+      setManual(false)
+      setTyped('')
+    }
     setSel({ from: NaN, starts: [] })
     setEdits({ from: NaN, map: {} })
     setUnsentIn(null)
   }
 
-  // 지우기 · 전부 송출: 지금까지 들린 말을 모두 보낸 것으로
+  // 지우기 · 전부 송출: 지금까지 들린 말을 모두 보낸 것으로 (못 보낸 글은 따로 남는다)
   const reset = () => {
     clearAll()
     setConsumedAt(recognitionLog[recognitionLog.length - 1]?.at ?? now)
@@ -193,8 +215,10 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
 
   const send = () => {
     if (!ready) return
-    if (manual) {
-      if (emit(outgoing, 'manual')) reset()
+    if (writing) {
+      if (!emit(outgoing, 'manual')) setLeft((l) => l ?? { at: recognitionLog[recognitionLog.length - 1]?.at ?? now, anchorId })
+      else if (left) dropTyped()
+      else reset()
     } else if (picked.length > 0) {
       sendPieces(picked)
     } else if (emit(outgoing, 'recognized')) {
@@ -230,15 +254,23 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
     )
   }
 
-  const listed = !manual && pieces.length > 0
+  const listed = !writing && pieces.length > 0
 
   return (
     <section className="pp-card pp-adlib" aria-label="애드리브">
       <header className="pp-adlib-head">
-        <h2>{manual ? '애드리브 직접 쓰기' : '애드리브가 들렸어요'}</h2>
+        <h2>{writing ? '애드리브 직접 쓰기' : '애드리브가 들렸어요'}</h2>
         {tracking && <span className="pp-chip">듣는 중</span>}
       </header>
       {waiting && <p className="pp-hint pp-waiting">새 애드리브가 또 들렸어요. 지금 고른 것을 보내거나 지우면 나타나요</p>}
+      {left && heardAny && (
+        <p className="pp-hint pp-waiting pp-left">
+          {writing ? '그사이 애드리브가 또 들렸어요' : '못 보낸 글이 남아 있어요'}
+          <button className="pp-link" onClick={() => setPeek(writing)}>
+            {writing ? '들린 말 보기' : '쓴 글 보기'}
+          </button>
+        </p>
+      )}
 
       {listed && (
         <div className="pp-pieces-wrap">
@@ -306,7 +338,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
         </div>
       )}
 
-      {manual && (
+      {writing && (
         <textarea
           ref={manualBox}
           className="pp-adlib-text"
@@ -343,7 +375,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
         </label>
       )}
 
-      {unsentIn === thisCard && (
+      {(writing && left ? true : unsentIn === thisCard) && (
         <p className="pp-unsent" role="alert">
           연결이 끊겨 송출되지 않았어요. 다시 연결되면 한 번 더 보내 주세요
         </p>
@@ -353,14 +385,15 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchor
         <button
           className="pp-ghost"
           onClick={() => {
-            reset()
+            if (writing && left) dropTyped()
+            else reset()
             onClear?.()
           }}
         >
           지우기
         </button>
         <button className="pp-send" onClick={send} disabled={!ready}>
-          {manual ? '송출' : picked.length > 0 ? `고른 ${picked.length}줄 송출` : pieces.length > 1 ? '전부 송출' : '송출'}
+          {writing ? '송출' : picked.length > 0 ? `고른 ${picked.length}줄 송출` : pieces.length > 1 ? '전부 송출' : '송출'}
           <kbd>Enter</kbd>
         </button>
       </div>
