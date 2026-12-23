@@ -48,7 +48,7 @@ function initialCode(): string {
   return fromUrl ?? ''
 }
 
-/** 이 창에만 둔 주소의 코드를 치운다. 맞는 코드였으면 다음에도 쓰게 저장하고, 틀렸으면 버린다 (저장해 둔 코드는 그대로) */
+/** 이 창에만 둔 코드(주소로 받았거나 손으로 넣은 것)를 치운다. 맞는 코드였으면 다음에도 쓰게 저장하고, 틀렸으면 버린다 (저장해 둔 코드는 그대로) */
 function settleCode(right: boolean) {
   try {
     const code = sessionStorage.getItem(CODE_KEY)
@@ -64,6 +64,8 @@ export default function App() {
   const [code, setCode] = useState(initialCode)
   /** '연결'을 누른 횟수. 같은 코드로 다시 눌러도 새로 연결해 본다 */
   const [attempt, setAttempt] = useState(0)
+  /** 손으로 코드를 넣은 횟수. 이미 붙어 있는 코드를 다시 넣었을 때도 저장하게 */
+  const [typed, setTyped] = useState(0)
   const { state, send, air, endShow, sendAudio, reset, resumed, reconnect } = useEngine(engineUrl(code), attempt)
   const [show, setShow] = useState<Show | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
@@ -109,15 +111,19 @@ export default function App() {
 
   useEffect(() => {
     if (state.connection === 'denied') settleCode(false)
+  }, [state.connection])
+  useEffect(() => {
     if (state.connection !== 'open') return
     const timer = setTimeout(() => settleCode(true), CODE_OK_MS)
     return () => clearTimeout(timer)
-  }, [state.connection])
+  }, [state.connection, typed])
 
+  /** 손으로 넣은 코드도 주소의 코드처럼 이 창에만 두고, 연결된 뒤에 저장한다. 바로 저장하면 틀린 코드로 '연결'을 눌렀을 때
+   *  저장해 둔 맞는 코드가 없어졌음 (QA 12/24) */
   const changeCode = (next: string) => {
-    settleCode(false)
+    setTyped((n) => n + 1)
     try {
-      localStorage.setItem(CODE_KEY, next)
+      sessionStorage.setItem(CODE_KEY, next)
     } catch {
       // 저장이 막혀 있어도 이번 접속에는 지장 없음
     }
