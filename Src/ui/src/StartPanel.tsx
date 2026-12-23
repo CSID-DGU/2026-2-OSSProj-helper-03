@@ -272,9 +272,9 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
             <p className="muted small">소리는 저장하지 않고, 음성인식(Google)에만 보냅니다.</p>
           )}
         </fieldset>
-        <p className="muted small">
+        <div className="muted small">
           관객 휴대폰 자막 QR <AudienceQrButton className="link small" />
-        </p>
+        </div>
       </details>
     </main>
   )
