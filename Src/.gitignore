@@ -15,3 +15,5 @@ logs/
 *.wav
 *.mp3
 models/
+# 12/23 전에 빈 HF_HOME 으로 켜면 whisper 모델이 여기 받아졌음 (이제 안 생김, 지워도 됨)
+/hub/
