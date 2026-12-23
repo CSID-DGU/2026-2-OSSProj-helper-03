@@ -92,6 +92,7 @@ export function parseCueCsv(source: string): Cue[] {
   if (missing.length > 0) {
     throw new Error(`필요한 열이 없습니다: ${missing.join(', ')}`)
   }
+  if (body.length === 0) throw new Error('대본 줄이 없습니다. 제목 줄 아래에 대사를 넣어 주세요')
 
   return body
     .map((cells, i) => {

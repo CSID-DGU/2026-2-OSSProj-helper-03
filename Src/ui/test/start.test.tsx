@@ -67,3 +67,39 @@ describe('틀린 대본 파일', () => {
     expect(value).toBe('')
   })
 })
+
+describe('시작 버튼이 꺼진 까닭', () => {
+  const why = () => document.getElementById(go().getAttribute('aria-describedby') ?? '')?.textContent ?? null
+
+  it('누를 수 있으면 아무 말도 없다', () => {
+    expect(go().disabled).toBe(false)
+    expect(why()).toBeNull()
+  })
+
+  it('공연 이름, 대본 파일, 녹음 파일 가운데 빠진 것을 알려 준다', async () => {
+    const name = screen.getByLabelText('공연 이름')
+    fireEvent.change(name, { target: { value: '  ' } })
+    expect([go().disabled, why()]).toEqual([true, '공연 이름을 적어 주세요'])
+    fireEvent.change(name, { target: { value: '시험 공연' } })
+
+    await pick('wrong.csv', '')
+    expect([go().disabled, why()]).toEqual([true, '대본 파일을 다시 골라 주세요'])
+    fireEvent.click(screen.getByRole('button', { name: '샘플 대본으로' }))
+
+    fireEvent.click(screen.getByLabelText(/^내 녹음 파일/))
+    expect([go().disabled, why()]).toEqual([true, "아래 '시험용 설정'에서 녹음 파일을 골라 주세요"])
+    fireEvent.change(screen.getByLabelText('녹음 파일'), { target: { files: [new File(['x'], 'a.wav')] } })
+    expect([go().disabled, why()]).toEqual([false, null])
+  })
+
+  it('제목 줄만 있는 CSV 는 0줄로 열지 않고 알려 준다', async () => {
+    await pick('head.csv', HEAD)
+    expect(status()).toContain('head.csv: 대본 줄이 없습니다')
+    expect(go().disabled).toBe(true)
+  })
+
+  it('엔진과 끊겨 있으면 연결을 기다린다고 알려 준다', () => {
+    FakeSocket.last.drop()
+    expect([go().disabled, why()]).toEqual([true, '엔진에 연결되면 시작할 수 있어요'])
+  })
+})

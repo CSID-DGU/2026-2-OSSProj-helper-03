@@ -131,6 +131,20 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
   const options = INPUT_OPTIONS.filter((o) => AVAILABLE_INPUTS.includes(o.choice))
   const showCode = NEED_CODE || connection === 'denied'
 
+  /** 시작 버튼이 꺼진 까닭 하나 (화면 위쪽 것부터). 시작할 수 있으면 null */
+  const blocked =
+    connection === 'denied'
+      ? '접속 코드를 넣고 연결을 눌러 주세요'
+      : connection !== 'open'
+        ? '엔진에 연결되면 시작할 수 있어요'
+        : name.trim() === ''
+          ? '공연 이름을 적어 주세요'
+          : error !== null // 틀린 파일을 고른 채 앞에 고른 대본으로 시작하지 않게
+            ? '대본 파일을 다시 골라 주세요'
+            : input === 'browser-file' && audioFile === null
+              ? "아래 '시험용 설정'에서 녹음 파일을 골라 주세요"
+              : null
+
   return (
     <main className="start">
       <header className="start-head">
@@ -206,17 +220,17 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
 
       <button
         className="start-go"
-        disabled={
-          connection !== 'open' ||
-          error !== null || // 틀린 파일을 고른 채 앞에 고른 대본으로 시작하지 않게
-          cues.length === 0 ||
-          name.trim() === '' ||
-          (input === 'browser-file' && audioFile === null)
-        }
+        disabled={blocked !== null}
+        aria-describedby={blocked ? 'start-blocked' : undefined}
         onClick={start}
       >
         시작
       </button>
+      {blocked && (
+        <p id="start-blocked" className="muted small">
+          {blocked}
+        </p>
+      )}
 
       {/* 팀 시험용: 소리 입력 고르기 · 관객 QR. 오퍼레이터는 열지 않아도 됨 */}
       <details className="start-more">
