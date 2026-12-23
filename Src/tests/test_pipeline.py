@@ -509,3 +509,18 @@ def test_late_result_after_pause_opens_no_alert(sample_cues):
     assert of(msgs, "deviation.alert") == []
     pipe.say(chat)
     assert [m["return_cue_id"] for m in of(msgs, "deviation.alert")] == [None]
+
+
+def test_operator_jump_to_untracked_line_goes_to_the_line_before(sample_cues):
+    """대본 목록에서 음향 · 안내 · 암전 줄을 눌러 위치를 맞추면 바로 앞의 추적하는 줄로 간다 (예전에는 아무 일도 안 일어남)."""
+    from engine.audio_input import TextSource
+    from engine.pipeline import TypedInput
+
+    msgs = []
+    pipe = Pipeline(sample_cues, TextSource(), TypedInput(), msgs.append)
+    before = first = next(c.id for c in sample_cues if c.type in ("dialogue", "lyric"))   # 앞에 추적하는 줄이 없으면 첫 줄
+    for c in sample_cues:
+        before = c.id if c.type in ("dialogue", "lyric") else before
+        assert pipe.jump_to(c.id) and msgs[-1]["cue_id"] == before == pipe.aligner.current.id
+    assert sample_cues[0].id != first and {c.type for c in sample_cues} >= {"sound", "notice"}
+    assert not pipe.jump_to(99999)

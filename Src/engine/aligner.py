@@ -226,6 +226,8 @@ class Aligner:
         self.items = [cues[k] for k in kept]
         if not self.items:
             raise ValueError("추적할 큐(대사·가사)가 없습니다.")
+        # 큐 번호 → 위치를 맞출 줄. 추적하지 않는 큐(음향 · 암전 · 안내)는 바로 앞의 추적하는 줄, 앞에 없으면 첫 줄
+        self.jump_idx = {c.id: max(0, bisect_right(kept, k) - 1) for k, c in enumerate(cues)}
         # i 줄과 다음 줄 사이에 추적하지 않는 큐(음향 · 암전 · 안내)가 있거나 장면이 바뀌는 곳 (echo_pace 가 안 넘어감)
         self.breaks = {i for i in range(len(kept) - 1)
                        if kept[i + 1] - kept[i] > 1 or self.items[i].scene != self.items[i + 1].scene}
@@ -327,7 +329,7 @@ class Aligner:
 
     def jump_to(self, cue_id: int) -> bool:
         """위치 맞추기 (오퍼레이터가 지정). 추적 대상이 아닌 큐면 그 앞의 추적 큐로."""
-        idx = next((i for i, c in enumerate(self.items) if c.id == cue_id), None)
+        idx = self.jump_idx.get(cue_id)
         if idx is None:
             return False
         self.pos, self.miss, self.pending, self.stale, self.at = idx, 0, [], 0, self.clock
