@@ -55,7 +55,7 @@ def next_kind(ws, kind, timeout=5.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         msg = ws.receive_json()
-        if msg["kind"] == kind:
+        if msg.get("kind") == kind:            # link.ping 은 kind 가 없음
             return msg
     raise AssertionError(f"{kind} 를 못 받음")
 
@@ -104,7 +104,8 @@ def test_audience_limit(monkeypatch):
 def test_audience_that_sends_anything_is_closed(send):
     """관객 화면은 보내는 것이 없다. 무엇이든 보내면 닫아서 엔진 자원을 잡고 있지 못하게 하고, 다른 휴대폰은 그대로 둔다."""
     with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone, client.websocket_connect("/audience") as other:
-        phone.receive_json(), other.receive_json()
+        for ws in (phone, other):
+            assert [ws.receive_json()["type"] for _ in range(2)] == ["audience.subtitle", "link.ping"]
         send(other)
         assert other.receive() == {"type": "websocket.close", "code": 1008, "reason": "read only"}
         assert len(hub.clients) == 1
@@ -173,3 +174,49 @@ def test_phone_that_missed_a_line_is_closed_so_it_comes_back(monkeypatch, caplog
     assert [p.closed for p in phones] == [None, 1011, 1011, None]
     assert room.clients == {phones[0], phones[3]}
     assert len(caplog.records) == 1 and "2대" in caplog.records[0].getMessage()
+
+
+def test_phone_hears_the_link_even_when_nothing_is_sent(monkeypatch):
+    """붙자마자 지금 자막과 신호를 받고, 회차가 없어도 끝난 뒤에도 신호가 이어진다. 휴대폰은 이것이 끊긴 것으로 죽은 연결을 알아챈다.
+    신호는 회차 · 음성인식 · 휴대폰 수를 건드리지 않는다."""
+    monkeypatch.setattr("server.audience.PING_SEC", 0.05)
+    with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone:
+        assert [phone.receive_json()["type"] for _ in range(5)] == ["audience.subtitle"] + ["link.ping"] * 4
+        assert not srv._live and len(hub.clients) == 1
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "session.start", "show_id": "신호", "cue_file": "sample_cues.csv", "input": "text"})
+            ws.send_json({"type": "session.end", "show_id": "신호"})
+            next_kind(phone, "end")
+        assert [phone.receive_json() for _ in range(3)] == [{"type": "link.ping"}] * 3
+
+
+def test_ping_closes_a_phone_it_cannot_reach(monkeypatch):
+    """자막이 안 나가는 동안에도 신호를 못 보낸 휴대폰은 닫고, 떠난 휴대폰에 보내던 일은 남지 않는다."""
+    monkeypatch.setattr("server.audience.SEND_TIMEOUT_SEC", 0.05)
+    monkeypatch.setattr("server.audience.PING_SEC", 0.05)
+
+    class Visitor(Phone):
+        async def accept(self):
+            self.gone = asyncio.Event()
+
+        async def receive(self):
+            await self.gone.wait()
+            return {"type": "websocket.disconnect"}
+
+    async def visit():
+        room, phones = AudienceHub(), [Visitor("ok"), Visitor("ok")]
+        visits = [asyncio.create_task(room.serve(p)) for p in phones]
+        await asyncio.sleep(0.2)
+        phones[1].how = "stuck"
+        await asyncio.sleep(0.3)
+        assert [p.closed for p in phones] == [None, 1011] and room.clients == {phones[0]}
+        for p in phones:
+            p.gone.set()
+        await asyncio.gather(*visits)
+        await asyncio.sleep(0)
+        assert not room.clients and len(asyncio.all_tasks()) == 1
+        heard = len(phones[0].got)
+        await asyncio.sleep(0.2)
+        assert heard > 5 and len(phones[0].got) == heard
+
+    asyncio.run(visit())

@@ -8,6 +8,8 @@
           노래 가사는 3 ~ 4줄 묶음을 한 번에 (text 에 줄바꿈으로, song_block)
 - tone  : line(대사 · 가사 · 안내 · 임시 자막, 흰색) / desc(음향 같은 상황 설명, 주황색)
 - 늦게 들어온 휴대폰에는 지금 화면 상태를 바로 한 번 보낸다.
+- 그 밖에 link.ping 을 붙자마자 한 번, 그 뒤 5초마다 보낸다 (회차가 없거나 끝난 뒤에도). 휴대폰이 잠들었다 깨거나 공유기를 옮겨 타면 끊겼다는
+  신호도 없이 연결이 죽을 수 있어서, 화면이 이 신호가 끊긴 것을 보고 다시 붙는다. 이것을 모르는 예전 관객 화면은 버린다.
 - 관객 화면은 보내는 것이 없다. 무엇이든 보내면 관객 화면이 아니므로 바로 닫는다 (1008).
 
 HELPER_AUDIENCE_MAX (기본 200): 동시에 붙을 수 있는 휴대폰 수. 0 이면 관객 화면을 끈다 (붙으면 바로 닫음).
@@ -25,6 +27,8 @@ from engine.cue_loader import Cue
 log = logging.getLogger("helper.audience")
 
 SEND_TIMEOUT_SEC = 2.0   # 느린 휴대폰 하나 때문에 다른 휴대폰이 늦지 않게
+PING_SEC = 5.0           # 휴대폰마다 이 간격으로 link.ping. 화면(ui/src/audience/AudienceView.tsx)은 15초 동안 아무것도 안 오면 다시 붙는다
+PING = json.dumps({"type": "link.ping"})
 
 
 def subtitle_text(cue: Cue) -> str:
@@ -98,16 +102,26 @@ class AudienceHub:
             return
         self.clients.add(ws)
         log.info("관객 화면 연결 (%d대)", len(self.clients))
+        pinger = None
         try:
             await ws.send_text(json.dumps(self.current, ensure_ascii=False))
+            pinger = asyncio.create_task(self._ping(ws))
             if (await ws.receive())["type"] != "websocket.disconnect":
                 log.warning("관객 연결이 메시지를 보내서 닫음")
                 await ws.close(code=1008, reason="read only")
         except Exception:   # 끊김
             pass
         finally:
+            if pinger:
+                pinger.cancel()
             self.clients.discard(ws)
             log.info("관객 화면 끊김 (%d대)", len(self.clients))
+
+    async def _ping(self, ws: WebSocket):
+        """휴대폰마다 따로 돈다. 붙은 때가 저마다 달라 200대에도 한꺼번에 보내지 않고, 멈췄을 때 화면들이 알아채는 때도 흩어진다."""
+        while ws in self.clients:
+            await self._broadcast(PING, [ws])
+            await asyncio.sleep(PING_SEC)
 
     def publish(self, msg: dict):
         """상태를 바꾸고 붙어 있는 휴대폰 모두에 보낸다 (기다리지 않음. 실패한 휴대폰은 닫아서 다시 붙게 함)."""
@@ -115,8 +129,8 @@ class AudienceHub:
         if self.clients:
             asyncio.get_running_loop().create_task(self._broadcast(json.dumps(msg, ensure_ascii=False)))
 
-    async def _broadcast(self, text: str):
-        clients, failed = list(self.clients), []
+    async def _broadcast(self, text: str, clients: list[WebSocket] | None = None):
+        clients, failed = list(self.clients) if clients is None else clients, []
 
         async def one(ws: WebSocket):
             try:

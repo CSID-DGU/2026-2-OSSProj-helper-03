@@ -129,6 +129,7 @@ export interface DeviationDismiss {
 
 /**
  * (추가) 엔진 → 관객 휴대폰 자막 화면 (/audience, 보기 전용). 오퍼레이터가 송출할 때마다 한 번, 붙자마자 지금 상태를 한 번.
+ * 그 밖에 연결이 살아 있다는 link.ping 이 5초마다 온다 (t 없음, src/audience/useAudience.ts).
  * kind: none(회차 시작, 자막 전) / line(자막 한 줄) / blank(화면 끔: 암전 줄, 관객 화면 비우기) / end(회차 끝)
  * tone: line(대사 · 가사 · 안내 · 임시 자막, 흰색) / desc(음향 같은 상황 설명, 주황색)
  */
