@@ -88,7 +88,7 @@ from server.audience import cue_message, hub as audience
 from server.audience import message as audience_message
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-log = logging.getLogger("helper.server")
+log = logging.getLogger("helper.server")   # 화면이 보낸 값은 %.200r 로 적는다: 줄바꿈으로 가짜 로그 줄을 끼워 넣거나 로그를 채우지 못하게
 
 _engines: dict[str, STTEngine] = {}
 _audio_file: Path | None = None   # 진행 중인 녹음 재생 회차의 녹음 (GET /session/audio)
@@ -109,6 +109,8 @@ PING_SEC = 1.0                    # link.hello 를 보낸 화면에 이 간격�
 LATE_SEC = 4.0                    # 송출에 붙어 온 seen(화면이 마지막으로 받은 link.ping)이 이보다 오래됐으면 버린다.
                                   # 멀쩡하면 1초 남짓(link.ping 간격 + 오가는 시간)이고, 와이파이가 2 ~ 3초 흔들린 것까지는 내보낸다
 SENDS = ("cue.send", "subtitle.send", "screen.clear")   # 관객에게 나가는 것 (늦으면 버리는 것)
+SUBTITLE_MAX = 1000                # 임시 자막 최대 글자 수 (넘는 뒤는 자름). 휴대폰 한 화면에 들어가는 것보다 훨씬 많다
+SHOW_ID_MAX = 200                 # 관객 화면 메시지에 같이 가는 공연 이름의 최대 글자 수
 NOT_A_NUMBER = (TypeError, ValueError, OverflowError)   # int() 가 내는 오류 (1e999 처럼 너무 큰 수는 OverflowError)
 START_GAP_SEC = 2.0               # 음성인식 회차는 앞 회차를 연 지 이만큼 지나야 연다. 회차를 닫아도 보낸 인식 요청은 끝까지 돌아서, 쉬지 않고
                                   # 새로 열면 요청이 겹쳐 요금이 늚 (12/23). 새 연결(다시 붙은 화면)은 기다렸다 열고, 같은 연결에서
@@ -222,7 +224,7 @@ def start_session(msg: dict, emit) -> Pipeline:
     _audio_file = audio_path if mode == "file" else None
     align = parse_settings(env("HELPER_ALIGN"))
     detect = parse_settings(env("HELPER_DETECT"), DeviationDetector)
-    log.info("큐 %s, %s, 음성인식 %s%s%s", cue_name, src, stt.label, f", 추적기 {align}" if align else "",
+    log.info("큐 %.200r, %s, 음성인식 %s%s%s", cue_name, src, stt.label, f", 추적기 {align}" if align else "",
              f", 이탈 감지 {detect}" if detect else "")
     pipe = Pipeline(cues, audio, stt, emit,
                     hints=env("HELPER_HINTS", "1") != "0",
@@ -289,6 +291,12 @@ def is_late(msg: dict) -> bool:
 def send_key(msg: dict) -> tuple:
     """무엇을 내보내는 메시지인지. 같은 것을 다시 보냈는지 견줄 때 쓴다."""
     return msg.get("type"), msg.get("cue_id"), msg.get("text")
+
+
+def show_id_of(msg: dict) -> str | None:
+    """공연 이름. 송출할 때마다 관객 휴대폰 모두에 같이 가므로 길면 자르고, 글자가 아니면 뺀다."""
+    show_id = msg.get("show_id")
+    return show_id[:SHOW_ID_MAX] if isinstance(show_id, str) else None
 
 
 def client_id_of(msg: dict) -> str | None:
@@ -454,7 +462,7 @@ async def ws_endpoint(ws: WebSocket):
                 log.warning("JSON 이 아닌 메시지 무시")
                 continue
             if not isinstance(msg, dict):   # 틀린 메시지 하나로 연결이 끊기고 회차가 끝나지 않게
-                log.warning("모양이 틀린 메시지 무시: %.200s", msg)
+                log.warning("모양이 틀린 메시지 무시: %.200r", msg)
                 continue
             kind = msg.get("type")
             cid = client_id_of(msg) if kind in ("session.start", "session.end") else None
@@ -505,7 +513,7 @@ async def ws_endpoint(ws: WebSocket):
                         await asyncio.sleep(max(0.0, _last_open + START_GAP_SEC - time.monotonic()))
                     started = await loop.run_in_executor(None, start_session, msg, emit)
                 except Exception as ex:   # 키 없음 · 파일 없음 · 마이크 오류 등: 서버 로그와 화면에 알린다
-                    log.error("회차 시작 실패: %s", ex)
+                    log.error("회차 시작 실패: %.500r", str(ex))
                     emit(engine_error(str(ex), "session.start"))   # 원인만. '회차를 못 엶'은 화면이 붙인다
                     stop_pipe()
                     continue
@@ -521,11 +529,11 @@ async def ws_endpoint(ws: WebSocket):
                     _last_open = opened_at = time.monotonic()
                     _daily.start(pipe)
                 _on_air = me
-                show_id = msg.get("show_id")
+                show_id = show_id_of(msg)
                 if resume:   # 끊겼다 다시 붙은 화면: 마지막 위치에서 이어서. 관객 화면은 그대로 둔다
                     cue_id = msg.get("resume_cue_id")
                     pipe.record("resume", cue=cue_id)
-                    log.info("연결이 다시 붙어 회차를 이어서 엶 (#%s)", cue_id)
+                    log.info("연결이 다시 붙어 회차를 이어서 엶 (#%.50r)", cue_id)
                     if isinstance(cue_id, int) and not pipe.jump_to(cue_id):
                         log.warning("이어서 열 위치를 모름: #%s", cue_id)
                 else:
@@ -549,7 +557,7 @@ async def ws_endpoint(ws: WebSocket):
                 if cid and not pipe:
                     # 끊긴 동안 '회차 종료'를 누른 화면이 다시 붙어 보낸 것. 엔진이 예전 연결이 끊긴 줄 아직 모르면 그 회차를 멈춘다
                     me = cid
-                    show_id = msg.get("show_id")
+                    show_id = show_id_of(msg)
                     _deadlines.pop(cid, None)
                     holder = _seats.get(cid)
                     if holder and holder is not hand_over:
@@ -559,14 +567,14 @@ async def ws_endpoint(ws: WebSocket):
                 ours = may_air()
                 stop_pipe()
                 if not ours:
-                    log.info("이 화면이 연 회차가 없어 관객 화면은 그대로 둠: %s", msg.get("show_id"))
+                    log.info("이 화면이 연 회차가 없어 관객 화면은 그대로 둠: %.200r", msg.get("show_id"))
                     answer(msg, "no-session")
                     continue
                 if _on_air == me:
                     _on_air = None
                 audience.publish(audience_message("end", show_id))
                 answer(msg)
-                log.info("회차 종료: %s", msg.get("show_id"))
+                log.info("회차 종료: %.200r", msg.get("show_id"))
             elif kind in SENDS and may_air() and already_out(msg):   # 늦게 닿았어도 이미 나간 것이므로 먼저 본다
                 log.info("이미 내보낸 것을 다시 보냄. 답만 함: %s", kind)
                 answer(msg)
@@ -588,16 +596,16 @@ async def ws_endpoint(ws: WebSocket):
                 try:
                     cue_id = int(msg.get("cue_id"))
                 except NOT_A_NUMBER:
-                    log.warning("position.set: cue_id 가 숫자가 아님: %s", msg)
+                    log.warning("position.set: cue_id 가 숫자가 아님: %.200r", msg)
                     continue
                 if not pipe or not pipe.jump_to(cue_id):
                     log.warning("position.set 무시: 회차가 없거나 모르는 큐 #%s", cue_id)
             elif kind == "subtitle.send":
                 # 애드리브 임시 자막 → 긴급 문구 신호 (emergence)
-                text = str(msg.get("text") or "").strip()
-                log.info("임시 자막 송출 (%s): %s", msg.get("source"), text)
+                text = str(msg.get("text") or "").strip()[:SUBTITLE_MAX]
+                log.info("임시 자막 송출 (%.50r): %.200r", msg.get("source"), text)
                 if pipe:
-                    pipe.record("subtitle", text=msg.get("text"), source=msg.get("source"))
+                    pipe.record("subtitle", text=text, source=msg.get("source"))
                 if text:
                     ok = send_signal(text_signal(text))
                     audience.publish(audience_message("line", show_id, text))
@@ -608,13 +616,13 @@ async def ws_endpoint(ws: WebSocket):
                 # 대본 큐 송출: 오퍼레이터가 확인하고 누른 줄 하나 → 그 줄 번호 신호 (암전 줄은 화면 끄기).
                 # 가사는 화면이 묶음 첫 줄 번호를 보내고, 관객 화면에는 3 ~ 4줄 묶음을 한 번에 띄운다
                 auto = bool(msg.get("auto"))
-                log.info("큐 송출: #%s%s", msg.get("cue_id"), " (자동)" if auto else "")
+                log.info("큐 송출: #%.50r%s", msg.get("cue_id"), " (자동)" if auto else "")
                 if pipe:
                     pipe.record("send", cue=msg.get("cue_id"), auto=auto)
                 try:
                     cue_id = int(msg.get("cue_id"))
                 except NOT_A_NUMBER:
-                    log.warning("cue.send: cue_id 가 숫자가 아님: %s", msg)
+                    log.warning("cue.send: cue_id 가 숫자가 아님: %.200r", msg)
                     answer(msg, "no-cue")
                     continue
                 cue = pipe.cues.get(cue_id) if pipe else None
@@ -634,7 +642,7 @@ async def ws_endpoint(ws: WebSocket):
                 try:
                     since = int(msg.get("since"))
                 except NOT_A_NUMBER:
-                    log.warning("deviation.dismiss: since 가 숫자가 아님: %s", msg)
+                    log.warning("deviation.dismiss: since 가 숫자가 아님: %.200r", msg)
                     continue
                 if pipe:
                     pipe.dismiss(since)
@@ -646,11 +654,11 @@ async def ws_endpoint(ws: WebSocket):
                 else:
                     log.warning("listen.set: 진행 중인 회차가 없음")
             elif kind == "settings.update":
-                log.info("설정 변경: %s", msg)
+                log.info("설정 변경: %.200r", msg)
                 if pipe:
                     pipe.record("settings", **{k: v for k, v in msg.items() if k not in ("type", "kind", "self")})
             else:
-                log.warning("모르는 메시지: %s", msg)
+                log.warning("모르는 메시지: %.200r", msg)
     except WebSocketDisconnect:
         pass
     finally:
