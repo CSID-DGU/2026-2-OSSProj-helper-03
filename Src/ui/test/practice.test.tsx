@@ -87,6 +87,15 @@ describe('안내대로', () => {
     for (const name of ['회차 종료', '팀 화면', '같이 보기', '관객 QR']) expect(screen.queryByRole('button', { name })).toBeNull()
   })
 
+  it("자막 넘기기 '자동'을 켜면 연습에서는 안 나간다고 알려 준다", () => {
+    press('자동')
+    expect(screen.queryByText('말하는 줄을 따라 나가요')).toBeNull()
+    expect(screen.getByText('멈춤 · 연습에서는 안 나가요')).toBeTruthy()
+    press('수동')
+    expect(screen.queryByText(/^멈춤/)).toBeNull()
+    nothingLeaked(false)
+  })
+
   it('보낸 애드리브에 메모를 써도 기록에 남기지 않는다', () => {
     toSend()
     press(/^전부 송출/)

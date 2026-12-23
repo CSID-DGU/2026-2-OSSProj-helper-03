@@ -157,7 +157,7 @@ export function PracticeScreen({ onDone }: { onDone: () => void }) {
       onEnd={onDone}
       onTeamView={() => {}}
       autoSend={auto}
-      autoHold={null}
+      autoHold={auto ? { why: '연습에서는 안 나가요' } : null}
       onAuto={setAuto}
       adlibConsumedAt={0}
       poppedOut={false}
