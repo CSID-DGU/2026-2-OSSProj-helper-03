@@ -580,10 +580,12 @@
 }
 
 /* 자막 넘기기 수동 / 자동 (팀 화면과 같은 상태) */
+/* 자리가 모자라면 뒤의 '멈춤 · 까닭'이나 단추가 다음 줄로 내려간다 (한 줄에 두면 폭 260에서 '자막 넘기기'가 한 글자씩 세로로 쪼개졌음) */
 .pp-mode {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 6px 10px;
   font-size: 13px;
   border: 1px solid var(--pp-line);
@@ -597,6 +599,7 @@
 }
 
 .pp-mode-label {
+  flex: none;
   font-weight: 600;
 }
 
