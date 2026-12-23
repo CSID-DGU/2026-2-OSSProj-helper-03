@@ -78,6 +78,29 @@ def test_other_site_cannot_end_a_show_even_with_the_client_id(monkeypatch):
         assert msg["sent"] and not srv._live and srv.audience.current["kind"] == "end"
 
 
+def test_other_site_does_not_get_a_stopped_show_back(monkeypatch):
+    """코드 없는 노트북 엔진: 시간 제한으로 멈춘 회차를 인사(link.hello)만으로 되찾는 것도 우리 화면만 된다."""
+    monkeypatch.setattr(srv, "_seats", {})
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.3")
+
+    def by_hand(ws, n: int) -> bool:
+        ws.send_json({"type": "subtitle.send", "text": f"안내 {n}", "source": "manual", "n": n})
+        while (msg := ws.receive_json())["type"] != "send.ack":
+            pass
+        return msg["sent"]
+
+    hello = {"type": "link.hello", "client_id": "page-1"}
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ours:
+        ours.send_json({"type": "session.start", "show_id": "t", "cue_file": "sample_cues.csv", "input": "text", "client_id": "page-1"})
+        while ours.receive_json()["type"] != "engine.error":   # 제한으로 멈춤
+            pass
+        with client.websocket_connect("/ws", headers={"origin": EVIL}) as other:
+            other.send_json(hello)
+            assert not by_hand(other, 1) and srv.audience.current["kind"] == "none"
+        ours.send_json(hello)
+        assert by_hand(ours, 2)              # 다른 사이트가 나중에 붙어 인사했어도 우리 연결은 그대로
+
+
 @pytest.mark.parametrize("env", [{"HELPER_ACCESS_CODE": "abc"}, {"HELPER_ALLOW_NO_CODE": "1"},
                                  {"HELPER_ALLOW_NO_CODE": "1", "K_SERVICE": "helper-engine"}])
 def test_origin_is_not_checked_with_a_code(monkeypatch, env):
