@@ -377,6 +377,7 @@ def test_operator_jump_closes_early_soft_alert(sample_cues):
     pipe, lines, start = _early_soft(sample_cues, msgs)
     assert pipe.jump_to(lines[5].id)
     back = of(msgs, "deviation.alert")[-1]
+    assert back.pop("elapsed_ms") >= start["elapsed_ms"] >= 0
     assert back == {"type": "deviation.alert", "deviation_type": "adlib", "since": start["since"],
                     "return_cue_id": lines[5].id, "soft": True}
     assert pipe.detector.early_since is None

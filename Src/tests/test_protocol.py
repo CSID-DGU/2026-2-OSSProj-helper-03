@@ -30,10 +30,23 @@ def test_position_update_fields():
 
 def test_deviation_alert_fields():
     msg = deviation_alert("skip", 1_700_000_000_000, None)
-    assert same_fields(msg, "DeviationAlert")
+    assert same_fields(known(msg), "DeviationAlert")
     assert msg["return_cue_id"] is None and "soft" not in msg        # 강한 알림은 soft 를 안 보냄
     soft = deviation_alert("adlib", 1_700_000_000_000, None, soft=True)
-    assert same_fields(soft, "DeviationAlert") and soft["soft"] is True
+    assert same_fields(known(soft), "DeviationAlert") and soft["soft"] is True
+
+
+def known(msg: dict) -> dict:
+    """elapsed_ms 는 화면 protocol.ts 에 아직 없을 수 있다 (예전 화면은 모르는 칸이라 안 씀)."""
+    return msg if "elapsed_ms" in ts_fields("DeviationAlert")[1] else {k: v for k, v in msg.items() if k != "elapsed_ms"}
+
+
+def test_deviation_alert_tells_how_long_ago_it_started(monkeypatch):
+    """이탈이 몇 ms 전에 시작했나. 엔진과 화면이 다른 컴퓨터여도 화면이 받은 시각에서 빼면 시작 시각을 알 수 있다."""
+    monkeypatch.setattr("engine.protocol.time.time", lambda: 1_700_000_002.5)
+    assert deviation_alert("adlib", 1_700_000_000_000, None)["elapsed_ms"] == 2500
+    assert deviation_alert("skip", 1_700_000_000_000, 7)["elapsed_ms"] == 2500
+    assert deviation_alert("adlib", 1_700_000_009_000, None)["elapsed_ms"] == 0      # 시계가 뒤로 가도 음수는 안 보냄
 
 
 def test_input_status_fields():
