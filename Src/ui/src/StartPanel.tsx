@@ -7,7 +7,7 @@
 
 import { useState } from 'react'
 import sampleCsv from '../mock/sample_cues.csv?raw'
-import { parseCueFile, type Cue } from './cues'
+import { decodeCueFile, parseCueFile, type Cue } from './cues'
 import { AudienceQrButton } from './AudienceQr'
 import { AVAILABLE_INPUTS, INPUT_LABEL, INPUT_OPTIONS, type InputChoice } from './inputs'
 import { PracticeScreen } from './popup/PracticeScreen'
@@ -115,7 +115,7 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
   const loadFile = async (file: File | undefined) => {
     if (!file) return
     try {
-      applyCsv(file.name, await file.text())
+      applyCsv(file.name, decodeCueFile(new Uint8Array(await file.arrayBuffer())))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }

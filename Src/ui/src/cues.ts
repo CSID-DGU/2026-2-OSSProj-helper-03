@@ -108,6 +108,23 @@ export function parseCueCsv(source: string): Cue[] {
     .sort((a, b) => a.order - b.order)
 }
 
+/**
+ * 대본 파일의 바이트 → 글자. 한국어 엑셀에서 'CSV'로 저장하면 UTF-8 이 아니라 CP949 라서, UTF-8 로 못 읽으면 CP949 로 읽는다.
+ * 그래도 못 읽으면 깨진 글자로 열지 않고 Error 를 던진다 (예전에는 깨진 채 열려서 추적이 안 됐음).
+ */
+export function decodeCueFile(bytes: Uint8Array): string {
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null
+  // 브라우저의 'euc-kr' 은 CP949 와 같다 (옛 완성형에 없는 글자까지)
+  for (const encoding of utf16 ? [utf16] : ['utf-8', 'euc-kr']) {
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(bytes)
+    } catch {
+      // 이 인코딩이 아님
+    }
+  }
+  throw new Error("글자를 읽을 수 없는 파일입니다. 엑셀이면 'CSV UTF-8(쉼표로 분리)'로 저장한 뒤 다시 골라 주세요")
+}
+
 /** 큐 파일 내용 → Cue 목록. "{"로 시작하면 오롯플래닛 자막 파일(JSON), 아니면 CSV. */
 export function parseCueFile(source: string): Cue[] {
   return /^[﻿\s]*\{/.test(source) ? parseSubtitleJson(source) : parseCueCsv(source)
