@@ -60,6 +60,12 @@ function isBusy(msg: EngineError): boolean {
   return msg.during === 'session.start' && (msg.busy === true || msg.message.includes('다른 사람이 쓰고 있습니다'))
 }
 
+/** 엔진에 이 회차가 열려 있지 않음: 처음 시작이 거절됐거나, 이어 열기가 끝내 거절돼 다른 사람이 쓰고 있음. 이때 session.end 를
+ *  보내면 예전 엔진은 지금 쓰고 있는 사람의 관객 화면을 '끝'으로 바꾼다 (12/23) */
+export function notOurs({ error, resuming }: EngineState): boolean {
+  return error?.during === 'session.start' && (!resuming || isBusy(error))
+}
+
 /** 이번 회차의 이탈 한 건. since(이탈 시작 시각)로 시작 알림과 복귀 알림을 묶는다. */
 export interface DeviationLogEntry {
   since: number

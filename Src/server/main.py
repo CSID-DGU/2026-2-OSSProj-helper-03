@@ -23,6 +23,8 @@
 - cue.send {cue_id, auto}           : 대본 큐 송출 (한 번에 한 줄) → index 신호 (암전 줄은 blackout). auto = 화면의 '자막 넘기기 자동'이
       보낸 것 (오퍼레이터가 누른 것은 false). 회차 기록에 같이 남긴다
 - screen.clear                      : 관객 화면 비우기 → blackout 신호
+      위 셋과 session.end 는 회차를 연 화면이 보낸 것만 관객 화면 · 송출 신호로 내보낸다 (시간 제한으로 멈춘 회차도 침).
+      예전에는 공연 중에 들어왔다가 거절된 사람이 '처음으로'만 눌러도 관객 휴대폰이 모두 '끝'이 됐음 (12/23)
 - deviation.dismiss {since}         : 오퍼레이터가 이탈 알림을 잘못된 알림으로 닫음 → 이탈 판단을 다시 시작, 회차 기록에 남김
 - listen.set {on}                   : 음성인식 멈춤 / 다시 켜기 (요금 절약). 서버 마이크 · 녹음 회차는 멈춘 동안 인식 요청을 안 보냄
       (브라우저 소리는 화면이 보내기를 멈춤). 열려 있던 이탈 알림은 약한 복귀로 닫고, 다시 켤 때 이탈 판단을 새로 시작. 회차 기록에 listen
@@ -77,6 +79,7 @@ _live: set[Pipeline] = set()      # 지금 돌고 있는 회차 (HELPER_MAX_SESS
 _starting = 0                     # 여는 중인 회차 수. 엔진을 준비하는 사이에 다른 회차가 열려 제한을 넘지 않게 자리를 잡아 둔다
 _seats: dict[str, Callable[[], None]] = {}   # client_id → 그 화면의 회차를 맡은 연결이 자리를 내주는 함수 (넘겨받기)
 _deadlines: dict[str, float] = {}            # client_id → 회차 마감 시각 (time.monotonic). 이어 열어도 그대로 둔다
+_on_air: object = None            # 관객 화면을 맡은 쪽: 마지막으로 회차를 연 화면의 client_id (없으면 그 연결). 회차를 끝내면 None
 _TAKEN = object()                 # 보내기 줄에 넣는 표시: 회차를 넘겨줬으니 이 연결을 닫는다
 CLOSE_TAKEN = 4409                # 같은 화면의 새 연결이 회차를 넘겨받아 예전 연결을 닫을 때의 닫기 코드
 CLIENT_ID_MAX = 100               # client_id 최대 글자 수 (넘으면 없는 것으로 봄)
@@ -252,7 +255,7 @@ async def audience_endpoint(ws: WebSocket):
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
-    global _starting
+    global _starting, _on_air
     await ws.accept()
     code = env("HELPER_ACCESS_CODE")
     if code and not hmac.compare_digest(ws.query_params.get("code", ""), code):
@@ -285,6 +288,7 @@ async def ws_endpoint(ws: WebSocket):
     limit_task: asyncio.Task | None = None
     client_id: str | None = None   # 이 연결이 맡은 회차의 화면 (session.start 의 client_id)
     taken = False                  # 같은 화면의 새 연결이 회차를 넘겨받았음. 이 연결은 닫히는 중이라 더 받지 않는다
+    me: object = object()          # 관객 화면을 누가 맡았는지 견줄 때의 이 화면 (client_id 를 알면 그것)
     try:
         channel = make_channel()   # 송출 신호 채널 (HELPER_OUTPUT, engine/output.py)
     except ValueError as ex:
@@ -320,6 +324,11 @@ async def ws_endpoint(ws: WebSocket):
         stop_pipe()
         loop.call_soon_threadsafe(out.put_nowait, _TAKEN)
 
+    def may_air() -> bool:
+        """이 화면이 관객 화면을 바꿔도 되는지: 이 연결에 회차가 돌고 있거나, 마지막으로 회차를 연 것이 이 화면일 때(시간 제한으로
+        멈춘 뒤). 예전에는 안 가려서, 공연 중에 들어왔다가 거절된 사람이 '처음으로'만 눌러도 관객 화면이 '끝'이 됐음."""
+        return pipe is not None or _on_air == me
+
     async def time_limit(p: Pipeline, wait: float):
         await asyncio.sleep(max(0.0, wait))
         if pipe is p:
@@ -347,6 +356,7 @@ async def ws_endpoint(ws: WebSocket):
             if kind == "session.start":
                 stop_pipe()
                 cid = client_id_of(msg)
+                me = cid or me
                 resume = bool(msg.get("resume"))
                 holder = _seats.get(cid) if cid else None
                 if holder and holder is not hand_over:
@@ -382,6 +392,7 @@ async def ws_endpoint(ws: WebSocket):
                     continue
                 pipe = started
                 _live.add(pipe)
+                _on_air = me
                 show_id = msg.get("show_id")
                 if resume:   # 끊겼다 다시 붙은 화면: 마지막 위치에서 이어서. 관객 화면은 그대로 둔다
                     cue_id = msg.get("resume_cue_id")
@@ -404,9 +415,17 @@ async def ws_endpoint(ws: WebSocket):
             elif kind == "session.end":
                 if client_id:
                     _deadlines.pop(client_id, None)   # 끝낸 회차의 마감은 지운다
+                ours = may_air()
                 stop_pipe()
+                if not ours:
+                    log.info("이 화면이 연 회차가 없어 관객 화면은 그대로 둠: %s", msg.get("show_id"))
+                    continue
+                if _on_air == me:
+                    _on_air = None
                 audience.publish(audience_message("end", show_id))
                 log.info("회차 종료: %s", msg.get("show_id"))
+            elif kind in ("subtitle.send", "cue.send", "screen.clear") and not may_air():
+                log.warning("이 화면이 연 회차가 없어 내보내지 않음: %s", kind)
             elif kind == "test.say":
                 if not pipe:
                     log.warning("test.say: 진행 중인 회차가 없음")

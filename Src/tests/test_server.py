@@ -212,11 +212,14 @@ def test_listen_set_pauses_typed_session(sample_cues, monkeypatch, tmp_path):
 @pytest.fixture
 def clean_seats():
     """client_id 별 기록(넘겨받기 자리 · 마감)은 서버가 켜져 있는 동안 남으므로 테스트마다 비운다."""
-    srv._seats.clear()
-    srv._deadlines.clear()
+    def clear():
+        srv._seats.clear()
+        srv._deadlines.clear()
+        srv._on_air = None
+
+    clear()
     yield
-    srv._seats.clear()
-    srv._deadlines.clear()
+    clear()
 
 
 def start_text(show_id: str = "t", **kw) -> dict:
@@ -406,3 +409,86 @@ def test_old_deadlines_are_forgotten(monkeypatch, clean_seats):
         wait_for(ws, "input.status")
         assert set(srv._deadlines) == {"just-passed", "running", "page-1"}
         ws.send_json({"type": "session.end", "show_id": "t"})
+
+
+# ── 관객 화면은 회차를 연 화면만 바꾼다 ──
+
+def done(ws):
+    """앞서 보낸 메시지를 서버가 다 처리할 때까지 (순서대로 처리하므로, 못 여는 회차를 보내 오류가 오면 앞의 것은 끝난 것)."""
+    ws.send_json(start_text("x", input="radio"))
+    wait_for(ws, "engine.error")
+
+
+FROM_OUTSIDE = [{"type": "session.end", "show_id": "b"}, {"type": "screen.clear"}, {"type": "cue.send", "cue_id": 102},
+                {"type": "subtitle.send", "text": "시험 자막", "source": "manual"}]
+
+
+@pytest.mark.parametrize("ids", [{}, {"client_id": "page-2"}], ids=["client_id 없음", "client_id 있음"])
+@pytest.mark.parametrize("sent", FROM_OUTSIDE, ids=[m["type"] for m in FROM_OUTSIDE])
+def test_rejected_person_cannot_change_audience_screen(sample_cues, monkeypatch, clean_seats, sent, ids):
+    """공연 중(A)에 다른 사람(B)이 시작했다가 거절된 뒤 누른 것이 A 의 관객에게 나가면 안 된다. 예전에는 B 가 '처음으로'만
+    눌러도 A 의 관객 휴대폰이 모두 '공연이 끝났습니다'로 바뀌었음 (12/23 엔진 점검). 송출 신호도 안 나간다."""
+    from engine.output import LogChannel
+
+    channel = LogChannel()
+    monkeypatch.setattr(srv, "make_channel", lambda: channel)
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+            a.send_json({"type": "cue.send", "cue_id": line.id})
+            a.send_json({"type": "position.set", "cue_id": line.id})
+            wait_for(a, "position.update")
+            shown, signals = srv.audience.current, len(channel.sent)
+            assert shown["kind"] == "line"
+            b.send_json(sent)                                      # 시작을 누르기 전에도
+            b.send_json(start_text("b", **ids))
+            assert wait_for(b, "engine.error")["busy"] is True
+            b.send_json(sent)
+            done(b)
+            assert srv.audience.current == shown and len(channel.sent) == signals
+            a.send_json({"type": "session.end", "show_id": "a"})
+            done(a)
+            assert srv.audience.current["kind"] == "end"           # A 가 끝내면 끝
+
+
+@pytest.mark.parametrize("ids", [{}, {"client_id": "page-1"}], ids=["client_id 없음", "client_id 있음"])
+def test_show_stopped_by_the_limit_can_still_end(monkeypatch, clean_seats, ids):
+    """시간 제한으로 멈춘 회차의 '처음으로'는 관객 화면을 '끝'으로 바꾼다. 그사이 다른 사람이 회차를 열었으면 바꾸지 않는다."""
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.3")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", **ids))
+            assert wait_for(a, "engine.error")["during"] == "limit"
+            a.send_json({"type": "session.end", "show_id": "a"})
+            done(a)
+            assert srv.audience.current["kind"] == "end" and srv.audience.current["show_id"] == "a"
+
+            a.send_json(start_text("a", **ids))
+            assert wait_for(a, "engine.error")["during"] == "limit"
+            monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0")
+            b.send_json(start_text("b"))
+            wait_for(b, "input.status")
+            a.send_json({"type": "session.end", "show_id": "a"})
+            done(a)
+            assert srv.audience.current["kind"] == "none" and srv.audience.current["show_id"] == "b"
+
+
+def test_two_running_sessions_can_both_send(sample_cues, monkeypatch, clean_seats):
+    """동시에 두 회차가 열리는 설정이면 둘 다 지금처럼 보낼 수 있다 (먼저 연 쪽이 막히지 않음)."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "2")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+            b.send_json(start_text("b", client_id="page-2"))
+            wait_for(b, "input.status")
+            for ws, name in ((a, "a"), (b, "b"), (a, "a")):
+                ws.send_json({"type": "cue.send", "cue_id": line.id})
+                ws.send_json({"type": "position.set", "cue_id": line.id})
+                wait_for(ws, "position.update")
+                assert srv.audience.current["kind"] == "line" and srv.audience.current["show_id"] == name

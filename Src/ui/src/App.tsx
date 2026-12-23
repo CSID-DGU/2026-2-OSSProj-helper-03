@@ -12,7 +12,7 @@ import type { ClientMessage, SubtitleSource } from './protocol'
 import { DEFAULT_ALERT_THRESHOLD } from './settings'
 import { teamShortcuts } from './shortcuts'
 import { StartPanel, type StartRequest } from './StartPanel'
-import { CLIENT_ID, REJOIN_EVERY_MS, engineUrl, useEngine } from './useEngine'
+import { CLIENT_ID, REJOIN_EVERY_MS, engineUrl, notOurs, useEngine } from './useEngine'
 
 interface Show {
   name: string
@@ -169,7 +169,7 @@ export default function App() {
         })
         .catch((e) => {
           if (run.current !== id) return
-          send({ type: 'session.end', show_id: req.name })
+          if (!latest.current.refused) send({ type: 'session.end', show_id: req.name })
           setShow(null)
           closePopout()
           setStartError(captureErrorMessage(e))
@@ -180,7 +180,7 @@ export default function App() {
   const end = () => {
     run.current++
     stopCapture()
-    if (show) send({ type: 'session.end', show_id: show.name })
+    if (show && !notOurs(state)) send({ type: 'session.end', show_id: show.name })
     setShow(null)
     closePopout() // 따로 띄운 팝업 창도 닫는다
     reset() // 회차를 다시 잇는 중이었으면 그만둔다 (시작 화면의 연결 표시와 시작 버튼이 돌아오게)
@@ -231,9 +231,9 @@ export default function App() {
   // 회차 중에 연결이 다시 열리면 같은 회차를 마지막 위치에서 이어서 연다. 배포본(Cloud Run --timeout 3600)은 WebSocket 을
   // 1시간에 끊고 서버는 끊길 때 회차를 닫아서, 예전에는 1시간 뒤 '엔진 응답이 늦어요'만 뜨고 추적이 멈췄음.
   // 화면 상태(인식 · 이탈 기록, 보낸 자막, 자동 넘기기)는 그대로 두고, 음성인식을 멈춰 뒀으면 다시 멈춘다
-  const latest = useRef({ show, cueId: state.position?.cue_id ?? null })
+  const latest = useRef({ show, cueId: state.position?.cue_id ?? null, refused: notOurs(state) })
   useEffect(() => {
-    latest.current = { show, cueId: state.position?.cue_id ?? null }
+    latest.current = { show, cueId: state.position?.cue_id ?? null, refused: notOurs(state) }
   })
   const resume = useCallback(() => {
     const { show: s, cueId } = latest.current

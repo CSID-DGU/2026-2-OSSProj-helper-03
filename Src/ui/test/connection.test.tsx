@@ -115,6 +115,27 @@ describe('이어 열기가 동시 회차로 거절되면', () => {
     expect(starts()).toHaveLength(1)
   })
 
+  it("시작이 거절된 뒤 '처음으로'는 session.end 를 보내지 않는다 (쓰고 있던 사람의 관객 화면이 '끝'이 되지 않게)", () => {
+    engine().emit(refused(true))
+    press('처음으로')
+    expect(engine().sentOf('session.end')).toEqual([])
+    expect(has('시작')).toBe(true)
+  })
+
+  it('이어 열기가 끝내 거절된 뒤에도 보내지 않지만, 시간 제한으로 멈춘 회차는 보낸다', () => {
+    reconnect()
+    engine().emit(refused())
+    wait(60_000)
+    engine().emit(refused())
+    press('처음으로')
+    expect(engine().sentOf('session.end')).toEqual([])
+
+    press('시작')
+    engine().emit({ type: 'engine.error', message: '10분까지 쓸 수 있어 멈췄습니다', during: 'limit' })
+    press('처음으로')
+    expect(engine().sentOf('session.end')).toHaveLength(1)
+  })
+
   it('다시 잇는 중에 회차를 끝내면 그만둔다', () => {
     reconnect()
     engine().emit(refused(true))
