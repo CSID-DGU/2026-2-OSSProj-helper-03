@@ -57,6 +57,27 @@ def test_other_site_cannot_use_an_engine_without_code(monkeypatch):
     assert "이 컴퓨터에서 연 화면만" in err["message"] and "\\" not in err["message"]
 
 
+def test_other_site_cannot_end_a_show_even_with_the_client_id(monkeypatch):
+    """코드 없는 노트북 엔진: 다른 사이트는 화면 번호(client_id)를 알아도 회차를 끝내거나 관객 화면을 '끝'으로 바꾸지 못한다."""
+    monkeypatch.setattr(srv, "_seats", {})
+    end = {"type": "session.end", "show_id": "t", "client_id": "page-1", "n": 1}
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ours:
+        ours.send_json({"type": "session.start", "show_id": "t", "cue_file": "sample_cues.csv", "input": "text", "client_id": "page-1"})
+        ours.send_json({"type": "cue.send", "cue_id": 999, "n": 0})   # 답이 오면 회차가 다 열린 것 (input.status 는 그 전에 올 수 있음)
+        while ours.receive_json()["type"] != "send.ack":
+            pass
+        with client.websocket_connect("/ws", headers={"origin": EVIL}) as other:
+            other.send_json(end)
+            assert other.receive_json() == {"type": "send.ack", "n": 1, "sent": False, "why": "no-session"}
+            other.send_json({**end, "type": "session.start"})
+            assert other.receive_json()["type"] == "engine.error"
+        assert len(srv._live) == 1 and srv.audience.current["kind"] == "none"
+        ours.send_json(end)                  # 우리 화면이 보내면 끝남. 다른 사이트가 나중에 붙었다고 우리 연결을 '버린 연결'로 보지 않음
+        while (msg := ours.receive_json())["type"] != "send.ack":
+            pass
+        assert msg["sent"] and not srv._live and srv.audience.current["kind"] == "end"
+
+
 @pytest.mark.parametrize("env", [{"HELPER_ACCESS_CODE": "abc"}, {"HELPER_ALLOW_NO_CODE": "1"},
                                  {"HELPER_ALLOW_NO_CODE": "1", "K_SERVICE": "helper-engine"}])
 def test_origin_is_not_checked_with_a_code(monkeypatch, env):

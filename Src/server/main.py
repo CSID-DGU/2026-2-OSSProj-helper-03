@@ -470,7 +470,7 @@ async def ws_endpoint(ws: WebSocket):
                 log.info("화면이 이미 새 연결로 옮겨 가서, 예전 연결에 늦게 온 것을 버리고 닫음: %.50r", kind)
                 hand_over()
                 continue
-            if cid:
+            if cid and not closed:   # 다른 사이트가 보낸 것까지 적으면 우리 화면의 연결이 '버린 연결'이 되어 닫힌다
                 _newest[cid] = order
             if kind == "link.hello":
                 ping_task = ping_task or asyncio.create_task(pinger())
@@ -553,6 +553,9 @@ async def ws_endpoint(ws: WebSocket):
                     limits.append((deadline - now, limit_error(limit_sec)))
                 if limits:
                     limit_task = asyncio.create_task(time_limit(pipe, *min(limits, key=lambda x: x[0])))
+            elif kind == "session.end" and closed:   # 화면 번호(client_id)를 알아도 다른 사이트가 회차를 끝내지 못하게
+                log.warning("회차를 끝내지 않음: %s", closed)
+                answer(msg, "no-session")
             elif kind == "session.end":
                 if cid and not pipe:
                     # 끊긴 동안 '회차 종료'를 누른 화면이 다시 붙어 보낸 것. 엔진이 예전 연결이 끊긴 줄 아직 모르면 그 회차를 멈춘다
