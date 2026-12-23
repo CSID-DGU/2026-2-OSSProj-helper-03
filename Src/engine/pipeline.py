@@ -164,7 +164,7 @@ class Pipeline:
             det.reset(self.aligner.pos)
             cue = self.aligner.current
         self.emit(position_update(cue.id, 1.0, 0, ""))
-        if since is not None:
+        if since is not None and self.listening.is_set():   # 멈춤 중이면 열린 알림이 없음 (멈출 때 닫음)
             self.emit(deviation_alert(START_TYPE, since, cue.id, soft))
         self.record("jump", t=round(self.source.now_audio(), 3), cue=cue.id, requested=cue_id)
         log.info("위치 맞추기: #%s", cue.id)
@@ -226,7 +226,8 @@ class Pipeline:
                         cand=step.cand.id if step.cand else None, score=round(step.score, 1), conf=round(conf, 2),
                         text=transcript or text, **({"passed": passed} if passed else {}),
                         **({"shown": shown.id} if shown is not step.cue else {}))
-        if alert:
+        # 멈춘 뒤 늦게 온 결과로는 알림을 안 냄. 다시 켤 때 이탈 판단을 새로 시작해서, 내면 닫을 수 없음 (카드가 남음)
+        if alert and self.listening.is_set():
             log.info("이탈 알림: %s since=%d 복귀=%s%s", alert.deviation_type, alert.since, alert.return_cue_id,
                      " (약한 알림)" if alert.soft else "")
             self.emit(deviation_alert(alert.deviation_type, alert.since, alert.return_cue_id, alert.soft))

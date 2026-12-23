@@ -486,3 +486,26 @@ def test_echo_pace_sends_guessed_line_as_unsure(sample_cues):
     guessed = [m for m in ups if m["cue_id"] != lines[4].id]
     assert guessed and all(m["confidence"] < 0.6 and m["transcript"] == "" for m in guessed)
     assert all(m["transcript"] != echo for m in ups)
+
+
+def test_late_result_after_pause_opens_no_alert(sample_cues):
+    """음성인식을 멈춘 뒤 늦게 온 결과(이미 보낸 요청)는 이탈 알림을 새로 열지 않는다. 예전에는 다시 켜도 안 닫혀서 카드와
+    자동 넘기기 멈춤이 남았음. 화면 줄은 그대로 따라가고, 다시 켠 뒤의 애드리브는 알린다."""
+    from engine.audio_input import TextSource
+    from engine.pipeline import TypedInput
+
+    chat = "자 여러분 여기서 잠깐 쉬는 시간을 갖겠습니다"
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    msgs = []
+    pipe = Pipeline(sample_cues, TextSource(), TypedInput(), msgs.append)
+    pipe.say(lines[0].text)
+    pipe.set_listening(False)
+    pipe._handle(lines[1].text, 1.0, lines[1].text)
+    pipe._handle(chat, 2.0, chat)
+    assert of(msgs, "position.update")[1]["cue_id"] == lines[1].id
+    assert pipe.jump_to(lines[1].id)                            # 멈춘 동안 위치를 맞춰도 없는 알림을 닫지 않음
+    pipe.set_listening(True)
+    pipe.say(lines[2].text)
+    assert of(msgs, "deviation.alert") == []
+    pipe.say(chat)
+    assert [m["return_cue_id"] for m in of(msgs, "deviation.alert")] == [None]
