@@ -218,7 +218,7 @@ PR을 올리거나 main에 합쳐지면 `.github/workflows/test.yml`이 자동�
 | 검사 | 하는 일 |
 |---|---|
 | 엔진 (pytest) | Python 3.11에 `requirements-test.txt`만 설치하고 `python -m pytest` |
-| 화면 (lint · build) | Node 22에서 `npm ci` → `npm run lint` → `npm run build` |
+| 화면 (lint · build) | Node 22에서 `npm ci` → `npm run lint` → `npm run build` → `npm test` |
 
 `requirements-test.txt`는 테스트에 필요한 가벼운 패키지만 담는다 (음성인식 라이브러리 제외). 새 테스트가 다른 패키지를 쓰면 여기에도 추가한다.
 

@@ -34,6 +34,24 @@ npm run dev    # 터미널 2: 화면 (http://localhost:5173)
 
 실서버(FastAPI)가 생기면 모의 서버를 끄고 실서버를 8000번 포트로 띄우면 화면은 그대로 동작합니다.
 
+## 시험
+
+```bash
+npm test                              # 전부 한 번
+npx vitest test/practice.test.tsx     # 고치는 동안 한 파일만 계속
+```
+
+vitest 와 jsdom 으로 `test/` 의 시험을 돌립니다. 엔진 · 브라우저 · 접속 코드 없이 돌고(연결은 `test/fakeSocket.ts` 의 가짜 엔진), 음성인식 요금이 없습니다. PR 을 올리면 CI 에서도 돕니다. 화면을 고쳐서 시험이 실패하면 시험 이름에 적힌 동작이 정말 바뀌어야 하는지 먼저 봅니다. jsdom 은 화면을 그리지 않으므로 글자 크기 · 배치 · 색은 직접 눌러 봐야 합니다. 시험용 대사는 지어낸 것만 씁니다 (`test/fixtures.ts`).
+
+| 파일 | 보는 것 |
+|---|---|
+| `useEngine.test.tsx` | 엔진 메시지 → 화면 상태 (이탈 · 약한 알림 · 이어서 연 회차), 다시 연결 |
+| `practice.test.tsx` | 1분 연습 끝까지, 안내와 다르게 누른 경우, 엔진 · 브라우저에 아무것도 안 남기는지 |
+| `autoSend.test.tsx` | 자막 넘기기 자동이 보내는 때 · 멈추는 때, 지금 줄부터 이어가기, 단축키 |
+| `session.test.tsx` | 회차 하나를 화면 전체로: 팝업의 이어가기, 끊겼다 다시 붙기, 두 화면이 같이 쓰는 것 |
+| `adlibCard.test.tsx` | 애드리브 카드: `[ ]` 커서, 고르던 것 붙잡아 두기, 보낼 글자 |
+| `cues.test.ts`, `text.test.ts` | 대본 파일 읽기, 자막 글자 · 후보 나누기 같은 작은 함수 |
+
 ## 구조
 
 ```
@@ -41,6 +59,7 @@ ui/
 ├── mock/
 │   ├── server.ts          모의 서버 (시나리오대로 메시지 전송)
 │   └── sample_cues.csv    직접 만든 샘플 대본 30큐
+├── test/                  화면 시험 (npm test)
 └── src/
     ├── protocol.ts        WebSocket 메시지 타입 (수행계획서 기준)
     ├── cues.ts            큐 데이터 타입, 큐 CSV와 자막 JSON 읽기

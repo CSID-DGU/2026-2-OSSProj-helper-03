@@ -1,4 +1,4 @@
-# PR 을 올리거나 main 에 합쳐질 때마다 엔진 테스트와 화면 빌드를 자동으로 확인한다.
+# PR 을 올리거나 main 에 합쳐질 때마다 엔진 테스트와 화면 빌드 · 테스트를 자동으로 확인한다.
 # 결과는 PR 화면의 체크(✅ / ❌)와 Actions 탭에서 볼 수 있다.
 name: test
 
@@ -40,3 +40,4 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      - run: npm test
