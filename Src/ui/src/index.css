@@ -88,6 +88,7 @@ button:disabled {
 
 .start p {
   margin: 0;
+  overflow-wrap: anywhere; /* 긴 파일 이름 · 폴더 경로 */
 }
 
 .start label {
