@@ -1,6 +1,6 @@
 """로컬 서버 (FastAPI). 화면은 ws://localhost:8000/ws 하나로만 주고받는다 (ui/src/protocol.ts).
 
-실행 (Src 폴더에서):  uvicorn server.main:app --port 8000
+실행 (Src 폴더에서):  uvicorn server.main:app --port 8000 --ws-max-size 2000000
 
 화면 → 엔진
 - link.hello                        : 연결이 열리면 한 번. 이 화면에는 link.ping 을 1초마다 보낸다 (안 보낸 예전 화면 · 평가 도구에는 안 감)
@@ -155,7 +155,8 @@ def find_audio_file(cue_path: Path) -> Path:
 
 
 INPUT_MODES = ("file", "mic", "text", "browser")
-CUE_CSV_MAX = 2_000_000   # 화면이 보낸 큐 파일 내용의 최대 글자 수
+CUE_CSV_MAX = 600_000   # 화면이 보낸 큐 파일 내용의 최대 글자 수 (화면 ui/src/cues.ts CUE_FILE_MAX 와 같게). 지금까지 쓴 큐 파일은 5만 글자 아래.
+                        # 한글은 한 글자가 3바이트라 웹소켓 메시지 제한(실행 명령의 --ws-max-size 2000000)보다 작아야 한다
 
 
 def allowed_inputs() -> tuple[str, ...]:
@@ -169,7 +170,7 @@ def read_cues(msg: dict, mode: str):
     text = msg.get("cue_csv")
     if text and mode != "file":
         if len(text) > CUE_CSV_MAX:
-            raise ValueError("큐 파일이 너무 큽니다")
+            raise ValueError(f"큐 파일이 너무 큽니다 ({CUE_CSV_MAX // 10_000}만 글자까지)")
         return parse_cues(text), None, str(msg.get("cue_file") or "화면에서 보낸 큐")
     path = find_cue_file(msg.get("cue_file", ""))
     return load_cues(path), path, path.name

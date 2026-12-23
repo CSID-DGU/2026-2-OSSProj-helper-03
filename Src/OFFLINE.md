@@ -76,7 +76,7 @@ cd Src
 .venv\Scripts\activate
 $env:HF_HUB_OFFLINE = "1"
 $env:HELPER_STT = "whisper"
-uvicorn server.main:app --host 127.0.0.1 --port 8000
+uvicorn server.main:app --host 127.0.0.1 --port 8000 --ws-max-size 2000000
 
 # 창 2: 화면
 cd Src\ui

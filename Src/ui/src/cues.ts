@@ -130,8 +130,12 @@ export function decodeCueFile(bytes: Uint8Array): string {
   throw new Error("글자를 읽을 수 없는 파일입니다. 엑셀이면 'CSV UTF-8(쉼표로 분리)'로 저장한 뒤 다시 골라 주세요")
 }
 
+/** 큐 파일의 최대 글자 수. 엔진(server/main.py CUE_CSV_MAX)과 같게. 넘는 것을 보내면 엔진이 연결을 끊으므로 고를 때 알려 준다 */
+export const CUE_FILE_MAX = 600_000
+
 /** 큐 파일 내용 → Cue 목록. "{"로 시작하면 오롯플래닛 자막 파일(JSON), 아니면 CSV. */
 export function parseCueFile(source: string): Cue[] {
+  if (source.length > CUE_FILE_MAX) throw new Error(`파일이 너무 큽니다 (${CUE_FILE_MAX / 10_000}만 글자까지). 대본 파일이 맞는지 확인해 주세요`)
   return /^[﻿\s]*\{/.test(source) ? parseSubtitleJson(source) : parseCueCsv(source)
 }
 

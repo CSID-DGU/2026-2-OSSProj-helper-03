@@ -24,4 +24,6 @@ COPY engine ./engine
 COPY server ./server
 
 # Cloud Run · Render 가 PORT 를 정해 준다. 없으면 8000
-CMD ["sh", "-c", "exec uvicorn server.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# --ws-max-size: 메시지 하나의 최대 바이트. 기본(16MB)은 우리가 주고받는 것보다 훨씬 커서 줄여 둠 (12/23).
+# 가장 큰 메시지는 큐 파일을 담은 회차 시작 (server/main.py CUE_CSV_MAX)
+CMD ["sh", "-c", "exec uvicorn server.main:app --host 0.0.0.0 --port ${PORT:-8000} --ws-max-size 2000000"]

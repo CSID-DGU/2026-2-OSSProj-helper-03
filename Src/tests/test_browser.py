@@ -90,6 +90,17 @@ def test_access_code(sample_cues, monkeypatch):
             assert got[-1]["type"] == "position.update"
 
 
+def test_too_big_cue_file_is_refused_with_a_reason(monkeypatch):
+    """너무 큰 큐 파일은 회차를 열지 않고 까닭을 알려 주며, 연결은 그대로라 다른 파일로 다시 시작할 수 있음."""
+    text = SAMPLE_CSV.read_text(encoding="utf-8")
+    monkeypatch.setattr(srv, "CUE_CSV_MAX", len(text))
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_msg(input="text", cue_csv=text + "x"))
+        assert "너무 큽니다" in receive_until(ws, lambda g: any(m["type"] == "engine.error" for m in g))[-1]["message"]
+        ws.send_json(start_msg(input="text", cue_csv=text))
+        assert receive_until(ws, lambda g: any(m["type"] == "input.status" for m in g))
+
+
 def test_inputs_limited(monkeypatch):
     monkeypatch.setenv("HELPER_INPUTS", "browser,text")
     with TestClient(srv.app) as client:

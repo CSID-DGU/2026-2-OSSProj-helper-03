@@ -8,6 +8,7 @@
           노래 가사는 3 ~ 4줄 묶음을 한 번에 (text 에 줄바꿈으로, song_block)
 - tone  : line(대사 · 가사 · 안내 · 임시 자막, 흰색) / desc(음향 같은 상황 설명, 주황색)
 - 늦게 들어온 휴대폰에는 지금 화면 상태를 바로 한 번 보낸다.
+- 관객 화면은 보내는 것이 없다. 무엇이든 보내면 관객 화면이 아니므로 바로 닫는다 (1008).
 
 HELPER_AUDIENCE_MAX (기본 200): 동시에 붙을 수 있는 휴대폰 수. 0 이면 관객 화면을 끈다 (붙으면 바로 닫음).
 """
@@ -99,8 +100,9 @@ class AudienceHub:
         log.info("관객 화면 연결 (%d대)", len(self.clients))
         try:
             await ws.send_text(json.dumps(self.current, ensure_ascii=False))
-            while (await ws.receive())["type"] != "websocket.disconnect":
-                pass
+            if (await ws.receive())["type"] != "websocket.disconnect":
+                log.warning("관객 연결이 메시지를 보내서 닫음")
+                await ws.close(code=1008, reason="read only")
         except Exception:   # 끊김
             pass
         finally:

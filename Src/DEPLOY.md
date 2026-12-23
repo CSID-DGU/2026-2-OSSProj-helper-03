@@ -187,7 +187,7 @@ HELPER_LOG_DIR=off
 ```
 
 ```
-uvicorn server.main:app --port 8000
+uvicorn server.main:app --port 8000 --ws-max-size 2000000
 ```
 
 `Src/ui/.env.development.local`에 아래 값을 적고 `npm run dev`로 화면을 엽니다. 이 파일은 `npm run dev`에서만 읽혀서 Vercel 배포에는 섞이지 않습니다.

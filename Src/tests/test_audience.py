@@ -1,6 +1,7 @@
 """관객 휴대폰 자막 화면: 오퍼레이터가 송출한 줄이 /audience 로 붙은 휴대폰에 바로 간다."""
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 import server.main as srv
@@ -96,3 +97,13 @@ def test_audience_limit(monkeypatch):
     monkeypatch.setenv("HELPER_AUDIENCE_MAX", "0")
     with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone:
         assert phone.receive()["type"] == "websocket.close"
+
+
+@pytest.mark.parametrize("send", [lambda ws: ws.send_text('{"type": "session.end"}'), lambda ws: ws.send_bytes(b"x" * 100)])
+def test_audience_that_sends_anything_is_closed(send):
+    """관객 화면은 보내는 것이 없다. 무엇이든 보내면 닫아서 엔진 자원을 잡고 있지 못하게 하고, 다른 휴대폰은 그대로 둔다."""
+    with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone, client.websocket_connect("/audience") as other:
+        phone.receive_json(), other.receive_json()
+        send(other)
+        assert other.receive() == {"type": "websocket.close", "code": 1008, "reason": "read only"}
+        assert len(hub.clients) == 1

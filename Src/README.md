@@ -39,7 +39,7 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env        # 데이터 폴더 · 음성인식 엔진 · 키 경로를 채운다
-uvicorn server.main:app --port 8000
+uvicorn server.main:app --port 8000 --ws-max-size 2000000
 ```
 
 `.env`에서 정하는 것:
