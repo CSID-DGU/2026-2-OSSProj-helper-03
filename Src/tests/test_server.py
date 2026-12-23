@@ -559,13 +559,12 @@ def moved_to(ws, cue_id: int):
 def test_stopped_show_can_still_be_moved_by_its_owner(sample_cues, stops_soon):
     """멈춘 뒤에도 대본 목록에서 줄을 옮길 수 있다. 화면은 엔진이 돌려준 위치로만 옮겨서, 전에는 멈춘 자리부터 한 줄씩 다 보내야 했음 (QA 12/24)."""
     spoken = [c.id for c in sample_cues if c.type in ("dialogue", "lyric")]
-    sound = next(c.id for c in sample_cues if c.type not in ("dialogue", "lyric"))
     with TestClient(srv.app) as client, client.websocket_connect("/ws") as other:
         with client.websocket_connect("/ws") as ws:
             ws.send_json(start_text("가", client_id="page-1"))
             assert wait_for(ws, "engine.error")["during"] == "limit"
             before = srv.audience.current
-            assert [moved_to(ws, i) for i in (spoken[4], spoken[0], sound, 9999)] == [spoken[4], spoken[0], None, None]   # 음향 줄은 회차 중에도 안 옮김
+            assert [moved_to(ws, i) for i in (spoken[4], spoken[0], 9999)] == [spoken[4], spoken[0], None]
             assert srv.audience.current == before and not srv._live and not srv._seats     # 송출이 아니고, 회차도 음성인식도 안 켜짐
             other.send_json({"type": "link.hello", "client_id": "page-2"})
             assert moved_to(other, spoken[4]) is None                                      # 다른 화면은 못 옮김
@@ -577,6 +576,24 @@ def test_stopped_show_can_still_be_moved_by_its_owner(sample_cues, stops_soon):
             assert moved_to(ws, spoken[4]) is None                                         # 그사이 다른 사람이 회차를 열었으면 그 사람 것
             other.send_json({"type": "session.end", "show_id": "나", "client_id": "page-2", "n": 1})
             assert ack_of(other, 1) == {"sent": True} and moved_to(other, spoken[4]) is None   # 끝낸 뒤에도
+
+
+def test_stopped_show_moves_to_the_same_lines_as_a_running_one(sample_cues, stops_soon, monkeypatch):
+    """음향 · 안내 줄을 눌렀을 때 가는 곳도 공연 중과 멈춘 뒤가 같다 (추적기가 정하는 대로)."""
+    def moves(ws) -> list:
+        return [moved_to(ws, c.id) for c in sample_cues]
+
+    assert {c.type for c in sample_cues} - {"dialogue", "lyric"}      # 추적하지 않는 줄이 있는 대본
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0")
+        ws.send_json(start_text("가", client_id="page-1"))
+        wait_for(ws, "input.status")
+        running = moves(ws)
+        assert srv._live
+        monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.3")
+        ws.send_json(start_text("가", client_id="page-1"))
+        assert wait_for(ws, "engine.error")["during"] == "limit"
+        assert not srv._live and moves(ws) == running
 
 
 def other_show(resume: bool = True) -> dict:

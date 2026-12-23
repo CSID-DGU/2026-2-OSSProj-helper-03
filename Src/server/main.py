@@ -74,11 +74,11 @@ from pathlib import Path, PureWindowsPath
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
-from engine.aligner import parse_settings
+from engine.aligner import Aligner, parse_settings
 from engine.deviation import DeviationDetector
 from engine.audio_input import MicSource, PushSource, TextSource, load_wav
 from engine.config import SRC, env, env_float, env_path
-from engine.cue_loader import TRACK_TYPES, Cue, load_cues, parse_cues, read_json
+from engine.cue_loader import Cue, load_cues, parse_cues, read_json
 from engine.output import OffChannel, Signal, clear_signal, cue_signal, make_channel, text_signal
 from engine.pipeline import Pipeline, TypedInput
 from engine.protocol import engine_error, position_update
@@ -399,6 +399,7 @@ async def ws_endpoint(ws: WebSocket):
     opened_at = float("-inf")      # 이 연결이 음성인식 회차를 마지막으로 연 시각
     taken = False                  # 같은 화면의 새 연결이 회차를 넘겨받았음. 이 연결은 닫히는 중이라 더 받지 않는다
     me: object = object()          # 관객 화면을 누가 맡았는지 견줄 때의 이 화면 (client_id 를 알면 그것)
+    script: tuple[dict | None, Aligner | None] = (None, None)   # 멈춘 회차의 대본과, 줄을 옮길 때 물어볼 추적기
     try:
         channel = make_channel()   # 송출 신호 채널 (HELPER_OUTPUT, engine/output.py)
     except ValueError as ex:
@@ -647,12 +648,14 @@ async def ws_endpoint(ws: WebSocket):
                 if pipe:
                     moved = pipe.jump_to(cue_id)
                 else:
-                    # 시간 제한으로 멈춘 회차: 추적기가 없으므로 그 줄을 그대로 돌려준다. 화면은 엔진이 돌려준 위치로만 옮겨서, 예전에는
-                    # 배우가 앞서 있어도 멈춘 자리부터 한 줄씩 다 보내야 했음 (QA 12/24). 음성인식은 켜지지 않는다
-                    cue = _aired[1].get(cue_id) if may_air() else None
-                    moved = cue is not None and cue.type in TRACK_TYPES
+                    # 시간 제한으로 멈춘 회차: 추적기가 없으므로 그 대본으로 한 번 만들어 물어본다 (음향 줄을 눌렀을 때 가는 곳이 공연 중과 같게).
+                    # 화면은 엔진이 돌려준 위치로만 옮겨서, 예전에는 배우가 앞서 있어도 멈춘 자리부터 한 줄씩 다 보내야 했음 (QA 12/24).
+                    # 음성인식은 켜지지 않는다
+                    if may_air() and script[0] is not _aired[1]:
+                        script = _aired[1], Aligner(list(_aired[1].values()))
+                    moved = may_air() and script[1].jump_to(cue_id)
                     if moved:
-                        emit(position_update(cue_id, 1.0, 0, ""))
+                        emit(position_update(script[1].current.id, 1.0, 0, ""))
                 if not moved:
                     log.warning("position.set 무시: 회차가 없거나 모르는 큐 #%s", cue_id)
             elif kind == "subtitle.send":
