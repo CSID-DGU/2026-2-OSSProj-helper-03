@@ -883,6 +883,21 @@ def test_sends_on_a_taken_over_connection_are_dropped(sample_cues, monkeypatch, 
             assert srv.audience.current == shown
 
 
+def test_unknown_cue_sends_no_signal(sample_cues, monkeypatch, clean_seats):
+    """대본에 없는 줄은 송출 신호도 보내지 않는다. 답은 '안 나감'인데 신호만 나가면 자막 화면과 관객 휴대폰이 달라진다 (12/24)."""
+    from engine.output import LogChannel
+
+    channel = LogChannel()
+    monkeypatch.setattr(srv, "make_channel", lambda: channel)
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text("a"))
+        for n, cue in enumerate([99999, "다음", None, line.id], start=1):
+            ws.send_json({"type": "cue.send", "cue_id": cue, "n": n})
+            assert ack_of(ws, n)["sent"] == (cue == line.id)
+        assert [s.subtitle_idx for s in channel.sent] == [line.id]
+
+
 def test_unsent_reasons(sample_cues, monkeypatch, clean_seats):
     """안 나간 까닭: 이 화면이 연 회차가 없음 / 모르는 큐 / 송출 채널 실패."""
     class Broken:

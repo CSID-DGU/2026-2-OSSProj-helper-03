@@ -660,10 +660,13 @@ async def ws_endpoint(ws: WebSocket):
                     continue
                 cues = pipe.cues if pipe else _aired[1]   # 회차가 없는데 여기까지 왔으면(may_air) 이 화면이 연 회차가 멈춘 것이다
                 cue = cues.get(cue_id)
-                ok = send_signal(cue_signal(cue_id, cue.type if cue else None))
-                if cue:
-                    audience.publish(cue_message(cue, show_id, list(cues.values())))
-                answer(msg, "no-cue" if not cue else None if ok else "channel")
+                if not cue:   # 신호도 보내지 않는다. 답은 '안 나감'인데 신호만 나가면 자막 화면과 관객 휴대폰이 달라짐
+                    log.warning("cue.send: 대본에 없는 줄 #%.50r", cue_id)
+                    answer(msg, "no-cue")
+                    continue
+                ok = send_signal(cue_signal(cue_id, cue.type))
+                audience.publish(cue_message(cue, show_id, list(cues.values())))
+                answer(msg, None if ok else "channel")
             elif kind == "screen.clear":
                 # 관객 화면 비우기: 잘못 보낸 줄을 바로 내리거나 비상일 때 → 화면 끄기 신호
                 log.info("관객 화면 비우기")
