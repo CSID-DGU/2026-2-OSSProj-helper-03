@@ -48,7 +48,10 @@ GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면
 
 인터넷에 올릴 때 (Src/DEPLOY.md)
 - HELPER_INPUTS=browser,text       : 서버 마이크 · 서버 녹음은 막고 브라우저 소리와 대사 입력만
-- HELPER_ACCESS_CODE=...           : 화면이 ws://.../ws?code=... 로 붙어야 함 (틀리면 4401 로 닫음)
+- HELPER_ACCESS_CODE=...           : 화면이 ws://.../ws?code=... 로 붙어야 함 (틀리면 4401 로 닫음).
+      비우면 Cloud Run 에서는 회차를 열지 않고, 노트북에서는 이 컴퓨터에서 연 화면만 받음 (server/guard.py).
+      GET /health 의 code 로 상태를 봄: none / short(12글자보다 짧음) / ok
+- HELPER_ALLOW_NO_CODE=1           : 접속 코드 없이 누구나 회차를 열게 함
 - HELPER_MAX_SESSION_SEC=600       : 한 회차를 이 시간이 지나면 멈춤 (음성인식 요금 보호). 끊겼다 이어 열어도 처음 시작부터 셈
 - HELPER_MAX_SESSIONS=3            : 동시에 도는 회차 수 (같은 화면이 다시 붙은 것은 예전 회차를 넘겨받아서 세지 않음)
 - HELPER_LOG_DIR=off               : 회차 기록을 남기지 않음
@@ -78,6 +81,7 @@ from engine.protocol import engine_error
 from engine.session_log import SessionLog
 from engine.stt import STTEngine, make_engine
 from engine.vad import VADGate
+from server import guard
 from server.audience import cue_message, hub as audience
 from server.audience import message as audience_message
 
@@ -108,6 +112,7 @@ DEADLINE_KEEP_SEC = 24 * 3600     # 지난 마감도 이만큼은 기억한다 (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 서버를 켤 때 음성인식 모델을 미리 불러 둔다 (첫 회차가 몇 초 늦게 시작하지 않게)
+    guard.warn_at_start()
     name = env("HELPER_STT", "whisper")
     if env("HELPER_PRELOAD", "1") == "0":
         yield
@@ -246,7 +251,7 @@ def session_audio():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "stt": env("HELPER_STT", "whisper"), "inputs": list(allowed_inputs())}
+    return {"ok": True, "stt": env("HELPER_STT", "whisper"), "inputs": list(allowed_inputs()), "code": guard.code_state()}
 
 
 def minutes(sec: float) -> str:
@@ -308,6 +313,7 @@ async def ws_endpoint(ws: WebSocket):
         log.warning("접속 코드가 맞지 않아 연결을 닫음")
         await ws.close(code=4401, reason="access code")
         return
+    closed = guard.why_closed(ws.headers)   # 접속 코드가 없는 엔진에서 이 연결이 회차를 열면 안 되는 까닭
     log.info("화면 연결됨")
     loop = asyncio.get_running_loop()
     out: asyncio.Queue = asyncio.Queue()
@@ -445,6 +451,9 @@ async def ws_endpoint(ws: WebSocket):
                 _newest[cid] = order
             if kind == "link.hello":
                 ping_task = ping_task or asyncio.create_task(pinger())
+            elif kind == "session.start" and closed:   # 회차가 없으면 관객 화면 · 마이크 · 음성인식에 닿는 것이 없다
+                log.warning("회차를 열지 않음: %s", closed)
+                emit(engine_error(closed, "session.start"))
             elif kind == "session.start":
                 stop_pipe()
                 me = cid or me

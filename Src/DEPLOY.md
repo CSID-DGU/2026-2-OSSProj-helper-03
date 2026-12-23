@@ -31,7 +31,8 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
 
 | 이름 | 값 | 설명 |
 |---|---|---|
-| `HELPER_ACCESS_CODE` | 직접 정함 | 화면이 연결할 때 확인하는 코드. 테스터에게만 알려 줌. 비우면 누구나 연결됨 |
+| `HELPER_ACCESS_CODE` | 직접 정함 | 화면이 연결할 때 확인하는 코드. 테스터에게만 알려 줌. 비우면 Cloud Run에서는 회차를 열지 않음 (12/23. 예전에는 빠뜨려도 경고 없이 누구나 연결됐음) |
+| `HELPER_ALLOW_NO_CODE` | 비움 | `1`이면 접속 코드 없이 누구나 회차를 엶. 음성인식 요금이 나가므로 보통은 쓰지 않음 |
 | `GOOGLE_CLOUD_PROJECT` | 프로젝트 ID | Speech-to-Text를 켠 Google Cloud 프로젝트 |
 | `GOOGLE_APPLICATION_CREDENTIALS` | 키 파일 경로 | Render에서만 씀. Cloud Run은 비워 둠 (서비스 계정이 붙어 있음) |
 | `HELPER_STT` | `google` | 기본값 |
@@ -85,7 +86,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
    - `--timeout 3600`: WebSocket 연결을 최대 1시간 유지합니다 (기본 5분이면 회차 중간에 끊김). Cloud Run 은 1시간보다 길게는 못 둡니다 (3600 넘게 넣으면 "Must be a number between 0 and 3600"). 1시간이 지나 끊기면 화면이 바로 다시 붙어 같은 회차를 마지막 위치에서 이어서 엽니다 (`session.start`의 `resume`, 끊긴 1 ~ 2초 소리만 빠짐).
    - `--max-instances 1`: 회차 상태를 서버 메모리에 두기 때문에 서버는 한 대만 띄웁니다.
 
-4. 끝나면 나오는 `Service URL` 뒤에 `/health`를 붙여 열어 봅니다. `{"ok":true,"stt":"google","inputs":["browser","text"]}`가 보이면 됩니다. 화면에 넣을 엔진 주소는 `https`를 `wss`로 바꾸고 `/ws`를 붙인 것입니다 (예: `wss://helper-engine-353331924752.asia-northeast3.run.app/ws`).
+4. 끝나면 나오는 `Service URL` 뒤에 `/health`를 붙여 열어 봅니다. `{"ok":true,"stt":"google","inputs":["browser","text"],"code":"ok"}`가 보이면 됩니다. `code`는 접속 코드의 상태입니다. `none`이면 코드가 빠진 것이라 회차가 열리지 않고, `short`면 12글자보다 짧은 것입니다. 둘 다 `$CODE`를 다시 넣고 3번을 다시 합니다. 화면에 넣을 엔진 주소는 `https`를 `wss`로 바꾸고 `/ws`를 붙인 것입니다 (예: `wss://helper-engine-353331924752.asia-northeast3.run.app/ws`).
 
 ## 엔진 올리기 2. Render
 
@@ -94,7 +95,7 @@ Google Cloud 명령 없이 GitHub 저장소만 연결해서 올립니다. 무료
 1. Render에 로그인하고 **New > Blueprint**에서 이 저장소를 고릅니다. 저장소 맨 위의 `render.yaml`을 읽어서 `helper-engine` 서비스를 만듭니다.
 2. `HELPER_ACCESS_CODE`와 `GOOGLE_CLOUD_PROJECT` 값을 넣습니다.
 3. 서비스의 **Environment > Secret Files**에 `google-key.json` 이름으로 서비스 계정 키 내용을 붙여 넣습니다. 키는 음성인식 권한만 있는 계정으로 새로 만들어 씁니다.
-4. **Manual Deploy**로 올리고 `https://helper-engine.onrender.com/health`를 열어 확인합니다 (주소는 Render가 정해 줌). 엔진 주소는 `wss://helper-engine.onrender.com/ws`입니다.
+4. **Manual Deploy**로 올리고 `https://helper-engine.onrender.com/health`를 열어 확인합니다 (주소는 Render가 정해 줌). `code`가 `ok`인지도 봅니다. 엔진 주소는 `wss://helper-engine.onrender.com/ws`입니다.
 
 ## 화면 올리기 (Vercel)
 
