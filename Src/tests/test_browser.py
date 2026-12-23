@@ -101,6 +101,16 @@ def test_too_big_cue_file_is_refused_with_a_reason(monkeypatch):
         assert receive_until(ws, lambda g: any(m["type"] == "input.status" for m in g))
 
 
+def test_too_long_line_is_refused_with_its_number(monkeypatch):
+    """한 줄이 너무 긴 대본은 몇 번 줄인지 알려 주고 열지 않음. 송출하면 그 줄이 관객 휴대폰 모두에 가서 엔진 메모리가 크게 늚 (12/24)."""
+    head = "id,order,type,speaker,text\n1,1,dialogue,하나,안녕\n"
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        for speaker, size, ok in (("하나", srv.CUE_LINE_MAX - 1, False), ("하" * srv.CUE_LINE_MAX, 1, False), ("하나", srv.CUE_LINE_MAX - 2, True)):
+            ws.send_json(start_msg(input="text", cue_csv=f"{head}7,2,lyric,{speaker},{'가' * size}\n"))
+            got = receive_until(ws, lambda g: any(m["type"] in ("engine.error", "input.status") for m in g))
+            assert ok if got[-1]["type"] == "input.status" else not ok and "#7 줄이 너무 깁니다 (1,000글자까지)" in got[-1]["message"]
+
+
 def test_cue_file_is_a_name_not_a_path(monkeypatch, tmp_path):
     """cue_file 로는 데이터 폴더 안의 파일만, 이름으로만 연다. 다른 파일의 내용이 오류 글로 나가지 않음."""
     data, secret = tmp_path / "data", tmp_path / "secret.txt"

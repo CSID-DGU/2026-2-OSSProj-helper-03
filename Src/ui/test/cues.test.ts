@@ -2,11 +2,23 @@
 
 import { describe, expect, it } from 'vitest'
 import sampleCsv from '../mock/sample_cues.csv?raw'
-import { decodeCueFile, parseCsv, parseCueCsv, parseCueFile, parseSubtitleJson, spokenText } from '../src/cues'
+import { CUE_LINE_MAX, decodeCueFile, parseCsv, parseCueCsv, parseCueFile, parseSubtitleJson, spokenText } from '../src/cues'
 
 const HEAD = 'id,order,type,speaker,text\n'
 const json = (contents: unknown) => JSON.stringify({ contents })
 const kor = (text: string) => [{ lang: 'eng', text: 'hello' }, { lang: 'kor', text }]
+
+describe('한 줄 길이', () => {
+  it('화자와 합쳐 1,000글자까지 읽고, 넘으면 어느 줄인지 알려 준다 (CSV, 자막 파일)', () => {
+    const at = (n: number) => ['하나', '가'.repeat(n - 2)]
+    const csv = (n: number) => parseCueFile(`${HEAD}5,1,대사,${at(n).join(',')}`)
+    const sub = (n: number) => parseCueFile(json([{ idx: 5, speaker: at(n)[0], subtitles: kor(at(n)[1]) }]))
+    for (const read of [csv, sub]) {
+      expect(read(CUE_LINE_MAX)).toHaveLength(1)
+      expect(() => read(CUE_LINE_MAX + 1)).toThrow('#5 줄이 너무 깁니다 (1,000글자까지)')
+    }
+  })
+})
 
 describe('CSV', () => {
   it('따옴표 안의 쉼표 · 따옴표 · 줄바꿈, CRLF, BOM, 빈 줄을 처리한다', () => {

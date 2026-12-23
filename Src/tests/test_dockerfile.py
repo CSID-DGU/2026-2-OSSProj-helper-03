@@ -35,7 +35,7 @@ def test_deployed_settings():
 
 def test_message_size_limit_is_the_same_everywhere():
     """웹소켓 메시지 크기 제한: 실행 명령마다 같은 값이고, 화면이 보내도 되는 가장 큰 큐 파일(한글 한 글자 3바이트)은 그 안에 들어옴."""
-    from server.main import CUE_CSV_MAX
+    from server.main import CUE_CSV_MAX, CUE_LINE_MAX
 
     src = DOCKERFILE.parent
     commands = [line for name in ("Dockerfile", "README.md", "DEPLOY.md", "OFFLINE.md", "server/main.py")
@@ -43,5 +43,6 @@ def test_message_size_limit_is_the_same_everywhere():
     limits = {m.group(1) if (m := re.search(r"--ws-max-size (\d+)", line)) else None for line in commands}
     assert len(commands) == 5 and len(limits) == 1 and None not in limits
     assert CUE_CSV_MAX * 3 + 10_000 < int(limits.pop())
-    screen = re.search(r"CUE_FILE_MAX = ([\d_]+)", (src / "ui/src/cues.ts").read_text(encoding="utf-8")).group(1)
-    assert int(screen) == CUE_CSV_MAX
+    cues_ts = (src / "ui/src/cues.ts").read_text(encoding="utf-8")
+    for name, limit in (("CUE_FILE_MAX", CUE_CSV_MAX), ("CUE_LINE_MAX", CUE_LINE_MAX)):
+        assert int(re.search(rf"{name} = ([\d_]+)", cues_ts).group(1)) == limit

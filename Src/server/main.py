@@ -177,6 +177,10 @@ CUE_CSV_MAX = 600_000   # 화면이 보낸 큐 파일 내용의 최대 글자 �
                         # 한글은 한 글자가 3바이트라 웹소켓 메시지 제한(실행 명령의 --ws-max-size 2000000)보다 작아야 한다
 
 
+CUE_LINE_MAX = 1000     # 대본 한 줄(화자와 합쳐)의 최대 글자 수 (화면 cues.ts CUE_LINE_MAX 와 같게). 송출하면 관객 휴대폰 모두에 가고,
+                        # 이보다 길면 대개 CSV 의 따옴표가 빠져 여러 줄이 한 칸에 들어간 것. 지금까지 쓴 대본에서 가장 긴 줄은 58글자
+
+
 def allowed_inputs() -> tuple[str, ...]:
     """쓸 수 있는 소리 입력. HELPER_INPUTS(쉼표로 나열)로 줄인다. 비우면 전부."""
     raw = env("HELPER_INPUTS")
@@ -189,11 +193,19 @@ def read_cues(msg: dict, mode: str):
     if text and mode != "file":
         if len(text) > CUE_CSV_MAX:
             raise ValueError(f"큐 파일이 너무 큽니다 ({CUE_CSV_MAX // 10_000}만 글자까지)")
-        return parse_cues(text), None, str(msg.get("cue_file") or "화면에서 보낸 큐")
+        return short_lines(parse_cues(text)), None, str(msg.get("cue_file") or "화면에서 보낸 큐")
     if "file" not in allowed_inputs():   # 인터넷 서버: 큐 파일을 두지 않으므로 폴더에서 찾지 않는다
         raise ValueError("큐 파일 내용이 없습니다. 시작 화면에서 대본 파일을 다시 골라 주세요")
     path = find_cue_file(msg.get("cue_file", ""))
-    return load_cues(path), path, path.name
+    return short_lines(load_cues(path)), path, path.name
+
+
+def short_lines(cues: list) -> list:
+    """대본을 그대로 돌려준다. 너무 긴 줄이 있으면 어느 줄인지 알리는 ValueError."""
+    long = next((c for c in cues if len(c.speaker) + len(c.text) > CUE_LINE_MAX), None)
+    if long:
+        raise ValueError(f'#{long.id} 줄이 너무 깁니다 ({CUE_LINE_MAX:,}글자까지). 그 줄이나 앞줄에 따옴표(")가 빠지지 않았는지 확인해 주세요')
+    return cues
 
 
 def start_session(msg: dict, emit) -> Pipeline:
