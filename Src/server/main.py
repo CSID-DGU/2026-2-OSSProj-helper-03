@@ -111,6 +111,7 @@ LATE_SEC = 4.0                    # 송출에 붙어 온 seen(화면이 마지�
 SENDS = ("cue.send", "subtitle.send", "screen.clear")   # 관객에게 나가는 것 (늦으면 버리는 것)
 SUBTITLE_MAX = 1000                # 임시 자막 최대 글자 수 (넘는 뒤는 자름). 휴대폰 한 화면에 들어가는 것보다 훨씬 많다
 SHOW_ID_MAX = 200                 # 관객 화면 메시지에 같이 가는 공연 이름의 최대 글자 수
+TYPED_MAX = 1000                  # 대사 입력 한 번의 최대 글자 수 (넘는 뒤는 자름). 받자마자 맞춰 보므로 길면 그동안 엔진이 멈춘다 (10만 글자에 2초)
 NOT_A_NUMBER = (TypeError, ValueError, OverflowError)   # int() 가 내는 오류 (1e999 처럼 너무 큰 수는 OverflowError)
 START_GAP_SEC = 2.0               # 음성인식 회차는 앞 회차를 연 지 이만큼 지나야 연다. 회차를 닫아도 보낸 인식 요청은 끝까지 돌아서, 쉬지 않고
                                   # 새로 열면 요청이 겹쳐 요금이 늚 (12/23). 새 연결(다시 붙은 화면)은 기다렸다 열고, 같은 연결에서
@@ -592,7 +593,7 @@ async def ws_endpoint(ws: WebSocket):
                     log.warning("test.say: 진행 중인 회차가 없음")
                 else:
                     try:
-                        pipe.say(str(msg.get("text") or ""))
+                        pipe.say(str(msg.get("text") or "")[:TYPED_MAX])
                     except ValueError as ex:   # 녹음 · 마이크 회차에 온 대사 입력
                         log.warning("test.say 무시: %s", ex)
             elif kind == "position.set":

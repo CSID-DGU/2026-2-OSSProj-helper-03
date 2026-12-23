@@ -870,6 +870,16 @@ def test_messages_cannot_forge_or_flood_the_log(monkeypatch, clean_seats, caplog
     assert all("\n" not in line and len(line) < 700 for line in lines)
 
 
+def test_long_typed_line_is_cut(sample_cues, monkeypatch, clean_seats):
+    """대사 입력은 한 번에 1,000글자까지만 본다. 예전에는 긴 글을 붙여 넣으면 맞춰 보는 동안 관객 화면까지 멈췄음 (12/24)."""
+    line = next(c for c in sample_cues if c.type == "dialogue").text
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text())
+        wait_for(ws, "input.status")
+        ws.send_json({"type": "test.say", "text": (line + " ") * 5000})
+        assert len(wait_for(ws, "position.update")["transcript"]) <= srv.TYPED_MAX
+
+
 def test_long_subtitle_and_show_name_are_cut(monkeypatch, clean_seats):
     """임시 자막은 1,000글자까지만 관객에게 간다 (예전에는 30만 글자도 그대로 감). 공연 이름이 글자가 아니어도 멈추지 않음."""
     with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone, client.websocket_connect("/ws") as ws:
