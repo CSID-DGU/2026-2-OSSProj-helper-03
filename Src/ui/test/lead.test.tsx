@@ -224,6 +224,66 @@ describe('손으로 넘길 때', () => {
       expect(sent()).toEqual(all)
     })
 
+    // 엔진이 틀린 줄로 돌아왔을 때 목록에서 맞는 줄을 눌러도 10초 동안 Space 가 틀린 줄을 보냈음 (12/24)
+    const click = (id: number) => fireEvent.click(document.querySelectorAll('[title="누르면 여기로 위치 맞추기"]')[CUES.findIndex((c) => c.id === id)])
+    /** 목록에서 줄을 누르고 엔진이 옮긴 위치를 답함 */
+    const jumpTo = (id: number) => {
+      click(id)
+      expect(engine().sentOf('position.set').at(-1)?.cue_id).toBe(id)
+      engine().emit(position(id, { confidence: 1 }), ...(leads ? [lead(id, 1)] : []))
+    }
+
+    it("안 보낸 채 목록에서 다른 줄을 누르면 그 줄을 권한다. '복귀' 표시는 그대로고, 다음에 돌아오면 다시 고정한다", () => {
+      start()
+      teamView()
+      comeBack(4)
+      jumpTo(6)
+      expect([slot(), text('.cue-return .tag-return')]).toEqual(['#6', '복귀'])
+      key('Space')
+      expect(sent()).toEqual([6])
+      wait(1000)
+      comeBack(3)
+      say(4)
+      expect(slot()).toBe('#3')
+    })
+
+    it('엔진이 답하기 전에 Space 를 눌러도 누른 줄이 나간다', () => {
+      start()
+      teamView()
+      comeBack(4)
+      click(6)
+      expect(slot()).toBe('#6')
+      key('Space')
+      engine().emit(position(6, { confidence: 1 }))
+      say(7)
+      key('Space')
+      expect(sent()).toEqual([6, 7])
+    })
+
+    it('돌아온 줄을 다시 누른 것과 끊긴 동안 누른 것은 옮긴 것이 아니라서 계속 고정한다', () => {
+      start()
+      teamView()
+      comeBack(4)
+      jumpTo(4)
+      say(5)
+      expect(slot()).toBe('#4')
+      engine().drop()
+      click(6)
+      expect(slot()).toBe('#4')
+    })
+
+    it('시간 제한으로 멈춘 뒤에도 누른 줄을 권한다', () => {
+      start()
+      teamView()
+      comeBack(4)
+      engine().emit({ type: 'engine.error', during: 'limit', message: '한 회차는 3시간까지' })
+      click(6)
+      engine().emit(position(6, { confidence: 1 }))
+      expect(slot()).toBe('#6')
+      key('Space')
+      expect(sent()).toEqual([6])
+    })
+
     it('앞에서 보낸 줄부터 다시 하면 그 줄부터 차례로 권한다', () => {
       start()
       teamView()

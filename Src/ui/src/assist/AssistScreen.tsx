@@ -152,7 +152,16 @@ export function AssistScreen(props: Props) {
     (heardId === returnId
       ? cueSends.some((s) => s.at >= (deviationAt ?? 0) && s.ids.includes(returnId) && isOut(deliveryOf({ sends }, s.n)))
       : isOut(delivery.get(returnId)))
-  const pinnedId = returnOut ? null : returnId
+  // 오퍼레이터가 대본 목록에서 다른 줄로 옮겼으면 (엔진이 틀린 줄로 돌아온 때) 이 복귀의 고정은 푼다. 안 그러면 옮긴 뒤에도 Space 가 틀린 줄을 보냈음.
+  // 엔진이 옮긴 위치를 답하기 전까지는 누른 줄을 권한다: 답이 늦어도 틀린 줄이 나가지 않게
+  const [moved, setMoved] = useState<{ since: number; to: number; before: typeof position } | null>(null)
+  const movedOff = moved !== null && moved.since === deviation?.since && moved.to !== returnId ? moved : null
+  const pinnedId = returnId === null || returnOut ? null : !movedOff ? returnId : movedOff.before === position ? movedOff.to : null
+  const jump = (cueId: number) => {
+    // 끊긴 동안 누른 것은 엔진에 가지 않으므로 옮긴 것으로 치지 않는다
+    if (deviation && returnId !== null && connection === 'open') setMoved({ since: deviation.since, to: cueId, before: position })
+    onJump(cueId)
+  }
 
   // 마지막으로 송출한 줄의 자리 (가사면 묶음 첫 줄 ~ 끝 줄)
   const indexById = useMemo(() => new Map(cues.map((c, i) => [c.id, i])), [cues])
@@ -424,7 +433,7 @@ export function AssistScreen(props: Props) {
           paused={noInput}
           followerIds={followers.map((f) => f.id)}
           delivery={delivery}
-          onJump={onJump}
+          onJump={jump}
           visible={active}
         />
 
