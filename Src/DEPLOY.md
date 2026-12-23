@@ -159,7 +159,7 @@ gcloud run services update helper-engine --region asia-northeast3 --min-instance
 - 큐 파일: `id, order, type, speaker, text` 열이 있는 CSV (`Src/ui/mock/sample_cues.csv` 참고). 형식이 다르면 `Src/tools/convert_cues.py`로 바꿉니다.
 - 내 녹음 파일: wav, mp3, m4a처럼 브라우저가 열 수 있는 파일. 녹음을 틀면서 그 소리로 추적합니다.
 - 내 마이크: Chrome이나 Edge에서 처음에 마이크 사용을 허용해야 합니다.
-- 회차 1번에 10분까지, 동시에 1명만 쓸 수 있습니다. 녹음이 끝나면 **회차 종료**를 눌러 주세요.
+- 회차 1번에 3시간까지, 동시에 1명만 쓸 수 있습니다. 녹음이 끝나면 **회차 종료**를 눌러 주세요.
 
 ## 비용과 주의할 점
 

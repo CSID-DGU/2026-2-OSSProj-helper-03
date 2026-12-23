@@ -122,6 +122,54 @@
   background: var(--pp-blue-soft);
 }
 
+/* 1분 연습 안내 (PracticeScreen). 아래로 내려도 보이게 위에 붙여 둔다 */
+.pp-coach {
+  position: sticky;
+  top: 8px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  color: #fff;
+  background: #24406f;
+  border-radius: 14px;
+  word-break: keep-all;
+}
+
+.pp-coach header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.pp-coach .pp-link {
+  padding: 0 !important;
+  font-size: 13px;
+  color: #c9d8f5 !important;
+}
+
+.pp-coach b {
+  color: #ffe08a;
+}
+
+.pp-coach-sent {
+  padding: 8px 10px;
+  font-size: 13px;
+  white-space: pre-line;
+  background: #15171c;
+  border-radius: 10px;
+}
+
+.pp .pp-coach-go {
+  align-self: flex-end;
+  padding: 6px 14px;
+  font-weight: 700;
+  color: #24406f;
+  background: #fff;
+}
+
 /* 카드 */
 .pp-card {
   padding: 10px;
@@ -509,4 +557,75 @@
 /* 여러 줄 애드리브 (지금 대사 아래 보낸 애드리브) */
 .pp-adlib-line {
   white-space: pre-line;
+}
+
+/* 자막 넘기기 수동 / 자동 (팀 화면과 같은 상태) */
+.pp-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  border: 1px solid var(--pp-line);
+  border-radius: 10px;
+  background: var(--pp-card);
+}
+
+.pp-mode.auto {
+  border-color: var(--pp-blue);
+  background: var(--pp-blue-soft);
+}
+
+.pp-mode-label {
+  font-weight: 600;
+}
+
+.pp-seg {
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--pp-line);
+  border-radius: 8px;
+  background: var(--pp-card);
+}
+
+.pp-seg button {
+  padding: 3px 12px !important;
+  font-size: 13px;
+  color: var(--pp-sub) !important;
+  border-radius: 0 !important;
+}
+
+.pp-seg button[aria-pressed='true'] {
+  font-weight: 600;
+  color: #fff !important;
+  background: var(--pp-blue) !important;
+}
+
+.pp-mode-note {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--pp-blue);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-mode-note.hold {
+  color: #7a5200;
+}
+
+.pp .pp-resume {
+  padding: 3px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #7a5200;
+  background: #fff4d6;
+  border: 1px solid #e5c777;
+  border-radius: 8px;
+}
+
+/* 고르는 중에 새 애드리브 알림이 옴 */
+.pp-waiting {
+  color: #7a5200;
 }

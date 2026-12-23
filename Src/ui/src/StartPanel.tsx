@@ -10,6 +10,8 @@ import sampleCsv from '../mock/sample_cues.csv?raw'
 import { parseCueFile, type Cue } from './cues'
 import { AudienceQrButton } from './AudienceQr'
 import { AVAILABLE_INPUTS, INPUT_LABEL, INPUT_OPTIONS, type InputChoice } from './inputs'
+import { PracticeScreen } from './popup/PracticeScreen'
+import { hasPracticed } from './popup/practiced'
 import { ENGINE_URL, NEED_CODE, type Connection } from './useEngine'
 
 const CONNECTION_LABEL: Record<Connection, string> = {
@@ -100,6 +102,8 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
   const [audioFile, setAudioFile] = useState<File | null>(null)
   const [codeDraft, setCodeDraft] = useState(code)
   const [popupBlocked, setPopupBlocked] = useState(false)
+  /** 1분 연습 중 (엔진 없이. 적어 둔 공연 이름 · 대본은 그대로) */
+  const [practicing, setPracticing] = useState(false)
 
   const applyCsv = (fileName: string, text: string) => {
     setCues(parseCueFile(text))
@@ -122,6 +126,8 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
     onStart({ name: name.trim(), cueFile, cues, csv, input, audioFile })
   }
 
+  if (practicing) return <PracticeScreen onDone={() => setPracticing(false)} />
+
   const options = INPUT_OPTIONS.filter((o) => AVAILABLE_INPUTS.includes(o.choice))
   const showCode = NEED_CODE || connection === 'denied'
 
@@ -134,6 +140,16 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
         </span>
       </header>
       <p className="muted">송출 프로그램 옆에 작게 띄워 두고 쓰세요.</p>
+
+      {hasPracticed() ? (
+        <button className="link small start-practice" onClick={() => setPracticing(true)}>
+          1분 연습 다시 하기
+        </button>
+      ) : (
+        <button className="secondary" onClick={() => setPracticing(true)}>
+          처음이세요? 1분 연습해 보기
+        </button>
+      )}
 
       {!inPopup() && (
         <>
