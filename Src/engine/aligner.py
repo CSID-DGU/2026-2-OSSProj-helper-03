@@ -332,13 +332,23 @@ class Aligner:
         return self.items[self.pos + self.led if self.guess is None else self.guess]
 
     @property
-    def confidence(self) -> float:
-        """화면 줄(현재 위치)을 믿을 만한 정도 0~1: 마지막으로 위치를 확인한 점수. 약하게 맞아서 옮겼거나(UNSURE_SCORE 미만),
-        지금 줄이 힌트를 베낀 것으로 의심되거나, 큰 이동 후보가 기다리는 중이거나, 화면 줄이 짐작한 줄(echo_pace · lead_pace)이면
-        UNSURE_CONF 이하 (화면 '불확실', 자동 송출 멈춤)."""
-        if self.last_score < UNSURE_SCORE or self.pos in self.suspect or self.pending or self.guess is not None or self.led:
+    def leading(self) -> bool:
+        """화면 줄이 앞당긴 줄(lead_pace)인가."""
+        return self.led and self.guess is None
+
+    @property
+    def heard_confidence(self) -> float:
+        """추적 위치(current)를 믿을 만한 정도 0~1: 마지막으로 위치를 확인한 점수. 약하게 맞아서 옮겼거나(UNSURE_SCORE 미만),
+        지금 줄이 힌트를 베낀 것으로 의심되거나, 큰 이동 후보가 기다리는 중이면 UNSURE_CONF 이하."""
+        if self.last_score < UNSURE_SCORE or self.pos in self.suspect or self.pending:
             return min(UNSURE_CONF, self.last_score / 100)
         return self.last_score / 100
+
+    @property
+    def confidence(self) -> float:
+        """화면 줄(shown)을 믿을 만한 정도 0~1: 보통은 추적 위치의 것. 화면 줄이 짐작한 줄(echo_pace · lead_pace)이면
+        UNSURE_CONF 이하 (화면 '불확실', 자동 송출 멈춤)."""
+        return min(UNSURE_CONF, self.heard_confidence) if self.guess is not None or self.led else self.heard_confidence
 
     @property
     def lost(self) -> bool:

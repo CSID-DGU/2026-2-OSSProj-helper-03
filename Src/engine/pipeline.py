@@ -218,6 +218,7 @@ class Pipeline:
             step = self.aligner.update(text, audio_end, start, loud, raw=transcript)
             shown = self.aligner.shown         # 화면 줄 (보통은 추적 위치 step.cue)
             conf = self.aligner.confidence     # 화면 줄을 믿을 만한 정도 (이번 글자의 맞춤 점수가 아님)
+            lead = self._heard_line()
             song = self._segment() == "song"
             alert = self.detector.update(step, self.aligner.pos, int(time.time() * 1000), hold=song)
         if step.heard or shown is not before:
@@ -226,7 +227,7 @@ class Pipeline:
             if step.cue is not at:
                 self.passed = passed
             # 짐작해 옮긴 화면 줄(echo_pace)은 인식 글자 없이 보낸다 (베낀 힌트 글자가 화면 인식 기록에 안 뜨게)
-            self.emit(position_update(shown.id, conf, latency_ms, transcript or text if step.heard else "", passed))
+            self.emit(position_update(shown.id, conf, latency_ms, transcript or text if step.heard else "", passed, lead))
             self.record("step", t=round(audio_end, 3), status=step.status, cue=step.cue.id,
                         cand=step.cand.id if step.cand else None, score=round(step.score, 1), conf=round(conf, 2),
                         text=transcript or text, **({"passed": passed} if passed else {}),
@@ -238,6 +239,11 @@ class Pipeline:
             self.record("alert", t=round(audio_end, 3), deviation_type=alert.deviation_type, since=alert.since,
                         return_cue_id=alert.return_cue_id, **({"soft": True} if alert.soft else {}))
 
+    def _heard_line(self) -> tuple[int, float] | None:
+        """화면 줄이 앞당긴 줄이면 (실제로 들은 줄, 그 줄의 신뢰도), 아니면 None. self.lock 을 쥔 채 부른다."""
+        al = self.aligner
+        return (al.current.id, al.heard_confidence) if al.leading else None
+
     def _lead(self):
         """결과가 드문 엔진(whisper)에서 화면 줄만 한 줄 앞으로 (Aligner.lead_pace, 기본 끔). 불확실로 보내서 자동 송출은 안 따라감.
         알림이 떠 있거나 음성인식을 멈춘 동안에는 새로 앞당기지 않는다. self.lock 을 쥔 채 부른다: 그사이 처리된 새 결과 ·
@@ -246,7 +252,7 @@ class Pipeline:
         if det.deviating or det.early_since is not None or not self.listening.is_set() or not self.aligner.lead(now):
             return
         cue = self.aligner.shown
-        self.emit(position_update(cue.id, self.aligner.confidence, self.latency_ms, "", self.passed))
+        self.emit(position_update(cue.id, self.aligner.confidence, self.latency_ms, "", self.passed, self._heard_line()))
         self.record("lead", t=round(now, 3), cue=self.aligner.current.id, shown=cue.id)
 
     def _finish(self, **stats):

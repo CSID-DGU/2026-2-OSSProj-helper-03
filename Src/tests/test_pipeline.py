@@ -507,6 +507,34 @@ def test_lead_pace_sends_the_next_line_as_unsure(sample_cues, monkeypatch):
     assert len(of(msgs, "position.update")) == n
 
 
+def test_led_line_is_marked_with_the_line_really_heard(sample_cues, monkeypatch):
+    """화면 줄이 앞당긴 줄인 동안의 위치 메시지에는 모두 lead 와 실제로 들은 줄 · 그 줄의 신뢰도가 붙는다. 앞당긴 줄은 늘 0.5 이하라,
+    추적이 진짜로 불확실해진 것은 heard_confidence 로만 알 수 있다. 실제로 들었거나 위치를 맞추면 떨어진다."""
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    msgs = []
+    pipe = Pipeline(sample_cues, np.zeros(16000, dtype="float32"), FakeSTT([]), msgs.append, aligner_kw={"lead_pace": 1})
+    monkeypatch.setattr(pipe.source, "now_audio", lambda: 90.0)
+    last = lambda: {k: v for k, v in of(msgs, "position.update")[-1].items() if k in ("cue_id", "confidence", "lead", "heard_id", "heard_confidence")}
+    pipe._handle(lines[4].text, 3.0, lines[4].text, 0.0)
+    sure = last()
+    assert sure["cue_id"] == lines[4].id and sure["confidence"] >= 0.8 and "lead" not in sure
+    pipe._lead()
+    led = {"cue_id": lines[5].id, "confidence": 0.5, "lead": True, "heard_id": lines[4].id, "heard_confidence": sure["confidence"]}
+    assert last() == led
+    pipe._handle(lines[4].text, 6.0, lines[4].text, 3.0)            # 같은 줄을 또 들음: 화면 줄은 앞당긴 그대로
+    assert last() == led
+    n = len(msgs)
+    pipe._handle(lines[12].text, 9.0, lines[12].text, 6.0)          # 멀리 있는 줄이 들림: 큰 이동 후보로 두고 기다림
+    assert len(msgs) > n and pipe.aligner.pending
+    assert last() == {**led, "heard_confidence": 0.5}
+    pipe._handle(lines[5].text, 12.0, lines[5].text, 9.0)           # 앞당긴 줄을 실제로 들음
+    assert last()["cue_id"] == lines[5].id and last()["confidence"] >= 0.8 and "lead" not in last() and "heard_id" not in last()
+    pipe._lead()
+    assert last()["lead"] and last()["heard_id"] == lines[5].id
+    pipe.jump_to(lines[5].id)
+    assert last() == {"cue_id": lines[5].id, "confidence": 1.0}
+
+
 def test_lead_pace_works_from_the_heartbeat(sample_cues):
     """회차를 실제로 돌려도 심박이 앞당긴다. 켜지 않으면 들은 줄만 간다."""
     lines = [c for c in sample_cues if c.type == "dialogue"]
@@ -514,6 +542,7 @@ def test_lead_pace_works_from_the_heartbeat(sample_cues):
     for kw, want in (({}, [lines[0].id]), ({"lead_pace": 1}, [lines[0].id, lines[1].id])):
         msgs, _ = run(sample_cues, audio, [lines[0].text], aligner_kw=kw)
         assert [m["cue_id"] for m in of(msgs, "position.update")] == want
+        assert [m.get("lead") for m in of(msgs, "position.update")] == [None, True][:len(want)]
 
 
 def test_echo_pace_sends_guessed_line_as_unsure(sample_cues):

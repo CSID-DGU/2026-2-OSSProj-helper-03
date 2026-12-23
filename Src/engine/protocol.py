@@ -2,13 +2,17 @@
 
 
 def position_update(cue_id: int, confidence: float, latency_ms: int, transcript: str = "",
-                    passed_ids: list[int] | None = None) -> dict:
-    """passed_ids: 이번 이동으로 화면에 안 뜨고 지나간 줄 중 말한 것으로 보이는 줄 (있을 때만 보냄)."""
+                    passed_ids: list[int] | None = None, lead: tuple[int, float] | None = None) -> dict:
+    """passed_ids: 이번 이동으로 화면에 안 뜨고 지나간 줄 중 말한 것으로 보이는 줄 (있을 때만 보냄).
+    lead: cue_id 가 한 줄 앞당긴 줄(aligner lead_pace)일 때만, 실제로 들은 줄과 그 줄의 신뢰도. 그때 confidence 는 늘 0.5 이하라
+    이 표시를 모르는 화면은 '불확실'로 본다. 아는 화면은 자동 송출 · 불확실 판단에 heard_id · heard_confidence 를 쓴다."""
     msg = {"type": "position.update", "cue_id": int(cue_id),
            "confidence": round(max(0.0, min(1.0, confidence)), 2),
            "latency_ms": max(0, int(latency_ms)), "transcript": transcript}
     if passed_ids:
         msg["passed_ids"] = [int(i) for i in passed_ids]
+    if lead:
+        msg |= {"lead": True, "heard_id": int(lead[0]), "heard_confidence": round(max(0.0, min(1.0, lead[1])), 2)}
     return msg
 
 
