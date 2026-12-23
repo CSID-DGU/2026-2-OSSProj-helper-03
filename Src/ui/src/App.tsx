@@ -135,6 +135,7 @@ export default function App() {
     listeningRef.current = true
     setListening(true)
     setSendMode('manual')
+    setTeamView(false)
     setSubtitles([])
     setAdlibConsumed({ popup: 0, team: 0 })
     const id = ++run.current

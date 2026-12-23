@@ -87,6 +87,15 @@ describe('팝업에서 자동 넘기기', () => {
   })
 })
 
+it('팀 화면에서 끝내도 다음 회차는 팝업 화면으로 시작한다', () => {
+  press('팀 화면')
+  expect(document.documentElement.dataset.theme).toBe('dark')
+  press('회차 종료')
+  press('시작')
+  expect(document.documentElement.dataset.theme).toBe('light')
+  expect(has('팀 화면')).toBe(true)
+})
+
 describe('끊겼다 다시 붙기', () => {
   it('같은 회차를 마지막 위치에서 이어서 열고, 열려 있던 이탈은 닫는다', () => {
     expect(engine().sentOf('session.start')).toMatchObject([{ show_id: '시험 공연', cue_file: 'test.csv', input: 'mic' }])
