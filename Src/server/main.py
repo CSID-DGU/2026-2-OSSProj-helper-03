@@ -98,6 +98,7 @@ _connected: set[int] = set()      # 지금 붙어 있는 화면 연결의 순서
 _newest: dict[str, int] = {}      # client_id → 그 화면으로 회차를 열거나 끝낸 연결 가운데 가장 나중에 붙은 것의 순서
 _deadlines: dict[str, float] = {}            # client_id → 회차 마감 시각 (time.monotonic). 이어 열어도 그대로 둔다
 _on_air: object = None            # 관객 화면을 맡은 쪽: 마지막으로 회차를 연 화면의 client_id (없으면 그 연결). 회차를 끝내면 None
+_wrong_codes = guard.WrongCodes()
 _TAKEN = object()                 # 보내기 줄에 넣는 표시: 회차를 넘겨줬으니 이 연결을 닫는다
 CLOSE_TAKEN = 4409                # 같은 화면의 새 연결이 회차를 넘겨받아 예전 연결을 닫을 때의 닫기 코드
 PING_SEC = 1.0                    # link.hello 를 보낸 화면에 이 간격으로 link.ping
@@ -310,7 +311,7 @@ async def ws_endpoint(ws: WebSocket):
     await ws.accept()
     code = env("HELPER_ACCESS_CODE")
     if code and not hmac.compare_digest(ws.query_params.get("code", "").encode(), code.encode()):   # 글자 그대로는 한글이 있으면 오류가 남
-        log.warning("접속 코드가 맞지 않아 연결을 닫음")
+        _wrong_codes.add()
         await ws.close(code=4401, reason="access code")
         return
     closed = guard.why_closed(ws.headers)   # 접속 코드가 없는 엔진에서 이 연결이 회차를 열면 안 되는 까닭

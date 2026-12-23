@@ -9,6 +9,7 @@
 """
 import logging
 import os
+import time
 from collections.abc import Mapping
 from ipaddress import ip_address
 from urllib.parse import urlsplit
@@ -18,6 +19,7 @@ from engine.config import env
 log = logging.getLogger("helper.guard")
 
 CODE_MIN = 12           # 이보다 짧은 접속 코드는 대입해서 맞힐 수 있다 (초당 1,000번이면 영문 소문자와 숫자 6글자가 25일)
+WRONG_WARN = 20         # 1분 사이 이만큼 틀리면 누가 대입해 보는 것으로 보고 알린다
 THIS_COMPUTER = ("localhost", "127.0.0.1", "::1")
 
 
@@ -76,3 +78,25 @@ def is_local_name(name: str) -> bool:
         return True
     except ValueError:
         return "." not in name or name.endswith(".local")
+
+
+class WrongCodes:
+    """틀린 접속 코드를 1분 단위로 센다. 많으면 한 번 알리고 그 1분은 더 적지 않는다 (대입하는 동안 로그가 넘치지 않게).
+    세기만 하고 막지는 않는다. 모두 막으면 공격하는 사람이 오퍼레이터의 다시 붙기까지 막을 수 있고, 주소별로 막으면 공연장
+    와이파이에서는 관객과 오퍼레이터가 같은 주소로 보인다. 그래서 막는 것은 길고 무작위인 코드에 맡긴다 (DEPLOY.md)."""
+
+    def __init__(self):
+        self.since = float("-inf")
+        self.count = 0
+
+    def add(self):
+        now = time.monotonic()
+        if now - self.since >= 60:
+            if self.count > WRONG_WARN:
+                log.warning("앞서 1분 동안 접속 코드가 모두 %d번 틀림", self.count)
+            self.since, self.count = now, 0
+        self.count += 1
+        if self.count < WRONG_WARN:
+            log.warning("접속 코드가 맞지 않아 연결을 닫음")
+        elif self.count == WRONG_WARN:
+            log.warning("접속 코드가 1분 사이 %d번 틀림. 누가 대입해 보는 것일 수 있습니다", self.count)

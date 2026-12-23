@@ -57,9 +57,18 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
    ```
    gcloud auth login
    $P = "프로젝트ID"
-   $CODE = "접속코드"
    gcloud config set project $P
    ```
+
+   접속 코드는 무작위 16글자로 만듭니다. `$CODE`를 치면 나오는 값을 팀 단톡방으로 공유합니다.
+
+   ```
+   $b = New-Object byte[] 8
+   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+   $CODE = -join ($b | ForEach-Object { $_.ToString("x2") })
+   ```
+
+   팀 이름 같은 낱말로 짓지 않습니다. 엔진은 틀린 코드를 막지 않아서 짧거나 짐작되는 코드는 대입해서 맞힐 수 있습니다. 막지 않는 까닭은, 모두 막으면 공격하는 사람이 오퍼레이터의 다시 붙기까지 막을 수 있고, 주소별로 막으면 공연장 와이파이에서는 관객과 오퍼레이터가 같은 주소로 보이기 때문입니다. 그 대신 1분에 20번 넘게 틀리면 서버 로그에 경고가 남습니다.
 
 2. 서비스 계정 두 개를 만들고 각각 필요한 권한만 줍니다 (처음 한 번만).
    - `helper-engine`: 엔진이 실행될 때 쓰는 계정. 음성인식 권한만
@@ -93,7 +102,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
 Google Cloud 명령 없이 GitHub 저장소만 연결해서 올립니다. 무료 플랜은 15분 동안 접속이 없으면 잠들고, 다음 접속 때 깨어나는 데 1분쯤 걸립니다. 서버가 싱가포르에 있어서 Cloud Run보다 조금 느립니다.
 
 1. Render에 로그인하고 **New > Blueprint**에서 이 저장소를 고릅니다. 저장소 맨 위의 `render.yaml`을 읽어서 `helper-engine` 서비스를 만듭니다.
-2. `HELPER_ACCESS_CODE`와 `GOOGLE_CLOUD_PROJECT` 값을 넣습니다.
+2. `HELPER_ACCESS_CODE`(무작위 16글자, 만드는 법은 Cloud Run 1번)와 `GOOGLE_CLOUD_PROJECT` 값을 넣습니다.
 3. 서비스의 **Environment > Secret Files**에 `google-key.json` 이름으로 서비스 계정 키 내용을 붙여 넣습니다. 키는 음성인식 권한만 있는 계정으로 새로 만들어 씁니다.
 4. **Manual Deploy**로 올리고 `https://helper-engine.onrender.com/health`를 열어 확인합니다 (주소는 Render가 정해 줌). `code`가 `ok`인지도 봅니다. 엔진 주소는 `wss://helper-engine.onrender.com/ws`입니다.
 
@@ -133,7 +142,7 @@ Google Cloud 명령 없이 GitHub 저장소만 연결해서 올립니다. 무료
 
 ## 다시 올릴 때
 
-- 엔진 코드를 고쳤으면: `Src` 폴더에서 Cloud Run 3번 명령을 그대로 다시 실행합니다. 접속 코드를 바꿀 때도 `$CODE`만 바꿔서 같은 명령을 씁니다.
+- 엔진 코드를 고쳤으면: `Src` 폴더에서 Cloud Run 3번 명령을 그대로 다시 실행합니다. 접속 코드를 바꿀 때도 `$CODE`만 바꿔서 같은 명령을 씁니다. 터미널을 새로 열었으면 `$P`와 `$CODE`가 비어 있으니 먼저 다시 넣습니다 (쓰던 코드를 그대로 쓰려면 `$CODE = "<쓰던 접속 코드>"`).
 - 화면 코드를 고쳤으면: `Src/ui` 폴더에서 Vercel 3번 명령을 그대로 다시 실행합니다.
 - 올리기 전에 저장소 main을 최신으로 받아 두고, 고친 내용은 PR로 합친 뒤에 올립니다.
 - 설정만 바꿀 때는 다시 빌드하지 않고 환경 변수만 바꿉니다 (다른 환경 변수는 그대로). 값에 쉼표가 있으면 `^@^`로 구분자를 바꿉니다. 예: 먼저 약한 알림('확인 필요')을 끄기

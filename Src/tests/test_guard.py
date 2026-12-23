@@ -1,4 +1,4 @@
-"""접속 코드가 없거나 짧은 엔진, 다른 웹사이트에서 온 연결 (server/guard.py)."""
+"""접속 코드가 없거나 짧은 엔진, 다른 웹사이트에서 온 연결, 접속 코드 대입 (server/guard.py)."""
 import logging
 
 import pytest
@@ -87,3 +87,19 @@ def test_code_state_in_health_and_log(monkeypatch, caplog, code, state):
     assert client.get("/health").json()["code"] == state
     assert ("짧아" in caplog.text) == (state == "short")
     assert not code or code not in body + caplog.text
+
+
+def test_many_wrong_codes_are_reported_once_a_minute(monkeypatch, caplog):
+    """대입하는 동안 로그는 1분에 스무 줄까지. 막지는 않아서 맞는 코드는 바로 열린다."""
+    now = [1000.0]
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+    wrong = guard.WrongCodes()
+    for _ in range(500):
+        wrong.add()
+    assert len(caplog.records) == guard.WRONG_WARN and "20번 틀림" in caplog.records[-1].message
+    now[0] += 61
+    wrong.add()
+    assert [r.message for r in caplog.records[guard.WRONG_WARN:]] == ["앞서 1분 동안 접속 코드가 모두 500번 틀림", "접속 코드가 맞지 않아 연결을 닫음"]
+    now[0] += 61
+    wrong.add()                                                       # 한두 번 틀린 1분은 합계를 적지 않음
+    assert caplog.records[-1].message == caplog.records[-2].message
