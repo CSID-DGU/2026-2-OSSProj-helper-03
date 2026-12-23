@@ -1,8 +1,9 @@
 // 엔진 연결과 화면 상태 모으기 (src/useEngine.ts)
 
-import { act, renderHook } from '@testing-library/react'
+import { act, render, renderHook, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUDIENCE_URL, engineUrl, useEngine } from '../src/useEngine'
+import { DeviationTimeline } from '../src/assist/DeviationTimeline'
+import { AUDIENCE_URL, engineUrl, useEngine, type EngineState } from '../src/useEngine'
 import { FakeSocket } from './fakeSocket'
 import { alert, position } from './fixtures'
 
@@ -13,6 +14,14 @@ function connected() {
   const hook = renderHook(() => useEngine())
   FakeSocket.last.open()
   return { state: () => hook.result.current.state, engine: () => hook.result.current, hook }
+}
+
+/** 팀 화면 이탈 기록의 한 줄 */
+const timeline = (state: EngineState) => {
+  const view = render(<DeviationTimeline log={state.deviationLog} now={Date.now()} />)
+  const text = screen.getByRole('listitem').textContent
+  view.unmount()
+  return text
 }
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms))
@@ -57,8 +66,11 @@ describe('이탈 알림', () => {
     expect(state().deviation?.soft).toBe(true)
     expect(state().deviationLog[0].soft).toBe(true)
 
+    expect(timeline(state())).toContain('(확인)')
+
     FakeSocket.last.emit(alert('adlib', T0))
     expect(state().deviation?.soft).toBeFalsy()
+    expect(timeline(state())).toMatch(/애드리브진행 중/) // 카드가 빨간색이면 기록의 '(확인)'도 바로 빠짐
     FakeSocket.last.emit(alert('adlib', T0, 4))
     expect(state().deviationLog).toEqual([{ since: T0, deviationType: 'adlib', returnCueId: 4, returnedAt: T0, soft: false }])
   })

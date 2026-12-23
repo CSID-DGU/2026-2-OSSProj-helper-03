@@ -167,8 +167,8 @@ function logDeviation(log: DeviationLogEntry[], msg: DeviationAlert, at: number)
   }
   const i = log.findIndex((e) => e.since === msg.since)
   if (i === -1) return [...log, entry]
-  // 이미 복귀한 기록을 늦게 온 시작 알림이 덮어쓰지 않게 한다
-  if (msg.return_cue_id === null) return log
+  // 이미 복귀한 기록을 늦게 온 시작 알림이 덮어쓰지 않게 한다 (아직 이탈 중이면 약한 알림 → 이탈 알림으로 바꿈)
+  if (msg.return_cue_id === null && log[i].returnedAt !== null) return log
   return log.map((e, j) => (j === i ? entry : e))
 }
 
