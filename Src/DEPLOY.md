@@ -87,7 +87,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
 3. `Src` 폴더에서 배포합니다. 처음에는 Cloud Run, Cloud Build, Artifact Registry API를 켤지 물어보는데 `y`로 답합니다. 이미지를 만드는 데 몇 분 걸립니다.
 
    ```
-   gcloud run deploy helper-engine --source . --region asia-northeast3 --build-service-account "projects/$P/serviceAccounts/helper-build@$P.iam.gserviceaccount.com" --service-account "helper-engine@$P.iam.gserviceaccount.com" --allow-unauthenticated --timeout 3600 --max-instances 1 --set-env-vars "GOOGLE_CLOUD_PROJECT=$P,HELPER_ACCESS_CODE=$CODE"
+   gcloud run deploy helper-engine --source . --region asia-northeast3 --build-service-account "projects/$P/serviceAccounts/helper-build@$P.iam.gserviceaccount.com" --service-account "helper-engine@$P.iam.gserviceaccount.com" --allow-unauthenticated --timeout 3600 --max-instances 1 --concurrency 250 --memory 1Gi --set-env-vars "GOOGLE_CLOUD_PROJECT=$P,HELPER_ACCESS_CODE=$CODE"
    ```
 
    - `--build-service-account`: 2번에서 만든 빌드용 계정으로 이미지를 만듭니다.
@@ -95,6 +95,14 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
    - `--allow-unauthenticated`: 테스터 브라우저가 바로 연결해야 해서 Google 로그인은 끕니다. 대신 접속 코드로 막습니다.
    - `--timeout 3600`: WebSocket 연결을 최대 1시간 유지합니다 (기본 5분이면 회차 중간에 끊김). Cloud Run 은 1시간보다 길게는 못 둡니다 (3600 넘게 넣으면 "Must be a number between 0 and 3600"). 1시간이 지나 끊기면 화면이 바로 다시 붙어 같은 회차를 마지막 위치에서 이어서 엽니다 (`session.start`의 `resume`, 끊긴 1 ~ 2초 소리만 빠짐).
    - `--max-instances 1`: 회차 상태를 서버 메모리에 두기 때문에 서버는 한 대만 띄웁니다.
+   - `--concurrency 250`: 서버 한 대가 동시에 받는 연결 수. 관객 휴대폰 하나가 연결 하나라, 관객 최대(`HELPER_AUDIENCE_MAX`, 200)보다 커야 오퍼레이터 자리가 남습니다. 정하지 않으면 80이라, 관객이 80명 가까이 들어오면 오퍼레이터가 1시간마다 다시 붙을 때 못 들어올 수 있습니다.
+   - `--memory 1Gi`: 정하지 않으면 512Mi입니다. 동시 연결을 늘린 만큼 같이 늘려 둡니다. 둘 중 하나만 바꾸지 않습니다.
+
+   12/23 전에 올린 서비스는 둘 다 기본값입니다. 다시 빌드하지 않고 이 둘만 바꾸려면 회차가 없을 때 아래 한 줄을 실행합니다.
+
+   ```
+   gcloud run services update helper-engine --region asia-northeast3 --concurrency 250 --memory 1Gi
+   ```
 
 4. 끝나면 나오는 `Service URL` 뒤에 `/health`를 붙여 열어 봅니다. `{"ok":true,"stt":"google","inputs":["browser","text"],"code":"ok"}`가 보이면 됩니다. `code`는 접속 코드의 상태입니다. `none`이면 코드가 빠진 것이라 회차가 열리지 않고, `short`면 12글자보다 짧은 것입니다. 둘 다 `$CODE`를 다시 넣고 3번을 다시 합니다. 화면에 넣을 엔진 주소는 `https`를 `wss`로 바꾸고 `/ws`를 붙인 것입니다 (예: `wss://helper-engine-353331924752.asia-northeast3.run.app/ws`).
 
