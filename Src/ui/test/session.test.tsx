@@ -254,3 +254,37 @@ describe('두 화면이 같이 쓰는 것', () => {
     expect(engine().sent.map((m) => (m as { type: string }).type)).toEqual(['session.start', 'subtitle.send'])
   })
 })
+
+
+describe('애드리브에 붙는 원래 대사', () => {
+  const ADLIB = '산 지 일주일밖에 안 됐는데 어떡하지'
+  const sent = () => {
+    press(/^송출/)
+    return engine().sentOf('subtitle.send').map((m) => m.text)
+  }
+
+  it('지금 줄이 불확실하면 그 앞의 확실했던 줄을 붙인다 (배우가 아직 안 한 대사가 먼저 나가지 않게)', () => {
+    engine().emit(position(4), position(5, { confidence: 0.5, transcript: ADLIB }), alert('adlib', T0 - 1))
+    expect(sent()).toEqual([`[하나] 아니 조금만 더 열어 두자\n${ADLIB}`])
+  })
+
+  it('확실했던 줄의 신뢰도가 나중에 떨어져도 그 줄을 붙이고, 직접 쓰기도 같다', () => {
+    engine().emit(position(4), position(4, { confidence: 0.5 }))
+    press('직접 쓰기')
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '잠깐만요' } })
+    expect(sent()).toEqual(['[하나] 아니 조금만 더 열어 두자\n잠깐만요'])
+  })
+
+  it('확실했던 줄이 한 번도 없으면 애드리브만 보낸다', () => {
+    engine().emit(position(5, { confidence: 0.5, transcript: ADLIB }), alert('adlib', T0 - 1))
+    expect(sent()).toEqual([ADLIB])
+  })
+
+  it('새 회차에서는 지난 회차의 줄을 쓰지 않는다', () => {
+    engine().emit(position(4))
+    endShow()
+    press('시작')
+    engine().emit(position(5, { confidence: 0.5, transcript: ADLIB }), alert('adlib', T0 - 1))
+    expect(sent()).toEqual([ADLIB])
+  })
+})

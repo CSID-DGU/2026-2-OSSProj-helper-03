@@ -262,7 +262,7 @@ export function PopupScreen(props: Props) {
         deviationLog={deviationLog}
         recognitionLog={listening ? recognitionLog : []}
         now={now}
-        currentId={position?.cue_id ?? null}
+        anchorCueId={engine.sureCueId === undefined ? (position?.cue_id ?? null) : engine.sureCueId}
         cueById={cueById}
         onSend={send}
         consumedFloor={adlibConsumedAt}

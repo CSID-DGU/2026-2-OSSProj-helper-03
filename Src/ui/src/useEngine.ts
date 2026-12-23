@@ -17,6 +17,7 @@ import {
   type ServerMessage,
   type SubtitleSend,
 } from './protocol'
+import { DEFAULT_ALERT_THRESHOLD } from './settings'
 
 /** 엔진 주소. 실서버와 모의 서버 모두 기본값을 쓴다. .env.local의 VITE_ENGINE_URL로 바꿀 수 있다. */
 export const ENGINE_URL: string = import.meta.env.VITE_ENGINE_URL ?? 'ws://localhost:8000/ws'
@@ -120,6 +121,8 @@ export interface EngineState {
   /** 연결이 열린 횟수. 회차 중에 늘면 끊겼다 다시 붙은 것 (App 이 회차를 이어서 연다) */
   opens: number
   position: PositionUpdate | null
+  /** 마지막으로 확실했던(신뢰도가 '불확실' 기준 이상인) 줄. 불확실한 줄은 엔진이 애드리브를 다음 줄로 잘못 알아들은 것일 수 있다 */
+  sureCueId?: number | null
   /** 지나간 줄: 지금 위치로 오면서 화면에 안 뜨고 지나간 줄. 위치가 다시 바뀌면 그 이동의 것으로 바뀐다 */
   passedIds: number[]
   /** 가장 최근 이탈 알림. 복귀하면 return_cue_id가 채워진 상태로 남는다. */
@@ -151,6 +154,7 @@ const initialState: EngineState = {
   connection: 'connecting',
   opens: 0,
   position: null,
+  sureCueId: null,
   passedIds: [],
   deviation: null,
   deviationAt: null,
@@ -231,7 +235,8 @@ function reducer(state: EngineState, action: Action): EngineState {
           // 같은 줄에 머무는 갱신에는 지나간 줄이 없으므로, 위치가 바뀔 때만 그 이동의 지나간 줄로 바꾼다
           const moved = msg.cue_id !== state.position?.cue_id
           const passedIds = moved ? (msg.passed_ids ?? []) : state.passedIds
-          return { ...next, position: msg, passedIds, recognitionLog: logRecognition(state.recognitionLog, msg, at) }
+          const sureCueId = msg.confidence >= DEFAULT_ALERT_THRESHOLD ? msg.cue_id : state.sureCueId
+          return { ...next, position: msg, sureCueId, passedIds, recognitionLog: logRecognition(state.recognitionLog, msg, at) }
         }
         case 'deviation.alert':
           return { ...next, deviation: msg, deviationAt: at, deviationLog: logDeviation(state.deviationLog, msg, at) }

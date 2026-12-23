@@ -30,7 +30,9 @@ interface Props {
   recognitionLog: RecognitionEntry[]
   now: number
   /** 지금 대사 (애드리브가 시작될 때의 이 줄이 관객 화면에서 애드리브 위에 붙음) */
-  currentId: number | null
+  /** 지금 애드리브가 붙을 원래 대사: 마지막으로 확실했던 줄. 화면의 지금 줄이 불확실하면 그 줄은 배우가 아직 안 한 대사일 수 있어서
+   *  쓰지 않는다 (안 한 대사가 애드리브와 함께 먼저 나갔음, QA 12/23) */
+  anchorCueId: number | null
   cueById: Map<number, Cue>
   /** subtitle = 관객 화면에 나갈 글자, adlib · anchorId = 오퍼레이터 화면에 파란색으로 표시할 것.
    *  upTo = 인식된 말을 이 받은 시각의 인식까지만 보냈음 (후보 하나만 보낸 때. 없으면 들린 말 전부).
@@ -42,14 +44,14 @@ interface Props {
   onClear?: () => void
 }
 
-export function AdlibCard({ deviation, deviationLog, recognitionLog, now, currentId, cueById, onSend, consumedFloor = 0, onClear }: Props) {
+export function AdlibCard({ deviation, deviationLog, recognitionLog, now, anchorCueId, cueById, onSend, consumedFloor = 0, onClear }: Props) {
   const [manual, setManual] = useState(false) // '직접 쓰기'로 열었음
   const [typed, setTyped] = useState('') // 직접 쓰기 글자
   const [consumedAt, setConsumedAt] = useState(0) // 전부 송출 · 지우기 때 마지막 인식 시각. 그 뒤 인식만 다시 모은다
   /** 이 카드가 모으고 있는 애드리브 (그 알림의 since) */
   const [lastSince, setLastSince] = useState<number | null>(null)
   const [withLine, setWithLine] = useState(true)
-  /** 애드리브가 붙을 원래 대사: 애드리브 알림이 처음 온 순간(또는 직접 쓰기를 연 순간)의 지금 대사 */
+  /** 애드리브가 붙을 원래 대사: 애드리브 알림이 처음 온 순간(또는 직접 쓰기를 연 순간)의 anchorCueId */
   const [anchorId, setAnchorId] = useState<number | null>(null)
   /** 후보만 보낸 곳: 모으는 구간 시작(from)이 같으면 이어 붙인 단어 중 앞에서 words 개는 보낸 것 */
   const [done, setDone] = useState<{ from: number; words: number } | null>(null)
@@ -119,7 +121,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const waiting = active && !tracking && busy
   if (active && !tracking && !busy) {
     setLastSince(deviation.since)
-    setAnchorId(currentId)
+    setAnchorId(anchorCueId)
   }
 
   const doneWords = done !== null && done.from === from ? done.words : 0
@@ -219,7 +221,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
             setManual(true)
             setTyped(NAME_SLOT)
             slotNext.current = 'manual'
-            setAnchorId(currentId)
+            setAnchorId(anchorCueId)
           }}
         >
           직접 쓰기

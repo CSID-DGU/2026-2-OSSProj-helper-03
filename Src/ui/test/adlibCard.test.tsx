@@ -16,7 +16,7 @@ interface State {
   deviationLog: DeviationLogEntry[]
   recognitionLog: RecognitionEntry[]
   now: number
-  currentId: number | null
+  anchorCueId: number | null
   consumedFloor?: number
 }
 
@@ -31,7 +31,7 @@ const ADLIB: State = {
   deviationLog: [logged(T0)],
   recognitionLog: [heard(T0 + 1000, '우산이 또 없어졌네. 누가 가져간 거야?')],
   now: T0 + 1500,
-  currentId: 4,
+  anchorCueId: 4,
 }
 const LINE4 = '[하나] 아니 조금만 더 열어 두자'
 
@@ -188,7 +188,7 @@ describe('보내기', () => {
 
   it('원래 대사는 알림이 처음 온 순간의 줄이고, 끄면 애드리브만 나간다', () => {
     const c = card()
-    c.set({ currentId: 6 })
+    c.set({ anchorCueId: 6 })
     expect(screen.getByLabelText('보낼 자막 미리보기').textContent).toContain('아니 조금만 더 열어 두자')
     fireEvent.click(screen.getByRole('checkbox'))
     press(/^전부 송출/)
@@ -209,7 +209,7 @@ describe('고르던 것 붙잡아 두기', () => {
   /** 5번 줄로 복귀 (복귀 알림과 함께 온 5번 줄 인식 포함) */
   const comeBack = (c: ReturnType<typeof card>, at: number) => {
     c.hear(at - 50, '그러면 차를 한 잔 끓일게')
-    c.set({ now: at, currentId: 5, deviation: alert('adlib', T0, 5), deviationLog: [logged(T0, 5, at)] })
+    c.set({ now: at, anchorCueId: 5, deviation: alert('adlib', T0, 5), deviationLog: [logged(T0, 5, at)] })
   }
 
   it('고치는 중에 복귀 · 새 인식이 와도 후보와 고친 글자가 그대로고, 그대로 나간다', () => {
@@ -246,7 +246,7 @@ describe('고르던 것 붙잡아 두기', () => {
     fireEvent.click(pieces()[0])
     comeBack(c, T0 + 4000)
     const since = T0 + 6000
-    c.set({ now: since, currentId: 6, deviation: alert('adlib', since), deviationLog: [logged(T0, 5, T0 + 4000), logged(since)] })
+    c.set({ now: since, anchorCueId: 6, deviation: alert('adlib', since), deviationLog: [logged(T0, 5, T0 + 4000), logged(since)] })
     c.hear(since + 1000, '꿀단지가 비었네.')
     expect(screen.getByText(/새 애드리브가 또 들렸어요/)).toBeTruthy()
     expect(pieces()[0].textContent).toBe('우산이 또 없어졌네.')

@@ -1177,6 +1177,10 @@ button.send-desc-button {
   border-radius: var(--radius);
 }
 
+.engine-error > span {
+  flex: 1;
+}
+
 .engine-error button {
   flex: none;
 }
