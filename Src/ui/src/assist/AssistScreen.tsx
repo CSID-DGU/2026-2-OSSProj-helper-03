@@ -178,6 +178,8 @@ export function AssistScreen(props: Props) {
   const sentBlock = useMemo(() => (sentCueId !== null ? songBlock(cues, sentCueId) : []), [cues, sentCueId])
   const firstIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[0].id) ?? -1) : -1
   const lastIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[sentBlock.length - 1].id) ?? -1) : -1
+  /** 나갔든 못 나갔든 마지막으로 보낸 줄. 자동 넘기기의 '큰 이동'만 여기서부터 잰다: 나간 줄부터 재면 못 나간 줄만큼 일찍 멈췄음 (QA 12/24) */
+  const triedIndex = indexById.get(cueSends.at(-1)?.ids.at(-1) ?? NaN) ?? -1
   const nextLine = cues[lastIndex + 1]
   const prevLine = firstIndex > 0 ? cues[firstIndex - 1] : undefined
   // 그다음 줄들: 다음 줄(↓) 뒤로 몇 줄을 미리 보여 준다 (손 송출할 때 앞으로 올 줄을 보며 준비)
@@ -236,9 +238,9 @@ export function AssistScreen(props: Props) {
     if (last && !uncertain && tries < AUTO_SEND_TRIES && canRetry(last, lastMessageAt)) return { cue: cueById.get(target), hold: null }
     if (last) return { hold: '안 나갔을 수 있음', jump: cueById.get(target), unsure: true }
     if (uncertain) return { hold: '위치 불확실' }
-    if (at - lastIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
+    if (at - triedIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
     return { cue: cueById.get(target), hold: null }
-  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, delivery, uncertain, cueById, cueSends, lastMessageAt])
+  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, triedIndex, delivery, uncertain, cueById, cueSends, lastMessageAt])
   const latestSend = useRef(sendCue)
   useEffect(() => {
     latestSend.current = sendCue

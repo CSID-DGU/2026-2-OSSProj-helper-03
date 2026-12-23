@@ -427,6 +427,24 @@ describe('송출이 실제로 나갔는지', () => {
     expect(cues()).toEqual([2])
   })
 
+  it.each([
+    [6, '세 줄 앞이면 저절로 보낸다', [6]],
+    [7, '네 줄 앞이면 멈추고, 누르면 이어 간다', []],
+  ])('자동: 못 나간 줄(3번)이 있어도 큰 이동은 그 줄부터 잰다. %i번이 들리면: %s', (id, _, sent) => {
+    ping(5000)
+    press('자동')
+    engine().emit(position(2))
+    ack(lastCue()?.n ?? 0)
+    engine().emit(position(3))
+    reconnect()
+    ping(20)
+    engine().emit(position(id))
+    expect(cues()).toEqual(sent)
+    expect(has('지금 줄부터 이어가기')).toBe(sent.length === 0)
+    if (sent.length === 0) press('지금 줄부터 이어가기')
+    expect(cues()).toEqual([id])
+  })
+
   it('자동: 새로 붙은 뒤 배우가 이미 다음 줄이면 못 나간 줄은 보내지 않는다', () => {
     ping(5000)
     press('자동')
