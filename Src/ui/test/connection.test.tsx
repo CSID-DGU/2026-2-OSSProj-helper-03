@@ -502,6 +502,41 @@ describe("'엔진 응답이 늦어요'", () => {
   })
 })
 
+describe('시간 제한으로 멈춘 뒤 끊겼다 다시 붙음', () => {
+  const banner = () => document.querySelector('.pp-banner.warn')?.textContent
+  beforeEach(() => {
+    engine().emit(position(4), { type: 'engine.error', message: '한 회차는 180분까지 쓸 수 있어 음성인식을 멈췄습니다', during: 'limit' })
+  })
+
+  it('회차를 다시 열지 않고, 인사에 같은 client_id 를 넣어 엔진이 알아보게 한다 (연결마다 한 번)', () => {
+    const id = starts()[0].client_id
+    reconnect()
+    wait(1000)
+    engine().emit({ type: 'link.ping', t: 1000 })
+    for (let t = 2000; t < 60_000; t += 1000) {
+      wait(1000)
+      engine().emit({ type: 'link.ping', t })
+    }
+    expect(FakeSocket.all).toHaveLength(2)
+    expect([engine().greetedAs, engine().hellos, engine().sent]).toEqual([id, 1, []])
+  })
+
+  it('손으로 쓴 자막과 다음 줄(↓)이 새 연결로 나간다', () => {
+    reconnect()
+    typeAdlib('찻잔이 또 깨졌네')
+    press(/^송출/)
+    expect(engine().sentOf('subtitle.send').map((m) => m.text)).toEqual([expect.stringContaining('찻잔이 또 깨졌네')])
+    press('팀 화면')
+    key('Space')
+    expect(cues()).toEqual([4])
+  })
+
+  it('끊긴 동안의 안내에 이어서 따라간다는 말을 넣지 않는다', () => {
+    engine().drop()
+    expect(banner()).toBe('엔진과 연결이 끊겼어요. 자막 송출도 멈췄어요. 와이파이를 확인해 주세요')
+  })
+})
+
 describe('팀 화면의 알림 보류 카드', () => {
   const title = () => document.querySelector('.card-title')?.textContent
 

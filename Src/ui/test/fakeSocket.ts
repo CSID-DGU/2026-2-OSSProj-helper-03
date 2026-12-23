@@ -23,6 +23,8 @@ export class FakeSocket {
   sent: (ClientMessage | ArrayBuffer)[] = []
   /** 연결이 열리자마자 하는 인사(link.hello)를 한 횟수. 회차와 상관없어서 sent 에는 넣지 않는다 */
   hellos = 0
+  /** 인사에 넣은 화면 번호 (client_id) */
+  greetedAs: string | undefined
   onopen: (() => void) | null = null
   onmessage: ((e: { data: unknown }) => void) | null = null
   onclose: ((e: { code: number }) => void) | null = null
@@ -35,8 +37,10 @@ export class FakeSocket {
   send(data: string | ArrayBuffer) {
     if (this.readyState !== FakeSocket.OPEN) throw new Error('열리지 않은 연결로 보냄')
     const msg = typeof data === 'string' ? (JSON.parse(data) as ClientMessage) : data
-    if (!(msg instanceof ArrayBuffer) && msg.type === 'link.hello') this.hellos++
-    else this.sent.push(msg)
+    if (!(msg instanceof ArrayBuffer) && msg.type === 'link.hello') {
+      this.hellos++
+      this.greetedAs = msg.client_id
+    } else this.sent.push(msg)
   }
 
   /** 화면이 닫음 */

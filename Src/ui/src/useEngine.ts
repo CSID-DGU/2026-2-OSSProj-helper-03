@@ -365,7 +365,7 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
         clearTimeout(connectTimer)
         retryMs = RETRY_MIN_MS
         if (link.current.answers) heardAt = performance.now()
-        ws.send(JSON.stringify({ type: 'link.hello' } satisfies ClientMessage))
+        ws.send(JSON.stringify({ type: 'link.hello', client_id: CLIENT_ID } satisfies ClientMessage))
         dispatch({ kind: 'connection', connection: 'open' })
       }
       ws.onmessage = (event) => {

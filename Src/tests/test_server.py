@@ -217,6 +217,7 @@ def clean_seats():
         srv._deadlines.clear()
         srv._newest.clear()
         srv._on_air = None
+        srv._aired = (None, {})
 
     clear()
     yield
@@ -481,6 +482,135 @@ def test_show_stopped_by_the_limit_can_still_end(monkeypatch, clean_seats, ids):
             a.send_json({"type": "session.end", "show_id": "a"})
             done(a)
             assert srv.audience.current["kind"] == "none" and srv.audience.current["show_id"] == "b"
+
+
+def send_by_hand(ws, cue_id: int) -> list[tuple]:
+    """대본 줄 · 직접 쓴 자막 · 비우기를 차례로 보내고 (나갔는지, 그때 관객 화면의 종류와 공연 이름)을 모은다."""
+    got = []
+    for n, msg in enumerate([{"type": "cue.send", "cue_id": cue_id}, {"type": "subtitle.send", "text": "잠깐만요", "source": "manual"}, {"type": "screen.clear"}]):
+        ws.send_json({**msg, "n": n})
+        got.append((ack_of(ws, n).get("why", "나감"), srv.audience.current["kind"], srv.audience.current["show_id"]))
+    return got
+
+
+BY_HAND = [("나감", "line", "가"), ("나감", "line", "가"), ("나감", "blank", "가")]
+
+
+@pytest.fixture
+def stops_soon(monkeypatch, clean_seats):
+    """곧 시간 제한으로 멈추는 엔진. 제한은 회차를 연 뒤에 바꿔도 이미 연 회차에는 그대로"""
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.3")
+
+
+def test_stopped_show_can_still_be_sent_by_hand(sample_cues, stops_soon):
+    """시간 제한으로 멈춘 뒤에도 그 화면은 손으로 계속 보낼 수 있다. 예전에는 회차와 함께 대본을 놓아서 대본 줄이 '모르는 줄'로 안 나갔고,
+    끊겼다 다시 붙으면 직접 쓴 자막도 안 나갔다: 멈춘 화면은 session.start 를 다시 보내지 않는다. 인사의 client_id 로 알아본다 (12/24)."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as old, client.websocket_connect("/ws") as new:   # old 는 끊긴 줄 엔진이 모르는 연결
+            old.send_json(start_text("가", client_id="page-1"))
+            assert wait_for(old, "engine.error")["during"] == "limit"
+            assert send_by_hand(old, line.id) == BY_HAND
+            old.send_json({"type": "cue.send", "cue_id": line.id})
+            done(old)
+            shown = srv.audience.current
+            new.send_json({"type": "link.hello", "client_id": "page-1"})
+            wait_for(new, "link.ping")
+            assert srv.audience.current == shown and not srv._live and not srv._seats      # 관객 자막은 그대로, 회차는 다시 안 열림
+            assert send_by_hand(new, line.id) == BY_HAND
+        with client.websocket_connect("/ws") as again:                                     # 둘 다 끊긴 뒤에 붙어도
+            again.send_json({"type": "link.hello", "client_id": "page-1"})
+            assert send_by_hand(again, line.id) == BY_HAND
+            again.send_json({"type": "session.end", "show_id": "가", "client_id": "page-1", "n": 9})
+            assert ack_of(again, 9) == {"sent": True} and srv.audience.current["kind"] == "end"
+            assert [why for why, *_ in send_by_hand(again, line.id)] == ["no-session"] * 3   # 끝낸 뒤에는 안 나감
+
+
+def test_stuck_connection_does_not_get_the_stopped_show_back(sample_cues, stops_soon):
+    """멈춘 화면이 두 번 다시 붙었고, 먼저 붙은 연결은 전달이 멈춘 채 버려졌음. 거기 갇혀 있던 인사와 송출이 늦게 닿아도 버린다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(start_text("가", client_id="page-1"))
+            assert wait_for(ws, "engine.error")["during"] == "limit"
+        with client.websocket_connect("/ws") as stuck, client.websocket_connect("/ws") as new:
+            new.send_json({"type": "link.hello", "client_id": "page-1"})
+            new.send_json({"type": "cue.send", "cue_id": line.id, "n": 1})
+            assert ack_of(new, 1) == {"sent": True}
+            shown = srv.audience.current
+            for msg in ({"type": "link.hello", "client_id": "page-1"}, {"type": "subtitle.send", "text": "지난 말", "source": "manual"}):
+                stuck.send_json(msg)
+            assert close_code(stuck) == srv.CLOSE_TAKEN and srv.audience.current == shown
+            assert send_by_hand(new, line.id) == BY_HAND
+
+
+@pytest.mark.parametrize("hello", [{}, {"client_id": "page-2"}, {"client_id": ""}, {"client_id": 7}, {"client_id": ["page-1"]}, {"client_id": None}],
+                         ids=["예전 화면", "다른 화면", "빈 글자", "숫자", "목록", "없음"])
+def test_only_the_same_page_gets_the_stopped_show_back(sample_cues, stops_soon, hello):
+    """멈춘 회차를 되찾는 것은 같은 client_id 뿐이다 (거절된 사람이 관객 화면을 바꾸던 버그가 다시 열리지 않게)."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+        a.send_json(start_text("가", client_id="page-1"))
+        assert wait_for(a, "engine.error")["during"] == "limit"
+        a.send_json({"type": "cue.send", "cue_id": line.id})
+        done(a)
+        shown = srv.audience.current
+        b.send_json({"type": "link.hello", **hello})
+        assert [why for why, *_ in send_by_hand(b, line.id)] == ["no-session"] * 3
+        b.send_json({"type": "session.end", "show_id": "나", "n": 9})
+        assert ack_of(b, 9) == {"sent": False, "why": "no-session"} and srv.audience.current == shown
+
+
+def test_stopped_show_is_not_given_back_after_someone_else_opened(sample_cues, monkeypatch, stops_soon):
+    """멈춘 사이 다른 사람이 회차를 열었으면(끝낸 뒤라도) 되돌리지 않는다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+        a.send_json(start_text("가", client_id="page-1"))
+        assert wait_for(a, "engine.error")["during"] == "limit"
+        monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0")
+        b.send_json(start_text("나", client_id="page-2"))
+        wait_for(b, "input.status")
+        b.send_json({"type": "cue.send", "cue_id": line.id})
+        done(b)
+        shown = srv.audience.current
+        for ended in (False, True):
+            if ended:
+                b.send_json({"type": "session.end", "show_id": "나"})
+                done(b)
+                shown = srv.audience.current
+            with client.websocket_connect("/ws") as new:
+                new.send_json({"type": "link.hello", "client_id": "page-1"})
+                assert [why for why, *_ in send_by_hand(new, line.id)] == ["no-session"] * 3
+            assert srv.audience.current == shown
+
+
+def test_hello_does_not_take_over_a_running_session(sample_cues, monkeypatch, clean_seats):
+    """회차가 아직 돌고 있으면(엔진이 끊긴 줄 모름) 인사만으로는 넘겨받지 않는다. 넘겨받기는 지금처럼 session.start 가 한다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as old, client.websocket_connect("/ws") as new:
+        old.send_json(start_text("가", client_id="page-1"))
+        wait_for(old, "input.status")
+        new.send_json({"type": "link.hello", "client_id": "page-1"})
+        assert [why for why, *_ in send_by_hand(new, line.id)] == ["no-session"] * 3 and len(srv._live) == 1
+        new.send_json(start_text("가", client_id="page-1", resume=True, resume_cue_id=line.id))
+        assert close_code(old) == srv.CLOSE_TAKEN
+        assert send_by_hand(new, line.id) == BY_HAND
+
+
+def test_resume_refused_by_the_limit_keeps_sending_under_the_same_show(sample_cues, stops_soon):
+    """끊긴 사이에 제한이 지나 이어 열기가 거절돼도 손으로 보낼 수 있다 (인사에 client_id 가 없는 예전 화면도)."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a:
+            a.send_json(start_text("가", client_id="page-1"))
+            wait_for(a, "input.status")
+        time.sleep(0.4)
+        with client.websocket_connect("/ws") as b:
+            b.send_json({"type": "link.hello"})
+            b.send_json(start_text("가", client_id="page-1", resume=True, resume_cue_id=line.id))
+            assert wait_for(b, "engine.error")["during"] == "limit" and not srv._live
+            assert send_by_hand(b, line.id) == BY_HAND
 
 
 def test_two_running_sessions_can_both_send(sample_cues, monkeypatch, clean_seats):

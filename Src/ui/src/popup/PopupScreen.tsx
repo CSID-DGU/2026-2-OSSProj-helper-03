@@ -222,7 +222,8 @@ export function PopupScreen(props: Props) {
       ) : (
         connection !== 'open' && (
           <p className="pp-banner warn">
-            엔진과 연결이 끊겼어요. 자막 송출도 멈췄어요. 와이파이를 확인해 주세요. 다시 연결되면 마지막 줄부터 이어서 따라가요
+            엔진과 연결이 끊겼어요. 자막 송출도 멈췄어요. 와이파이를 확인해 주세요
+            {!stopped && '. 다시 연결되면 마지막 줄부터 이어서 따라가요'}
           </p>
         )
       )}
