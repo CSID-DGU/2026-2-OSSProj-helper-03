@@ -13,7 +13,10 @@ import { shortcutEvent } from '../shortcuts'
 interface Props {
   cues: Cue[]
   currentId: number | null
+  /** 실제로 들은 줄의 신뢰도 (보통은 지금 줄) */
   confidence: number | null
+  /** 지금 줄이 엔진이 앞당겨 띄운 줄인지: 배우가 곧 말할 것으로 본 줄이고 아직 들리지 않았다 */
+  ahead?: boolean
   /** 신뢰도가 이 값 미만이면 '불확실' 표시 */
   threshold: number
   /** 크게 보여 주는 중인 복귀 큐 */
@@ -30,7 +33,7 @@ interface Props {
   visible?: boolean
 }
 
-export function ScriptList({ cues, currentId, confidence, threshold, returnId, paused, followerIds, delivery, onJump, visible = true }: Props) {
+export function ScriptList({ cues, currentId, confidence, ahead = false, threshold, returnId, paused, followerIds, delivery, onJump, visible = true }: Props) {
   const listRef = useRef<HTMLOListElement>(null)
   const rowRefs = useRef(new Map<number, HTMLLIElement>())
   const [manualUntil, setManualUntil] = useState(0)
@@ -156,6 +159,7 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
             `cue-${cue.type}`,
             isCurrent && 'cue-current',
             isCurrent && uncertain && 'cue-uncertain',
+            isCurrent && ahead && !uncertain && 'cue-ahead',
             isCurrent && paused && 'cue-paused',
             isReturn && 'cue-return',
             isFollower && 'cue-follower',
@@ -195,7 +199,7 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
                 {isFollower && <span className="cue-tag">곧 나옴</span>}
                 {isCurrent && confidence !== null && (
                   <span className="cue-tag">
-                    {uncertain ? '불확실' : '추정 위치'} · 신뢰도 {confidence.toFixed(2)}
+                    {ahead && !uncertain ? '예상 위치 (아직 안 들림)' : `${uncertain ? '불확실' : '추정 위치'} · 신뢰도 ${confidence.toFixed(2)}`}
                   </span>
                 )}
               </span>

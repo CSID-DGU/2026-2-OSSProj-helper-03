@@ -219,6 +219,13 @@
   border-radius: 6px;
 }
 
+/* 앞당겨 띄운 줄 ('예상'). '지금'과 폭이 같게 테두리는 안쪽에 */
+.pp-tag-ahead {
+  background: transparent;
+  outline: 1px dashed var(--pp-blue);
+  outline-offset: -1px;
+}
+
 .pp-tag-next {
   color: var(--pp-sub);
   background: #eef0f3;

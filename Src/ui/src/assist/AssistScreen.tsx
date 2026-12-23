@@ -12,7 +12,7 @@ import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
 import { AUTO_SEND_MAX_STEP, AUTO_SEND_TRIES, NEXT_LINES_SHOWN, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import { shortcutEvent } from '../shortcuts'
-import { isStopped, startedAt as deviationStart, type EngineState } from '../useEngine'
+import { heardLine, isStopped, startedAt as deviationStart, type EngineState } from '../useEngine'
 import { useBrightness } from '../useBrightness'
 import { useNow } from '../useNow'
 import { shortFollowers } from '../shortLines'
@@ -101,6 +101,9 @@ export function AssistScreen(props: Props) {
   const [tried, setTried] = useState<{ n: number | null; what: string; again: Cue | 'clear' | 'subtitle' } | null>(null)
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
   const { position, passedIds, deviationAt, deviationLog, recognitionLog, input, connection, lastMessageAt, error, sends, airing } = engine
+  /** 실제로 들은 줄. 엔진이 화면 줄을 한 줄 앞당겼으면(ahead) 화면에 띄운 position.cue_id 의 앞 줄이다 */
+  const heard = position && heardLine(position)
+  const heardId = heard?.cueId ?? null
   /** 큐마다 가장 최근 송출이 나갔는지 */
   const delivery = useMemo(() => new Map(cueSends.flatMap((s) => s.ids.map((id) => [id, deliveryOf({ sends }, s.n)] as const))), [cueSends, sends])
   /** 마지막으로 송출한 대본 큐 (안 나갔거나 나갔는지 모르는 것은 빼서, ↓ 가 그 줄부터 다시 보내게) */
@@ -188,9 +191,9 @@ export function AssistScreen(props: Props) {
 
   // 이탈 중 참고: 추적기가 마지막으로 맞은 줄 다음의 대사 · 가사 (애드리브가 끝나면 보통 이 줄로 돌아옴)
   const devNextCue = useMemo(() => {
-    const at = deviating && position ? indexById.get(position.cue_id) : undefined
+    const at = deviating && heardId !== null ? indexById.get(heardId) : undefined
     return at === undefined ? undefined : cues.slice(at + 1).find((c) => c.type === 'dialogue' || c.type === 'lyric')
-  }, [deviating, position, indexById, cues])
+  }, [deviating, heardId, indexById, cues])
 
   const clearScreen = () => {
     const n = onClearScreen()
@@ -224,14 +227,15 @@ export function AssistScreen(props: Props) {
   // 자동: 추정 위치가 마지막 송출 줄보다 앞(AUTO_SEND_MAX_STEP 줄 안)으로 오면 보낸다. 못 보내면 까닭을 송출 칸에 보여 준다.
   // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 추적이 앞으로 가면 자동은 추정 위치를 따라간다
   // (복귀하면 엔진 위치도 복귀 큐로 오므로 복귀 큐는 그대로 보내진다)
-  const uncertain = position !== null && position.confidence < threshold
+  // 엔진이 앞당겨 띄운 줄은 배우가 아직 말하지 않은 줄이라 자동으로 보내지 않는다. 들은 줄로 판단하므로 앞당기지 않을 때와 같은 줄이 같은 때 나간다
+  const uncertain = heard !== null && heard.confidence < threshold
   // 전달이 멈춰 못 나간 줄은 같은 연결이 풀린 뒤에도 배우가 그 줄이면 다시 보낸다 (안 그러면 다음 줄까지 관객이 앞줄을 봄, QA 12/24).
   // 새로 붙었으면 다시 보내지 않는다: 그사이 배우가 앞으로 갔으면 지난 자막이 뜬다. 오퍼레이터가 누르거나 다음 줄로 가면 이어진다
   const auto = useMemo((): { cue?: Cue; hold: string | null; jump?: Cue; unsure?: boolean } => {
     if (mode !== 'auto') return { hold: null }
     if (isOffline(hold)) return { hold: '엔진 연결 확인' }
     if (deviating) return { hold: deviation?.soft ? '확인 필요' : '이탈 중' }
-    const target = position?.cue_id ?? null
+    const target = heardId
     const at = target === null ? undefined : indexById.get(target)
     if (target === null || at === undefined || at <= lastIndex || isOut(delivery.get(target))) return { hold: hold === 'stopped' ? '음성인식 멈춤' : null }
     const last = delivery.get(target)
@@ -243,7 +247,7 @@ export function AssistScreen(props: Props) {
     if (uncertain) return { hold: '위치 불확실' }
     if (at - triedIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
     return { cue: cueById.get(target), hold: null }
-  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, triedIndex, delivery, uncertain, cueById, cueSends, lastMessageAt])
+  }, [mode, hold, deviating, deviation?.soft, heardId, indexById, lastIndex, triedIndex, delivery, uncertain, cueById, cueSends, lastMessageAt])
   const latestSend = useRef(sendCue)
   useEffect(() => {
     latestSend.current = sendCue
@@ -399,7 +403,8 @@ export function AssistScreen(props: Props) {
         <ScriptList
           cues={cues}
           currentId={position?.cue_id ?? null}
-          confidence={position?.confidence ?? null}
+          confidence={heard?.confidence ?? null}
+          ahead={heard?.ahead}
           threshold={threshold}
           returnId={returnId}
           paused={noInput}
@@ -423,6 +428,7 @@ export function AssistScreen(props: Props) {
           />
           <SendPanel
             cue={suggestId !== null ? cueById.get(suggestId) : undefined}
+            ahead={heard?.ahead && suggestId === position?.cue_id}
             followers={suggestFollowers}
             passed={suggestPassed}
             desc={nextDesc}
@@ -459,7 +465,7 @@ export function AssistScreen(props: Props) {
 
       {/* 아래: 팀용 도구 (테스트 입력 · 성능 확인). 오퍼레이터 화면과 구분되게 얇게 */}
       <div className="team-tools">
-        {inputMode === 'text' && <TestInput cues={cues} currentId={position?.cue_id ?? null} onSay={onSay} />}
+        {inputMode === 'text' && <TestInput cues={cues} currentId={heardId} onSay={onSay} />}
         <RecognitionLog entries={recognitionLog} cueById={cueById} startedAt={startedAt} threshold={threshold} />
       </div>
     </div>

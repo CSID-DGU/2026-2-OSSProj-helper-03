@@ -18,7 +18,7 @@ import type { DeviationType, SubtitleSource } from '../protocol'
 import { RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import { TestInput } from '../assist/TestInput'
 import { formatElapsed } from '../time'
-import { isStopped, type EngineState } from '../useEngine'
+import { heardLine, isStopped, type EngineState } from '../useEngine'
 import { useNow } from '../useNow'
 import { AdlibCard } from './AdlibCard'
 import { AdlibLines } from './AdlibLines'
@@ -97,6 +97,8 @@ export function PopupScreen(props: Props) {
   const adlibAlert = deviation?.deviation_type === 'adlib' ? deviation : null
 
   const current = position ? cueById.get(position.cue_id) : undefined
+  /** 엔진이 앞당겨 띄운 줄인지: 배우가 곧 말할 것으로 본 줄이고 아직 들리지 않았다 */
+  const ahead = position !== null && heardLine(position).ahead
   // 방금 대본으로 돌아옴 (약한 알림은 빼고, 지금 줄이 돌아온 줄일 때만)
   const returned =
     deviation !== null &&
@@ -251,8 +253,11 @@ export function PopupScreen(props: Props) {
         aria-label="지금 대사"
         aria-live="polite"
       >
-        <div className="pp-row" title={returned ? `${returned.title}. 송출 프로그램에서 #${current?.id} 으로` : undefined}>
-          <span className={`pp-tag${returned ? ' pp-tag-returned' : ''}`}>{returned ? returned.tag : '지금'}</span>
+        <div
+          className="pp-row"
+          title={returned ? `${returned.title}. 송출 프로그램에서 #${current?.id} 으로` : ahead ? '곧 말할 것으로 보고 먼저 띄운 줄이에요. 아직 들리지 않았어요' : undefined}
+        >
+          <span className={`pp-tag${returned ? ' pp-tag-returned' : ahead ? ' pp-tag-ahead' : ''}`}>{returned ? returned.tag : ahead ? '예상' : '지금'}</span>
           <div>
             <p className="pp-now">{current ? <Line cue={current} /> : <span className="pp-muted">대사를 기다리는 중</span>}</p>
             {adlibsHere.map((s) => (
@@ -274,7 +279,7 @@ export function PopupScreen(props: Props) {
         deviationLog={deviationLog}
         recognitionLog={listening ? recognitionLog : []}
         now={now}
-        anchorCueId={engine.sureCueId === undefined ? (position?.cue_id ?? null) : engine.sureCueId}
+        anchorCueId={engine.sureCueId === undefined ? (position ? heardLine(position).cueId : null) : engine.sureCueId}
         cueById={cueById}
         onSend={send}
         consumedFloor={adlibConsumedAt}
@@ -309,7 +314,7 @@ export function PopupScreen(props: Props) {
       {inputMode === 'text' && (
         <details className="pp-test">
           <summary>시험용 대사 입력</summary>
-          <TestInput cues={cues} currentId={position?.cue_id ?? null} onSay={onSay} />
+          <TestInput cues={cues} currentId={position ? heardLine(position).cueId : null} onSay={onSay} />
         </details>
       )}
 
