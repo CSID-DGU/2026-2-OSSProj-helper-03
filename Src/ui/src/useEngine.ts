@@ -26,11 +26,39 @@ export function engineUrl(code: string): string {
   return `${ENGINE_URL}${ENGINE_URL.includes('?') ? '&' : '?'}code=${encodeURIComponent(code)}`
 }
 
-/** denied: 서버가 접속 코드가 틀렸다고 연결을 닫음 (다시 연결하지 않음) */
-export type Connection = 'connecting' | 'open' | 'closed' | 'denied'
+/**
+ * denied: 서버가 접속 코드가 틀렸다고 연결을 닫음 (다시 연결하지 않음)
+ * taken: 같은 client_id 의 다른 연결이 이 회차를 넘겨받아 서버가 이 연결을 닫음 (다시 연결하지 않음)
+ * rejoining: 연결은 열렸는데 이어 열기가 '동시 회차'로 거절돼 다시 시도하는 중. 회차가 없으므로 화면은 끊긴 것처럼 다룬다
+ */
+export type Connection = 'connecting' | 'open' | 'closed' | 'denied' | 'taken' | 'rejoining'
 
 /** 서버가 접속 코드가 틀렸을 때 닫는 코드 (server/main.py) */
 const CLOSE_DENIED = 4401
+/** 같은 화면의 새 연결이 회차를 넘겨받아 서버가 예전 연결을 닫는 코드 (server/main.py 의 CLOSE_TAKEN) */
+const CLOSE_TAKEN = 4409
+
+function newClientId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  // http 로 연 화면(같은 와이파이의 다른 기기에서 노트북 엔진에 붙을 때)에는 randomUUID 가 없다
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * 이 화면을 가리키는 무작위 값 (session.start 의 client_id). 페이지를 열 때마다 새로 만들고 메모리에만 둔다
+ * (sessionStorage 에 두면 탭을 복제할 때 같은 값이 되어 두 창이 서로 회차를 넘겨받는다)
+ */
+export const CLIENT_ID: string = newClientId()
+
+/** 이어 열기가 '동시 회차'로 거절되면 이 간격으로 다시 시도한다 (App) */
+export const REJOIN_EVERY_MS = 3000
+/** 처음 거절된 뒤 이 시간이 지나도록 못 열면 그만두고 오류를 보여 준다. 엔진은 끊긴 연결을 30 ~ 36초 뒤에 닫는다 */
+const REJOIN_MAX_MS = 60_000
+
+/** 동시 회차 수가 차서 못 열었다는 오류인지. busy 를 붙이지 않는 예전 엔진(12/23 이전 배포)은 문구로 알아본다 */
+function isBusy(msg: EngineError): boolean {
+  return msg.during === 'session.start' && (msg.busy === true || msg.message.includes('다른 사람이 쓰고 있습니다'))
+}
 
 /** 이번 회차의 이탈 한 건. since(이탈 시작 시각)로 시작 알림과 복귀 알림을 묶는다. */
 export interface DeviationLogEntry {
@@ -80,6 +108,10 @@ export interface EngineState {
   lastMessageAt: number | null
   /** 가장 최근 엔진 오류와 받은 시각 */
   error: (EngineError & { at: number }) | null
+  /** 이 회차를 끊겼다 이어서 열었는지. 그 뒤에 온 '동시 회차' 거절은 이어 열기가 거절된 것이다 */
+  resuming?: boolean
+  /** 이어 열기가 '동시 회차'로 거절돼 다시 시도하는 중이면 처음 거절된 시각과 가장 최근에 거절된 시각 */
+  rejoin?: { since: number; at: number } | null
 }
 
 const initialState: EngineState = {
@@ -95,6 +127,8 @@ const initialState: EngineState = {
   onAir: null,
   lastMessageAt: null,
   error: null,
+  resuming: false,
+  rejoin: null,
 }
 
 type Action =
@@ -106,24 +140,41 @@ type Action =
 function reducer(state: EngineState, action: Action): EngineState {
   switch (action.kind) {
     case 'connection':
-      return { ...state, connection: action.connection, opens: state.opens + (action.connection === 'open' ? 1 : 0) }
+      return {
+        ...state,
+        connection: action.connection,
+        opens: state.opens + (action.connection === 'open' ? 1 : 0),
+        rejoin: null,
+      }
     case 'reset':
-      return { ...initialState, connection: state.connection, opens: state.opens }
+      // 다시 잇는 중이었으면 그만둔다 (연결은 열려 있음)
+      return { ...initialState, connection: state.connection === 'rejoining' ? 'open' : state.connection, opens: state.opens }
     case 'resumed': {
+      const next = state.resuming ? state : { ...state, resuming: true }
       // 이어서 연 회차는 끊기기 전 이탈을 모르므로 화면에서 닫는다 (약한 알림으로 닫아 복귀 강조 · 추천 고정은 안 함)
       const open = state.deviation !== null && state.deviation.return_cue_id === null
-      if (!open || !state.deviation) return state
+      if (!open || !state.deviation) return next
       const { since } = state.deviation
       if (!state.position) {
         const deviationLog = state.deviationLog.map((e) => (e.since === since ? { ...e, returnedAt: action.at } : e))
-        return { ...state, deviation: null, deviationAt: null, deviationLog }
+        return { ...next, deviation: null, deviationAt: null, deviationLog }
       }
       const closed: DeviationAlert = { ...state.deviation, return_cue_id: state.position.cue_id, soft: true }
-      return { ...state, deviation: closed, deviationAt: action.at, deviationLog: logDeviation(state.deviationLog, closed, action.at) }
+      return { ...next, deviation: closed, deviationAt: action.at, deviationLog: logDeviation(state.deviationLog, closed, action.at) }
     }
     case 'message': {
       const { msg, at } = action
-      const next = { ...state, lastMessageAt: at }
+      // 이어 열기가 '동시 회차'로 거절됨: 엔진이 예전 연결의 회차를 아직 닫지 않았을 수 있다 (같은 화면을 넘겨받지 못하는
+      // 예전 엔진, 예전 연결이 회차를 여는 중). 바로 끝내지 않고 App 이 REJOIN_EVERY_MS 마다 다시 보낸다
+      if (msg.type === 'engine.error' && state.resuming && isBusy(msg)) {
+        const since = state.rejoin?.since ?? at
+        if (at - since < REJOIN_MAX_MS) {
+          return { ...state, lastMessageAt: at, connection: 'rejoining', rejoin: { since, at } }
+        }
+      }
+      // 그 밖의 메시지가 오면 다시 잇기는 끝난 것: 회차가 열렸거나(거절한 엔진은 아무것도 안 보냄), 시간이 다 돼 그만둠
+      const connection: Connection = state.connection === 'rejoining' ? 'open' : state.connection
+      const next = { ...state, lastMessageAt: at, connection, rejoin: null }
       switch (msg.type) {
         case 'position.update': {
           // 같은 줄에 머무는 갱신에는 지나간 줄이 없으므로, 위치가 바뀔 때만 그 이동의 지나간 줄로 바꾼다
@@ -184,6 +235,7 @@ const RETRY_MAX_MS = 5000
 export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   const [state, dispatch] = useReducer(reducer, initialState)
   const socketRef = useRef<WebSocket | null>(null)
+  const reconnectRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     let retryMs = RETRY_MIN_MS
@@ -208,8 +260,8 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
       ws.onclose = (event) => {
         if (socketRef.current === ws) socketRef.current = null
         if (disposed) return
-        if (event.code === CLOSE_DENIED) {
-          dispatch({ kind: 'connection', connection: 'denied' })
+        if (event.code === CLOSE_DENIED || event.code === CLOSE_TAKEN) {
+          dispatch({ kind: 'connection', connection: event.code === CLOSE_DENIED ? 'denied' : 'taken' })
           return
         }
         dispatch({ kind: 'connection', connection: 'closed' })
@@ -219,6 +271,11 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
     }
 
     connect()
+    reconnectRef.current = () => {
+      if (disposed || socketRef.current) return
+      clearTimeout(retryTimer)
+      connect()
+    }
     return () => {
       disposed = true
       clearTimeout(retryTimer)
@@ -247,5 +304,8 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   /** 끊긴 회차를 이어서 열었을 때: 그 전에 열려 있던 이탈 알림을 닫는다 */
   const resumed = useCallback((at: number) => dispatch({ kind: 'resumed', at }), [])
 
-  return { state, send, sendAudio, reset, resumed }
+  /** 다시 연결하지 않는 상태(taken)에서 새로 연결한다 (회차를 끝내고 시작 화면으로 돌아갈 때) */
+  const reconnect = useCallback(() => reconnectRef.current(), [])
+
+  return { state, send, sendAudio, reset, resumed, reconnect }
 }

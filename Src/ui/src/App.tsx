@@ -12,7 +12,7 @@ import type { SubtitleSource } from './protocol'
 import { DEFAULT_ALERT_THRESHOLD } from './settings'
 import { teamShortcuts } from './shortcuts'
 import { StartPanel, type StartRequest } from './StartPanel'
-import { engineUrl, useEngine } from './useEngine'
+import { CLIENT_ID, REJOIN_EVERY_MS, engineUrl, useEngine } from './useEngine'
 
 interface Show {
   name: string
@@ -42,7 +42,7 @@ export default function App() {
   const [code, setCode] = useState(initialCode)
   /** '연결'을 누른 횟수. 같은 코드로 다시 눌러도 새로 연결해 본다 */
   const [attempt, setAttempt] = useState(0)
-  const { state, send, sendAudio, reset, resumed } = useEngine(engineUrl(code), attempt)
+  const { state, send, sendAudio, reset, resumed, reconnect } = useEngine(engineUrl(code), attempt)
   const [show, setShow] = useState<Show | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
   /** 팀 화면(예전 넓은 보조 화면). 기본은 오퍼레이터 팝업 화면 */
@@ -147,6 +147,7 @@ export default function App() {
       cue_file: req.cueFile,
       cue_csv: req.csv,
       input: wireInput(req.input),
+      client_id: CLIENT_ID,
     })
     if (!sent) return
     setShow({ name: req.name, cueFile: req.cueFile, cues: req.cues, csv: req.csv, input: req.input, startedAt: Date.now() })
@@ -176,6 +177,8 @@ export default function App() {
     if (show) send({ type: 'session.end', show_id: show.name })
     setShow(null)
     closePopout() // 따로 띄운 팝업 창도 닫는다
+    reset() // 회차를 다시 잇는 중이었으면 그만둔다 (시작 화면의 연결 표시와 시작 버튼이 돌아오게)
+    if (state.connection === 'taken') reconnect() // 넘겨준 연결은 닫힌 채라 다음 회차를 위해 새로 붙는다
   }
 
   // 팝업 화면을 작은 창으로 따로 띄우고 이 창에는 팀 화면을 (두 화면 같이 보기)
@@ -209,14 +212,15 @@ export default function App() {
     }
   }, [popout, closePopout])
 
-  // 회차를 못 열었거나 시간 제한으로 멈추면 소리 보내기도 멈춘다 (이어서 열지도 않음)
+  // 회차를 못 열었거나 시간 제한으로 멈추거나 다른 연결이 회차를 넘겨받으면 소리 보내기도 멈춘다 (이어서 열지도 않음)
   const errorDuring = state.error?.during
+  const taken = state.connection === 'taken'
   useEffect(() => {
-    if (errorDuring === 'session.start' || errorDuring === 'limit') {
+    if (errorDuring === 'session.start' || errorDuring === 'limit' || taken) {
       stopCapture()
       resumable.current = false
     }
-  }, [errorDuring, state.error?.at])
+  }, [errorDuring, state.error?.at, taken])
 
   // 회차 중에 연결이 다시 열리면 같은 회차를 마지막 위치에서 이어서 연다. 배포본(Cloud Run --timeout 3600)은 WebSocket 을
   // 1시간에 끊고 서버는 끊길 때 회차를 닫아서, 예전에는 1시간 뒤 '엔진 응답이 늦어요'만 뜨고 추적이 멈췄음.
@@ -225,10 +229,9 @@ export default function App() {
   useEffect(() => {
     latest.current = { show, cueId: state.position?.cue_id ?? null }
   })
-  useEffect(() => {
+  const resume = useCallback(() => {
     const { show: s, cueId } = latest.current
-    if (!s || !resumable.current || state.opens <= sessionOpens.current) return
-    sessionOpens.current = state.opens
+    if (!s || !resumable.current) return
     const sent = send({
       type: 'session.start',
       show_id: s.name,
@@ -237,11 +240,27 @@ export default function App() {
       input: wireInput(s.input),
       resume: true,
       resume_cue_id: cueId,
+      client_id: CLIENT_ID,
     })
     if (!sent) return
     resumed(Date.now())
     if (!listeningRef.current) send({ type: 'listen.set', on: false })
-  }, [state.opens, send, resumed])
+  }, [send, resumed])
+  useEffect(() => {
+    if (state.opens <= sessionOpens.current || !latest.current.show || !resumable.current) return
+    sessionOpens.current = state.opens
+    resume()
+  }, [state.opens, resume])
+
+  // 이어 열기가 '동시 회차'로 거절되면 3초 뒤 다시 보낸다. 와이파이가 순간 끊기면 엔진은 예전 연결이 끊긴 줄 30초쯤 모르고,
+  // 같은 화면을 넘겨받지 못하는 예전 엔진은 그동안 '다른 사람이 쓰고 있습니다'로 거절한다. 예전에는 여기서 회차가 끝났음.
+  // useEngine 이 60초까지 '다시 잇는 중'(rejoining)으로 두고, 그래도 못 열면 오류를 보여 준다
+  const rejoinAt = state.rejoin?.at
+  useEffect(() => {
+    if (rejoinAt === undefined) return
+    const timer = setTimeout(resume, REJOIN_EVERY_MS)
+    return () => clearTimeout(timer)
+  }, [rejoinAt, resume])
 
   // 회차 중에 새로 고침 · 창 닫기를 누르면 브라우저가 한 번 물어본다 (나가면 그 회차로 돌아올 수 없음)
   const inShow = show !== null

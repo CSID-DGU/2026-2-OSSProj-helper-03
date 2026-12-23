@@ -258,7 +258,11 @@ export function AssistScreen(props: Props) {
         </div>
         <div className="status">
           {inputMode === 'file' && active && <AudioPlayer session={startedAt} engineSec={input?.audio_sec ?? null} />}
-          {listening ? <InputBadge hold={hold} level={input?.audio_level ?? null} /> : <span className="badge badge-warn">음성인식 멈춤</span>}
+          {listening ? (
+            <InputBadge hold={hold} level={input?.audio_level ?? null} rejoining={connection === 'rejoining'} />
+          ) : (
+            <span className="badge badge-warn">음성인식 멈춤</span>
+          )}
           <button
             className="ghost small"
             aria-pressed={!listening}
@@ -304,6 +308,14 @@ export function AssistScreen(props: Props) {
           )}
           <EndButton className="ghost small" onEnd={onEnd} />
         </div>
+        {connection === 'taken' && (
+          <div className="engine-error" role="alert">
+            <span>다른 창에서 이 회차를 이어 받았습니다 · 이 창은 더 따라가지 않습니다</span>
+            <button className="small" onClick={onEnd}>
+              시작 화면으로
+            </button>
+          </div>
+        )}
         {shownError && (
           <div className="engine-error" role="alert">
             <span>
@@ -390,8 +402,9 @@ export function AssistScreen(props: Props) {
   )
 }
 
-function InputBadge({ hold, level }: { hold: HoldReason; level: number | null }) {
-  if (hold === 'disconnected') return <span className="badge badge-error">엔진 연결 끊김</span>
+function InputBadge({ hold, level, rejoining }: { hold: HoldReason; level: number | null; rejoining: boolean }) {
+  // 다시 잇는 중: 엔진에는 붙었는데 이어 열기가 '동시 회차'로 거절돼 다시 시도하는 동안
+  if (hold === 'disconnected') return <span className="badge badge-error">{rejoining ? '회차를 다시 잇는 중' : '엔진 연결 끊김'}</span>
   if (hold === 'stale') return <span className="badge badge-error">엔진 응답 없음</span>
   if (level === null) return <span className="badge">입력 대기</span>
   if (level === 0) return <span className="badge badge-warn">음향 입력 없음</span>

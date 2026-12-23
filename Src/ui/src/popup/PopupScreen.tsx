@@ -184,10 +184,22 @@ export function PopupScreen(props: Props) {
       {popoutBlocked && !poppedOut && (
         <p className="pp-banner warn">팝업이 막혀 있어요. 주소창 오른쪽에서 팝업을 허용한 뒤 다시 눌러 주세요</p>
       )}
-      {connection !== 'open' && (
-        <p className="pp-banner warn">
-          엔진과 연결이 끊겼어요. 와이파이를 확인해 주세요. 다시 연결되면 마지막 줄부터 이어서 따라가요
+      {connection === 'taken' ? (
+        <p className="pp-banner error">
+          다른 창에서 이 회차를 이어 받았어요. 이 창은 더 따라가지 않아요
+          <button className="pp-link" onClick={onEnd}>
+            처음으로
+          </button>
         </p>
+      ) : connection === 'rejoining' ? (
+        // 엔진에는 다시 붙었는데 엔진이 끊기기 전 연결의 회차를 아직 닫지 않았을 때 (App 이 3초마다 다시 시도)
+        <p className="pp-banner warn">회차를 다시 잇는 중이에요. 길면 1분쯤 걸려요</p>
+      ) : (
+        connection !== 'open' && (
+          <p className="pp-banner warn">
+            엔진과 연결이 끊겼어요. 와이파이를 확인해 주세요. 다시 연결되면 마지막 줄부터 이어서 따라가요
+          </p>
+        )
       )}
       {connection === 'open' && stale && listening && <p className="pp-banner warn">엔진 응답이 늦어요</p>}
       {shownError && (
