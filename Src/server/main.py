@@ -26,6 +26,9 @@
 - screen.clear                      : 관객 화면 비우기 → blackout 신호
       위 셋과 session.end 는 회차를 연 화면이 보낸 것만 관객 화면 · 송출 신호로 내보낸다 (시간 제한으로 멈춘 회차도 침).
       예전에는 공연 중에 들어왔다가 거절된 사람이 '처음으로'만 눌러도 관객 휴대폰이 모두 '끝'이 됐음 (12/23)
+      · n = 화면이 붙인 번호. 있으면 내보낸 뒤 send.ack 로 답한다 (없으면 예전 화면이라 답하지 않음)
+      · seen = 화면이 마지막으로 받은 link.ping 의 t. 4초(LATE_SEC)보다 오래됐으면 전달이 멈췄다 풀려 늦게 닿은 것이라 버리고
+        안 나갔다고 답한다 (지난 자막이 뒤늦게 한꺼번에 뜨지 않게). session.end 는 늦어도 한다
 - deviation.dismiss {since}         : 오퍼레이터가 이탈 알림을 잘못된 알림으로 닫음 → 이탈 판단을 다시 시작, 회차 기록에 남김
 - listen.set {on}                   : 음성인식 멈춤 / 다시 켜기 (요금 절약). 서버 마이크 · 녹음 회차는 멈춘 동안 인식 요청을 안 보냄
       (브라우저 소리는 화면이 보내기를 멈춤). 열려 있던 이탈 알림은 약한 복귀로 닫고, 다시 켤 때 이탈 판단을 새로 시작. 회차 기록에 listen
@@ -38,6 +41,8 @@ GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면
       engine.error 의 busy = true: 동시 회차 수가 차서 못 엶. 화면은 이어 열기가 이것으로 거절되면 3초마다 다시 시도한다
       link.ping {t} = 연결이 살아 있다는 신호 (회차가 없거나 여는 중이어도). 와이파이에서 패킷만 사라지면 연결은 열린 채 아무것도 안 가므로,
       화면은 이것이 끊기면 그 연결을 버리고 새로 붙어 이어 연다. t = 엔진이 켜진 뒤 흐른 시간(ms)
+      send.ack {n, sent, why?} = 송출 답. sent = false 면 관객에게 안 나감. why: late(늦게 닿음) / no-session(이 화면이 연 회차가 없음)
+      / no-cue(모르는 큐) / empty(빈 글자) / channel(송출 채널 실패)
 회차마다 인식 글자 · 추적 위치 · 알림을 HELPER_LOG_DIR(기본 Src/logs)에 JSONL 로 남긴다 (engine/session_log.py)
 
 인터넷에 올릴 때 (Src/DEPLOY.md)
@@ -86,6 +91,9 @@ _on_air: object = None            # 관객 화면을 맡은 쪽: 마지막으로
 _TAKEN = object()                 # 보내기 줄에 넣는 표시: 회차를 넘겨줬으니 이 연결을 닫는다
 CLOSE_TAKEN = 4409                # 같은 화면의 새 연결이 회차를 넘겨받아 예전 연결을 닫을 때의 닫기 코드
 PING_SEC = 1.0                    # link.hello 를 보낸 화면에 이 간격으로 link.ping
+LATE_SEC = 4.0                    # 송출에 붙어 온 seen(화면이 마지막으로 받은 link.ping)이 이보다 오래됐으면 버린다.
+                                  # 멀쩡하면 1초 남짓(link.ping 간격 + 오가는 시간)이고, 와이파이가 2 ~ 3초 흔들린 것까지는 내보낸다
+SENDS = ("cue.send", "subtitle.send", "screen.clear")   # 관객에게 나가는 것 (늦으면 버리는 것)
 CLIENT_ID_MAX = 100               # client_id 최대 글자 수 (넘으면 없는 것으로 봄)
 DEADLINE_KEEP_SEC = 24 * 3600     # 지난 마감도 이만큼은 기억한다 (늦게 온 이어 열기를 거절하려고). 그 뒤에는 지움
 
@@ -244,6 +252,13 @@ def now_ms() -> int:
     return int(time.monotonic() * 1000)
 
 
+def is_late(msg: dict) -> bool:
+    """전달이 멈췄다 풀려 뒤늦게 닿은 송출인지. seen 은 엔진이 준 값을 화면이 그대로 돌려준 것이라 두 컴퓨터의 시계와 상관없다.
+    seen 이 없으면(예전 화면) 알 수 없으므로 늦지 않은 것으로 본다."""
+    seen = msg.get("seen")
+    return isinstance(seen, int) and now_ms() - seen > LATE_SEC * 1000
+
+
 def client_id_of(msg: dict) -> str | None:
     """session.start 의 client_id. 없거나 글자가 아니거나 너무 길면 None (넘겨받기 · 마감 기억을 하지 않고 예전처럼 동작)."""
     cid = msg.get("client_id")
@@ -311,14 +326,21 @@ async def ws_endpoint(ws: WebSocket):
         log.error("%s. 송출 신호를 보내지 않음", ex)
         channel = OffChannel()
 
-    def send_signal(signal: Signal):
+    def send_signal(signal: Signal) -> bool:
         try:
             channel.send(signal)
         except Exception as ex:   # 송출 채널이 실패해도 추적은 계속한다. 오퍼레이터는 기존 방식으로 송출
             log.error("송출 신호 실패 (%s): %s", signal.kind, ex)
-            return
+            return False
         if pipe:
             pipe.record("signal", signal=signal.kind, **signal.data())
+        return True
+
+    def answer(msg: dict, why: str | None = None):
+        """번호(n)가 붙은 송출에 답한다: 관객에게 내보냈는지, 아니면 왜 안 나갔는지. 번호가 없으면(예전 화면) 답하지 않는다."""
+        n = msg.get("n")
+        if isinstance(n, int):
+            emit({"type": "send.ack", "n": n, "sent": why is None, **({"why": why} if why else {})})
 
     def stop_pipe():
         nonlocal pipe, limit_task, client_id
@@ -437,13 +459,19 @@ async def ws_endpoint(ws: WebSocket):
                 stop_pipe()
                 if not ours:
                     log.info("이 화면이 연 회차가 없어 관객 화면은 그대로 둠: %s", msg.get("show_id"))
+                    answer(msg, "no-session")
                     continue
                 if _on_air == me:
                     _on_air = None
                 audience.publish(audience_message("end", show_id))
+                answer(msg)
                 log.info("회차 종료: %s", msg.get("show_id"))
-            elif kind in ("subtitle.send", "cue.send", "screen.clear") and not may_air():
-                log.warning("이 화면이 연 회차가 없어 내보내지 않음: %s", kind)
+            elif kind in SENDS and (not may_air() or is_late(msg)):
+                why = "late" if may_air() else "no-session"
+                log.warning("내보내지 않음 (%s): %s", "늦게 닿음" if why == "late" else "이 화면이 연 회차가 없음", kind)
+                if pipe:
+                    pipe.record("unsent", what=kind, why=why)
+                answer(msg, why)
             elif kind == "test.say":
                 if not pipe:
                     log.warning("test.say: 진행 중인 회차가 없음")
@@ -467,8 +495,11 @@ async def ws_endpoint(ws: WebSocket):
                 if pipe:
                     pipe.record("subtitle", text=msg.get("text"), source=msg.get("source"))
                 if text:
-                    send_signal(text_signal(text))
+                    ok = send_signal(text_signal(text))
                     audience.publish(audience_message("line", show_id, text))
+                    answer(msg, None if ok else "channel")
+                else:
+                    answer(msg, "empty")
             elif kind == "cue.send":
                 # 대본 큐 송출: 오퍼레이터가 확인하고 누른 줄 하나 → 그 줄 번호 신호 (암전 줄은 화면 끄기).
                 # 가사는 화면이 묶음 첫 줄 번호를 보내고, 관객 화면에는 3 ~ 4줄 묶음을 한 번에 띄운다
@@ -480,18 +511,21 @@ async def ws_endpoint(ws: WebSocket):
                     cue_id = int(msg.get("cue_id"))
                 except (TypeError, ValueError):
                     log.warning("cue.send: cue_id 가 숫자가 아님: %s", msg)
+                    answer(msg, "no-cue")
                     continue
                 cue = pipe.cues.get(cue_id) if pipe else None
-                send_signal(cue_signal(cue_id, cue.type if cue else None))
+                ok = send_signal(cue_signal(cue_id, cue.type if cue else None))
                 if cue:
                     audience.publish(cue_message(cue, show_id, list(pipe.cues.values())))
+                answer(msg, "no-cue" if not cue else None if ok else "channel")
             elif kind == "screen.clear":
                 # 관객 화면 비우기: 잘못 보낸 줄을 바로 내리거나 비상일 때 → 화면 끄기 신호
                 log.info("관객 화면 비우기")
                 if pipe:
                     pipe.record("clear")
-                send_signal(clear_signal())
+                ok = send_signal(clear_signal())
                 audience.publish(audience_message("blank", show_id))
+                answer(msg, None if ok else "channel")
             elif kind == "deviation.dismiss":
                 try:
                     since = int(msg.get("since"))

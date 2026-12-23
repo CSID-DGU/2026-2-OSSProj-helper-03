@@ -533,3 +533,106 @@ def test_ping_keeps_coming_while_a_session_is_being_opened(monkeypatch, clean_se
             before += 1
         assert before >= 5
         ws.send_json({"type": "session.end", "show_id": "a"})
+
+
+# ── 송출 답(send.ack)과 늦게 닿은 송출 버리기 ──
+
+def ack_of(ws, n: int) -> dict:
+    msg = wait_for(ws, "send.ack")
+    assert msg["n"] == n
+    return {k: v for k, v in msg.items() if k not in ("type", "n")}
+
+
+def test_every_send_is_answered_after_it_went_out(sample_cues, monkeypatch, clean_seats):
+    """번호(n)가 붙은 송출에는 관객 화면으로 내보낸 뒤 답한다. 번호가 없으면(예전 화면) 지금처럼 내보내기만 한다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "link.hello"})
+        seen = wait_for(ws, "link.ping")["t"]
+        ws.send_json(start_text("a", client_id="page-1"))
+        for n, (msg, kind) in enumerate([({"type": "cue.send", "cue_id": line.id}, "line"), ({"type": "screen.clear"}, "blank"),
+                                         ({"type": "subtitle.send", "text": "잠깐만요", "source": "manual"}, "line")], start=1):
+            ws.send_json({**msg, "n": n, "seen": seen})
+            assert ack_of(ws, n) == {"sent": True}
+            assert srv.audience.current["kind"] == kind
+        ws.send_json({"type": "cue.send", "cue_id": line.id})       # 예전 화면
+        ws.send_json({"type": "cue.send", "cue_id": line.id, "n": 4})   # 신호를 아직 못 받은 화면: 늦었는지 모르니 내보냄
+        assert ack_of(ws, 4) == {"sent": True}
+        ws.send_json({"type": "session.end", "show_id": "a", "n": 5})
+        assert ack_of(ws, 5) == {"sent": True} and srv.audience.current["kind"] == "end"
+
+
+def test_late_send_is_dropped(sample_cues, monkeypatch, clean_seats, tmp_path):
+    """전달이 멈췄다 풀리면 그동안 누른 송출이 한꺼번에 닿는다. 화면이 붙인 '마지막으로 받은 신호'(seen)가 오래됐으면 버리고
+    안 나갔다고 답한다 (지난 자막이 뒤늦게 뜨지 않게, QA 12/23). 새 연결이 아직 안 와서 회차가 살아 있어도 버린다."""
+    line, later = [c for c in sample_cues if c.type == "dialogue"][:2]
+    monkeypatch.setenv("HELPER_LOG_DIR", str(tmp_path))
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text("늦음", client_id="page-1"))
+        ws.send_json({"type": "cue.send", "cue_id": line.id, "n": 1, "seen": srv.now_ms()})
+        assert ack_of(ws, 1) == {"sent": True}
+        shown = srv.audience.current
+        old = srv.now_ms() - int(srv.LATE_SEC * 1000) - 50
+        for n, msg in enumerate([{"type": "cue.send", "cue_id": later.id}, {"type": "screen.clear"},
+                                 {"type": "subtitle.send", "text": "지난 말", "source": "manual"}], start=2):
+            ws.send_json({**msg, "n": n, "seen": old})
+            assert ack_of(ws, n) == {"sent": False, "why": "late"}
+        assert srv.audience.current == shown
+        ws.send_json({"type": "cue.send", "cue_id": later.id, "n": 5, "seen": srv.now_ms() - 2500})   # 2 ~ 3초 흔들림은 나감
+        assert ack_of(ws, 5) == {"sent": True}
+        ws.send_json({"type": "session.end", "show_id": "늦음", "n": 6, "seen": old})                 # 회차 종료는 늦어도 한다
+        assert ack_of(ws, 6) == {"sent": True} and srv.audience.current["kind"] == "end"
+    [path] = list(tmp_path.glob("*_늦음.jsonl"))
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    assert [(r["what"], r["why"]) for r in rows if r["kind"] == "unsent"] == [
+        ("cue.send", "late"), ("screen.clear", "late"), ("subtitle.send", "late")]
+    assert [r["cue"] for r in rows if r["kind"] == "send"] == [line.id, later.id]      # 버린 것은 보낸 것으로 안 남음
+
+
+def test_sends_on_a_taken_over_connection_are_dropped(sample_cues, monkeypatch, clean_seats):
+    """새 연결이 회차를 넘겨받은 뒤 예전 연결로 늦게 닿은 송출 · 회차 종료는 관객에게 안 나간다 (값이 안 붙은 예전 화면 것도)."""
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+            b.send_json(start_text("a", client_id="page-1", resume=True, resume_cue_id=lines[1].id))
+            wait_for(b, "position.update")
+            b.send_json({"type": "cue.send", "cue_id": lines[1].id, "n": 1})
+            assert ack_of(b, 1) == {"sent": True}
+            shown = srv.audience.current
+            for msg in ({"type": "cue.send", "cue_id": lines[0].id}, {"type": "screen.clear"},
+                        {"type": "subtitle.send", "text": "지난 말", "source": "manual"}, {"type": "session.end", "show_id": "a"}):
+                a.send_json(msg)
+            assert close_code(a) == srv.CLOSE_TAKEN
+            done(b)                                                  # 이 회차 말고 다른 것을 열려다 실패시켜 앞의 것이 처리되길 기다림
+            assert srv.audience.current == shown
+
+
+def test_unsent_reasons(sample_cues, monkeypatch, clean_seats):
+    """안 나간 까닭: 이 화면이 연 회차가 없음 / 모르는 큐 / 송출 채널 실패."""
+    class Broken:
+        def send(self, signal):
+            raise ConnectionError("채널 끊김")
+
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "cue.send", "cue_id": line.id, "n": 1})
+            assert ack_of(ws, 1) == {"sent": False, "why": "no-session"}
+            ws.send_json({"type": "session.end", "show_id": "a", "n": 2})
+            assert ack_of(ws, 2) == {"sent": False, "why": "no-session"}
+            ws.send_json(start_text("a"))
+            for n, cue in enumerate([99999, "다음", None], start=3):
+                ws.send_json({"type": "cue.send", "cue_id": cue, "n": n})
+                assert ack_of(ws, n) == {"sent": False, "why": "no-cue"}
+            ws.send_json({"type": "subtitle.send", "text": "  ", "source": "manual", "n": 6})
+            assert ack_of(ws, 6) == {"sent": False, "why": "empty"}
+            ws.send_json({"type": "session.end", "show_id": "a"})
+        monkeypatch.setattr(srv, "make_channel", lambda: Broken())
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(start_text("a"))
+            ws.send_json({"type": "cue.send", "cue_id": line.id, "n": 1})
+            assert ack_of(ws, 1) == {"sent": False, "why": "channel"}
+            ws.send_json({"type": "session.end", "show_id": "a"})
