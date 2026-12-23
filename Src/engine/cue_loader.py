@@ -119,7 +119,7 @@ def parse_subtitle_json(source: str, lang: str = "kor") -> list[Cue]:
     - 다른 언어 문장과 advertisements 는 위치 추적에 쓰지 않아 읽지 않는다
     """
     try:
-        data = json.loads(source.lstrip("﻿"))
+        data = read_json(source.lstrip("﻿"))
     except json.JSONDecodeError as e:
         raise ValueError(f"자막 파일(JSON)을 읽을 수 없습니다: {e.lineno}번째 줄 {e.msg}") from None
     contents = data.get("contents") if isinstance(data, dict) else None
@@ -147,6 +147,18 @@ def parse_subtitle_json(source: str, lang: str = "kor") -> list[Cue]:
     if not any(c.text for c in cues):
         raise ValueError(f"자막 파일에 {lang} 문장이 없습니다 (위치 추적에 쓰는 언어).")
     return cues
+
+
+HALF_CHAR = re.compile(r"\\u[dD][89a-fA-F]")   # JSON 에 \ud83d 처럼 적은 글자. 둘이 짝이어야 이모지 하나가 된다
+
+
+def read_json(source: str):
+    """JSON 글자 → 값. 짝 없는 반쪽 이모지는 뺀다. UTF-8 로 못 바꾸는 글자라, 그대로 두면 관객 · 오퍼레이터에게 보낼 때와
+    회차 기록에 쓸 때 오류가 난다 (자막 하나에 관객 휴대폰 전부가 멈췄음, 12/24)."""
+    data = json.loads(source)
+    if HALF_CHAR.search(source):
+        data = json.loads(json.dumps(data, ensure_ascii=False).encode("utf-8", "ignore"))
+    return data
 
 
 def load_cues(path) -> list[Cue]:

@@ -76,7 +76,7 @@ from engine.aligner import parse_settings
 from engine.deviation import DeviationDetector
 from engine.audio_input import MicSource, PushSource, TextSource, load_wav
 from engine.config import SRC, env, env_float, env_path
-from engine.cue_loader import load_cues, parse_cues
+from engine.cue_loader import load_cues, parse_cues, read_json
 from engine.output import OffChannel, Signal, clear_signal, cue_signal, make_channel, text_signal
 from engine.pipeline import Pipeline, TypedInput
 from engine.protocol import engine_error
@@ -457,7 +457,7 @@ async def ws_endpoint(ws: WebSocket):
                     pipe.source.feed(data["bytes"])
                 continue
             try:
-                msg = json.loads(data.get("text") or "")
+                msg = read_json(data.get("text") or "")
             except (ValueError, RecursionError):   # 글자가 깨졌거나, 숫자 · 괄호가 터무니없이 긺
                 log.warning("JSON 이 아닌 메시지 무시")
                 continue

@@ -110,21 +110,32 @@ class AudienceHub:
             log.info("관객 화면 끊김 (%d대)", len(self.clients))
 
     def publish(self, msg: dict):
-        """상태를 바꾸고 붙어 있는 휴대폰 모두에 보낸다 (기다리지 않음. 실패한 휴대폰은 뺌)."""
+        """상태를 바꾸고 붙어 있는 휴대폰 모두에 보낸다 (기다리지 않음. 실패한 휴대폰은 닫아서 다시 붙게 함)."""
         self.current = msg
         if self.clients:
             asyncio.get_running_loop().create_task(self._broadcast(json.dumps(msg, ensure_ascii=False)))
 
     async def _broadcast(self, text: str):
-        clients = list(self.clients)
+        clients, failed = list(self.clients), []
 
         async def one(ws: WebSocket):
             try:
                 await asyncio.wait_for(ws.send_text(text), SEND_TIMEOUT_SEC)
-            except Exception:
+            except Exception as ex:
                 self.clients.discard(ws)
+                failed.append((ws, repr(ex)))
+
+        async def close(ws: WebSocket):
+            try:
+                await ws.close(code=1011, reason="send failed")
+            except Exception:   # 이미 끊김
+                pass
 
         await asyncio.gather(*(one(ws) for ws in clients))
+        if failed:
+            # 닫아야 휴대폰이 다시 붙어 지금 자막을 받는다. 명단에서 빼기만 하면 연결된 채로 자막이 멈춘다 (12/24)
+            log.warning("관객 화면 %d대에 보내지 못해 닫음: %.200s", len(failed), failed[0][1])
+            await asyncio.gather(*(close(ws) for ws, _ in failed))
 
 
 hub = AudienceHub()
