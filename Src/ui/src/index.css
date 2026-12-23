@@ -233,6 +233,12 @@ button.link {
   word-break: break-all;
 }
 
+.qr-local {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--warn);
+}
+
 .qr-note {
   margin: 4px 0 14px;
   font-size: 13px;

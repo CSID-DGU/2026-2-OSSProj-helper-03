@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
-import { audienceUrl } from './audienceLink'
+import { audienceUrl, onlyThisComputer } from './audienceLink'
 
 export function AudienceQrButton({ className = 'ghost small' }: { className?: string }) {
   const [open, setOpen] = useState(false)
@@ -77,6 +77,9 @@ function AudienceQrDialog({ onClose }: { onClose: () => void }) {
           <p className="qr-wait">{failed ? 'QR 을 만들지 못했습니다. 아래 주소를 직접 알려 주세요' : 'QR 만드는 중'}</p>
         )}
         <p className="qr-url">{url}</p>
+        {onlyThisComputer() && (
+          <p className="qr-local">이 주소는 이 컴퓨터에서만 열려요. 휴대폰으로 보려면 인터넷에 올린 화면에서 QR 을 띄우세요</p>
+        )}
         <p className="qr-note">
           휴대폰 카메라로 찍으면 접속 코드 없이 자막만 보는 화면이 열립니다. 송출한 줄만 나옵니다.
           <br />이 창이 떠 있는 동안에는 단축키 송출이 멈춥니다 (Esc 로 닫기).

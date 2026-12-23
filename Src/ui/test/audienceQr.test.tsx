@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
+import { onlyThisComputer } from '../src/audienceLink'
 import { FakeSocket } from './fakeSocket'
 import { position, rememberShow } from './fixtures'
 
@@ -69,4 +70,12 @@ it('원래 창에서 띄우면 전처럼 단축키 송출을 막고 Esc 로 닫�
   expect(dialog()).toBeNull()
   fireEvent.keyDown(document.body, { code: 'ArrowDown', key: 'ArrowDown' })
   expect(FakeSocket.last.sentOf('cue.send')).toHaveLength(1)
+})
+
+it('이 컴퓨터에서만 열리는 주소(localhost)면 휴대폰으로 못 연다고 알려 준다', () => {
+  render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: '관객 QR', hidden: true }))
+  expect(dialog()!.textContent).toContain('이 컴퓨터에서만 열려요') // 시험의 주소도 localhost
+  for (const hostname of ['localhost', '127.0.0.1', '[::1]']) expect(onlyThisComputer({ hostname })).toBe(true)
+  for (const hostname of ['helper.example', '192.168.0.10', 'localhost.example']) expect(onlyThisComputer({ hostname })).toBe(false)
 })
