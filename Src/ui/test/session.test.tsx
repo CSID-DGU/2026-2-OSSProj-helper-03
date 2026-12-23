@@ -135,6 +135,18 @@ describe('회차 종료', () => {
     expect(document.activeElement).toBe(document.body)
   })
 
+  it('네 번, 다섯 번 연달아 눌러도 안 끝난다. 멈췄다가 한 번 더 눌러야 끝난다', () => {
+    click('회차 종료')
+    for (let i = 2; i <= 8; i++) {
+      wait(200)
+      click('정말 종료?', i)
+    }
+    expect(ended()).toBe(0)
+    wait(500)
+    click('정말 종료?')
+    expect(ended()).toBe(1)
+  })
+
   it('4초 안에 다시 안 누르면 처음으로 돌아간다', () => {
     click('회차 종료')
     wait(4000)
