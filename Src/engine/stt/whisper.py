@@ -7,16 +7,30 @@
 
 모델 받기 (Src 에서): python -m engine.stt.whisper          인터넷 없이 켜지는지 확인: python -m engine.stt.whisper --offline
 """
+import logging
 import os
 
 from ..config import env, env_float, env_int
 from .base import MissingConfig, STTEngine
+
+log = logging.getLogger("helper.whisper")
 
 
 def model_dir() -> str:
     """모델을 받아 두고 찾는 폴더 (.env 의 HF_HOME 밑 hub, 비우면 사용자 폴더의 .cache/huggingface/hub)."""
     from huggingface_hub.constants import HF_HUB_CACHE
     return HF_HUB_CACHE
+
+
+def offline() -> bool:
+    """HF_HUB_OFFLINE=1 로 켰나 (인터넷에서 모델을 받지 않음)."""
+    from huggingface_hub.constants import HF_HUB_OFFLINE
+    return HF_HUB_OFFLINE
+
+
+def _no_model(ex: Exception) -> bool:
+    """받아 둔 모델이 없거나 받다 만 것 (메모리 부족 같은 다른 오류와 구분)."""
+    return isinstance(ex, FileNotFoundError) or "model.bin" in str(ex)
 
 
 class WhisperEngine(STTEngine):
@@ -33,12 +47,31 @@ class WhisperEngine(STTEngine):
         self.model = None
 
     def setup(self):
-        from faster_whisper import WhisperModel
+        """받아 둔 모델이 있으면 인터넷에 가지 않고 그것을 쓴다 (업데이트 확인도 안 함). 없으면 받는다."""
         try:
-            self.model = WhisperModel(self.model_name, device="cpu", compute_type="int8", cpu_threads=self.threads)
-        except FileNotFoundError as ex:      # 받아 둔 모델이 없고 인터넷도 안 됨 (huggingface LocalEntryNotFoundError)
-            raise MissingConfig(f"whisper 모델({self.model_name})이 {model_dir()} 에 없음. "
-                                "인터넷이 될 때 Src 폴더에서 python -m engine.stt.whisper 로 받아야 함") from ex
+            self.model = self._load(local_files_only=True)
+            return
+        except Exception as ex:
+            if not _no_model(ex):
+                raise
+            error = ex
+        if not offline():
+            log.info("whisper 모델(%s)을 인터넷에서 받는 중: %s (small 은 약 460MB, 몇 분 걸림. 다 받을 때까지 화면이 "
+                     "연결되지 않음)", self.model_name, model_dir())
+            try:
+                self.model = self._load()
+                log.info("whisper 모델을 다 받음")
+                return
+            except Exception as ex:
+                if not _no_model(ex):
+                    raise
+                error = ex
+        raise MissingConfig(f"whisper 모델({self.model_name})이 {model_dir()} 에 없음. "
+                            "인터넷이 될 때 Src 폴더에서 python -m engine.stt.whisper 로 받아야 함") from error
+
+    def _load(self, **kw):
+        from faster_whisper import WhisperModel
+        return WhisperModel(self.model_name, device="cpu", compute_type="int8", cpu_threads=self.threads, **kw)
 
     def transcribe(self, audio, hints=None):
         # temperature=0: 재시도로 처리 시간이 튀지 않게 / max_new_tokens: 반복 환각이 길어지지 않게
@@ -61,6 +94,8 @@ def _cli() -> None:
     ap.add_argument("--offline", action="store_true", help="인터넷을 쓰지 않고, 받아 둔 모델만으로 켜지는지 확인")
     if ap.parse_args().offline:
         os.environ["HF_HUB_OFFLINE"] = "1"   # huggingface 를 불러오기 전에 정해야 함
+    logging.basicConfig(format="%(message)s")
+    log.setLevel(logging.INFO)               # 받는 중이라는 안내가 보이게
     eng = WhisperEngine()
     print(f"모델 {eng.model_name}, 폴더 {model_dir()}", flush=True)
     try:

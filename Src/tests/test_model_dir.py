@@ -25,6 +25,7 @@ FAKE_HUB = '''
 import os
 HF_HOME = os.path.expanduser(os.getenv("HF_HOME", os.path.join("~", ".cache", "huggingface")))
 HF_HUB_CACHE = os.path.join(HF_HOME, "hub")
+HF_HUB_OFFLINE = os.getenv("HF_HUB_OFFLINE") == "1"
 '''
 RUN = '''
 import runpy, sys
@@ -72,15 +73,60 @@ def test_download_and_engine_use_same_model_dir(tmp_path, line, want):
     assert looks == [Path(want.format(**where))] * 2, outs
 
 
-def test_missing_model_message_tells_how_to_get_it(monkeypatch):
-    """모델이 없으면 엔진 창에 어느 폴더에 없는지와 받는 명령이 나옴 (예전에는 영어 오류만)."""
-    from engine.stt import whisper
+class FakeModels:
+    """부를 때마다 errors 의 오류를 차례로 내고, None 이면 열린다. calls = 받아 둔 것만 볼지(local_files_only)."""
 
-    class Missing:
-        def __init__(self, *a, **kw):
-            raise FileNotFoundError("Cannot find an appropriate cached snapshot folder")
+    def __init__(self, monkeypatch, *errors, offline=False):
+        from engine.stt import whisper
 
-    monkeypatch.setitem(sys.modules, "faster_whisper", type("M", (), {"WhisperModel": Missing}))
-    monkeypatch.setattr(whisper, "model_dir", lambda: "모델폴더")
+        self.errors, self.calls = list(errors), []
+        monkeypatch.setitem(sys.modules, "faster_whisper", type("M", (), {"WhisperModel": self.open}))
+        monkeypatch.setattr(whisper, "model_dir", lambda: "모델폴더")
+        monkeypatch.setattr(whisper, "offline", lambda: offline)
+        self.engine = whisper.WhisperEngine()
+
+    def open(self, name, local_files_only=False, **kw):
+        self.calls.append(local_files_only)
+        err = self.errors.pop(0)
+        if err:
+            raise err
+        return "모델"
+
+
+NONE = FileNotFoundError("Cannot find an appropriate cached snapshot folder")
+HALF = RuntimeError("Unable to open file 'model.bin' in model '...'")     # 받다가 끊긴 것
+
+
+def test_saved_model_opens_without_internet(monkeypatch, caplog):
+    """받아 둔 모델이 있으면 인터넷에 안 가고 바로 연다 (HF_HUB_OFFLINE 을 깜빡해도)."""
+    m = FakeModels(monkeypatch, None)
+    with caplog.at_level("INFO", logger="helper.whisper"):
+        m.engine.setup()
+    assert m.engine.model == "모델" and m.calls == [True] and "받는 중" not in caplog.text
+
+
+@pytest.mark.parametrize("first", [NONE, HALF], ids=["없음", "받다 맒"])
+def test_first_run_logs_that_it_is_downloading(monkeypatch, caplog, first):
+    """모델이 없거나 받다 말았으면 받는 중이라고 로그에 알리고 받는다 (예전에는 몇 분 동안 아무 말이 없었음)."""
+    m = FakeModels(monkeypatch, first, None)
+    with caplog.at_level("INFO", logger="helper.whisper"):
+        m.engine.setup()
+    assert m.engine.model == "모델" and m.calls == [True, False]
+    assert "받는 중: 모델폴더" in caplog.text
+
+
+@pytest.mark.parametrize("offline, calls", [(True, [True]), (False, [True, False])], ids=["오프라인 설정", "인터넷 끊김"])
+def test_missing_model_message_tells_how_to_get_it(monkeypatch, offline, calls):
+    """모델이 없고 받을 수도 없으면 엔진 창에 어느 폴더에 없는지와 받는 명령이 나옴 (예전에는 영어 오류만)."""
+    m = FakeModels(monkeypatch, NONE, NONE, offline=offline)
     with pytest.raises(MissingConfig, match="모델폴더.*python -m engine.stt.whisper"):
-        whisper.WhisperEngine().setup()
+        m.engine.setup()
+    assert m.calls == calls
+
+
+def test_other_errors_are_not_reported_as_missing_model(monkeypatch):
+    """메모리 부족 같은 오류를 '모델 없음'으로 알리거나 다시 받으러 가지 않음."""
+    m = FakeModels(monkeypatch, RuntimeError("mkl_malloc: failed to allocate memory"))
+    with pytest.raises(RuntimeError, match="memory"):
+        m.engine.setup()
+    assert m.calls == [True]
