@@ -586,7 +586,9 @@ describe('시간 제한으로 멈춘 뒤 끊겼다 다시 붙음', () => {
     const button = () => screen.getByRole<HTMLButtonElement>('button', { name: /^음성인식/ })
     expect([button().textContent, button().disabled, button().className]).toEqual(['음성인식 멈춤', true, 'pp-listen off'])
     press('자동')
-    press('지금 줄부터 이어가기') // 멈춘 뒤에도 아직 안 보낸 지금 줄은 보낼 수 있다
+    expect(has('지금 줄부터 이어가기')).toBe(false) // 저절로 이어 가지 않으므로 그렇게 적지 않는다
+    expect(screen.getByRole('button', { name: '지금 줄 보내기' }).title).toBe('음성인식이 멈춰서 저절로 넘어가지 않아요. 누르면 지금 줄이 한 번 나갑니다')
+    press('지금 줄 보내기') // 멈춘 뒤에도 아직 안 보낸 지금 줄은 보낼 수 있다
     engine().emit({ type: 'send.ack', n: engine().sentOf('cue.send')[0].n!, sent: true })
     expect(document.querySelector('.pp-mode-note')?.textContent).toBe('멈춤 · 음성인식 멈춤')
     press('팀 화면')
@@ -626,7 +628,7 @@ describe('시간 제한으로 멈춘 뒤 끊겼다 다시 붙음', () => {
     wait(3000)
     expect(cues()).toEqual([4])
     press('팝업 화면')
-    press('지금 줄부터 이어가기')
+    press('지금 줄 보내기')
     expect(cues()).toEqual([4, 6])
   })
 

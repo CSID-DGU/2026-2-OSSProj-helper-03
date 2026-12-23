@@ -196,11 +196,13 @@ export function PopupScreen(props: Props) {
               onClick={autoHold.resume}
               title={
                 autoHold.unsure
-                  ? '지금 줄을 보냈는데 엔진의 답이 없어요. 관객 화면에 안 떴으면 누르세요. 다음 줄부터는 자동으로 이어 갑니다'
-                  : '마지막으로 보낸 줄에서 멀어서 멈췄어요. 위치가 맞으면 누르세요. 지금 줄을 보내고 자동으로 이어 갑니다'
+                  ? `지금 줄을 보냈는데 엔진의 답이 없어요. 관객 화면에 안 떴으면 누르세요${stopped ? '' : '. 다음 줄부터는 자동으로 이어 갑니다'}`
+                  : stopped
+                    ? '음성인식이 멈춰서 저절로 넘어가지 않아요. 누르면 지금 줄이 한 번 나갑니다'
+                    : '마지막으로 보낸 줄에서 멀어서 멈췄어요. 위치가 맞으면 누르세요. 지금 줄을 보내고 자동으로 이어 갑니다'
               }
             >
-              {autoHold.unsure ? '안 나갔을 수 있어요 · 다시 보내기' : '지금 줄부터 이어가기'}
+              {autoHold.unsure ? '안 나갔을 수 있어요 · 다시 보내기' : stopped ? '지금 줄 보내기' : '지금 줄부터 이어가기'}
             </button>
           ) : (
             <span className={`pp-mode-note${autoHold ? ' hold' : ''}`}>
