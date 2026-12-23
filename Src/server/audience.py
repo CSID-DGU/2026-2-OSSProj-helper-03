@@ -8,7 +8,7 @@
           노래 가사는 3 ~ 4줄 묶음을 한 번에 (text 에 줄바꿈으로, song_block)
 - tone  : line(대사 · 가사 · 안내 · 임시 자막, 흰색) / desc(음향 같은 상황 설명, 주황색)
 - 늦게 들어온 휴대폰에는 지금 화면 상태를 바로 한 번 보낸다.
-- 그 밖에 link.ping 을 붙자마자 한 번, 그 뒤 5초마다 보낸다 (회차가 없거나 끝난 뒤에도). 휴대폰이 잠들었다 깨거나 공유기를 옮겨 타면 끊겼다는
+- 그 밖에 link.ping 을 붙자마자 자막보다 먼저 한 번, 그 뒤 5초마다 보낸다 (회차가 없거나 끝난 뒤에도). 휴대폰이 잠들었다 깨거나 공유기를 옮겨 타면 끊겼다는
   신호도 없이 연결이 죽을 수 있어서, 화면이 이 신호가 끊긴 것을 보고 다시 붙는다. 이것을 모르는 예전 관객 화면은 버린다.
 - 화면은 열 때마다 만든 무작위 번호를 주소에 붙인다 (?phone=). 같은 번호가 새로 붙으면 예전 연결을 닫고 그 자리를 넘겨준다. 말없이 죽은 연결은
   엔진이 40초쯤 뒤에야 알아서, 와이파이가 흔들려 여러 대가 다시 붙으면 정원이 두 배로 찼음. 번호가 없는 예전 화면은 전과 같다.
@@ -117,6 +117,8 @@ class AudienceHub:
         log.info("관객 화면 연결 (%d대)", len(self.clients))
         pinger = None
         try:
+            # 화면은 link.ping 을 받은 연결만 지켜본다. 자막이 먼저 가면 자막만 받고 죽은 연결을 못 알아챈다 (QA 12/24)
+            await ws.send_text(PING)
             await ws.send_text(json.dumps(self.current, ensure_ascii=False))
             pinger = asyncio.create_task(self._ping(ws))
             if (await ws.receive())["type"] != "websocket.disconnect":
@@ -134,9 +136,11 @@ class AudienceHub:
 
     async def _ping(self, ws: WebSocket):
         """휴대폰마다 따로 돈다. 붙은 때가 저마다 달라 200대에도 한꺼번에 보내지 않고, 멈췄을 때 화면들이 알아채는 때도 흩어진다."""
-        while ws in self.clients:
-            await self._broadcast(PING, [ws])
+        while True:
             await asyncio.sleep(PING_SEC)
+            if ws not in self.clients:   # 자막을 못 보내 이미 닫은 휴대폰
+                return
+            await self._broadcast(PING, [ws])
 
     @staticmethod
     async def _close(ws: WebSocket, code: int, reason: str):

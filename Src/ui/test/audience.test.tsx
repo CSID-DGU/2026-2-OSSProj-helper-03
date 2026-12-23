@@ -14,11 +14,11 @@ const show = (kind: AudienceSubtitle['kind'], show_id: string | null, text = '')
   FakeSocket.last.emitRaw(JSON.stringify(msg))
 }
 const ping = () => FakeSocket.last.emitRaw('{"type":"link.ping"}')
-/** 엔진이 붙은 휴대폰에 하는 것: 지금 자막과 첫 신호 */
+/** 엔진이 붙은 휴대폰에 하는 것: 첫 신호, 그다음 지금 자막 */
 const greet = (text = '') => {
   FakeSocket.last.open()
-  show(text ? 'line' : 'none', text ? '공연' : null, text)
   ping()
+  show(text ? 'line' : 'none', text ? '공연' : null, text)
 }
 /** 엔진이 꺼졌다 켜져 다시 붙음 */
 const reconnect = () => {

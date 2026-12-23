@@ -11,7 +11,7 @@ export type AudienceLink = 'connecting' | 'open' | 'closed'
  *  엔진이 잠깐 바빠도(대본 열기, 노트북 음성인식) 휴대폰들이 한꺼번에 다시 붙지 않게 넉넉히 둔다 */
 const QUIET_MS = 15000
 const CHECK_MS = 1000
-/** 붙기 시작해 이 시간 안에 첫 메시지(지금 자막)가 안 오면 버리고 다시 시도한다. 맡겨 두면 크롬은 4분을 기다림 */
+/** 붙기 시작해 이 시간 안에 첫 메시지가 안 오면 버리고 다시 시도한다. 맡겨 두면 크롬은 4분을 기다림 */
 const OPEN_MS = 8000
 const RETRY_STEP_MS = 1000
 const RETRY_MAX_MS = 5000

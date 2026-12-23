@@ -69,7 +69,7 @@ def test_audience_gets_sent_lines(sample_cues, monkeypatch):
     sound = next(c for c in sample_cues if c.type == "sound")
 
     with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone:
-        assert phone.receive_json()["kind"] == "none"            # 붙자마자 지금 상태
+        assert next_kind(phone, "none")["show_id"] is None       # 붙자마자 지금 상태
         with client.websocket_connect("/ws") as ws:
             ws.send_json({"type": "session.start", "show_id": "관객", "cue_file": "sample_cues.csv", "input": "text"})
             assert next_kind(phone, "none")["show_id"] == "관객"
@@ -77,7 +77,7 @@ def test_audience_gets_sent_lines(sample_cues, monkeypatch):
             got = next_kind(phone, "line")
             assert got["text"] == subtitle_text(line) and got["tone"] == "line"
             with client.websocket_connect("/audience") as late:   # 늦게 붙은 휴대폰
-                assert late.receive_json()["text"] == subtitle_text(line)
+                assert next_kind(late, "line")["text"] == subtitle_text(line)
             ws.send_json({"type": "cue.send", "cue_id": sound.id})
             assert next_kind(phone, "line")["tone"] == "desc"
             ws.send_json({"type": "subtitle.send", "text": "잠깐만요", "source": "manual"})
@@ -105,7 +105,7 @@ def test_audience_that_sends_anything_is_closed(send):
     """관객 화면은 보내는 것이 없다. 무엇이든 보내면 닫아서 엔진 자원을 잡고 있지 못하게 하고, 다른 휴대폰은 그대로 둔다."""
     with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone, client.websocket_connect("/audience") as other:
         for ws in (phone, other):
-            assert [ws.receive_json()["type"] for _ in range(2)] == ["audience.subtitle", "link.ping"]
+            assert [ws.receive_json()["type"] for _ in range(2)] == ["link.ping", "audience.subtitle"]
         send(other)
         assert other.receive() == {"type": "websocket.close", "code": 1008, "reason": "read only"}
         assert len(hub.clients) == 1
@@ -127,7 +127,7 @@ def test_half_emoji_does_not_stop_the_phones(monkeypatch, tmp_path):
         return msg
 
     with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone, client.websocket_connect("/ws") as ws:
-        phone.receive_json()
+        phone.receive_json(), phone.receive_json()               # 첫 신호와 지금 상태
         ws.send_text('{"type": "session.start", "show_id": "공연%s", "cue_file": "sample_cues.csv", "input": "text"}' % HALF)
         until(ws, "input.status")
         assert next_kind(phone, "none")["show_id"] == "공연"
@@ -177,11 +177,12 @@ def test_phone_that_missed_a_line_is_closed_so_it_comes_back(monkeypatch, caplog
 
 
 def test_phone_hears_the_link_even_when_nothing_is_sent(monkeypatch):
-    """붙자마자 지금 자막과 신호를 받고, 회차가 없어도 끝난 뒤에도 신호가 이어진다. 휴대폰은 이것이 끊긴 것으로 죽은 연결을 알아챈다.
+    """붙자마자 신호와 지금 자막을 받고, 회차가 없어도 끝난 뒤에도 신호가 이어진다. 휴대폰은 이것이 끊긴 것으로 죽은 연결을 알아챈다.
+    신호가 자막보다 먼저다: 휴대폰은 신호를 받은 연결만 지켜봐서, 자막만 받고 죽으면 '연결됨'인 채 멈췄음 (QA 12/24).
     신호는 회차 · 음성인식 · 휴대폰 수를 건드리지 않는다."""
     monkeypatch.setattr("server.audience.PING_SEC", 0.05)
     with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone:
-        assert [phone.receive_json()["type"] for _ in range(5)] == ["audience.subtitle"] + ["link.ping"] * 4
+        assert [phone.receive_json()["type"] for _ in range(5)] == ["link.ping", "audience.subtitle"] + ["link.ping"] * 3
         assert not srv._live and len(hub.clients) == 1
         with client.websocket_connect("/ws") as ws:
             ws.send_json({"type": "session.start", "show_id": "신호", "cue_file": "sample_cues.csv", "input": "text"})
@@ -232,7 +233,7 @@ def test_phone_that_comes_back_takes_its_own_seat(monkeypatch):
     monkeypatch.setenv("HELPER_AUDIENCE_MAX", "2")
     with TestClient(srv.app) as client, client.websocket_connect("/audience?phone=" + "b" * 32) as other:
         with client.websocket_connect(f"/audience?phone={ID}") as dead, client.websocket_connect(f"/audience?phone={ID}") as back:
-            assert [back.receive_json()["type"] for _ in range(2)] == ["audience.subtitle", "link.ping"]
+            assert [back.receive_json()["type"] for _ in range(2)] == ["link.ping", "audience.subtitle"]
             while (last := dead.receive())["type"] == "websocket.send":
                 pass
             assert last["code"] == 1000 and len(hub.clients) == 2 == len(hub.phones)
@@ -249,5 +250,5 @@ def test_phone_without_a_proper_number_is_counted_as_before(query):
     """번호가 없는 예전 화면이나 모양이 다른 번호는 연결마다 한 자리이고, 서로 닫지 않는다."""
     with TestClient(srv.app) as client, client.websocket_connect("/audience" + query) as one, client.websocket_connect("/audience" + query) as two:
         for ws in (one, two):
-            assert ws.receive_json()["type"] == "audience.subtitle"
+            assert [ws.receive_json()["type"] for _ in range(2)] == ["link.ping", "audience.subtitle"]
         assert len(hub.clients) == 2 and not hub.phones
