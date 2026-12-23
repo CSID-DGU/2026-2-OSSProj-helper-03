@@ -636,3 +636,36 @@ def test_unsent_reasons(sample_cues, monkeypatch, clean_seats):
             ws.send_json({"type": "cue.send", "cue_id": line.id, "n": 1})
             assert ack_of(ws, 1) == {"sent": False, "why": "channel"}
             ws.send_json({"type": "session.end", "show_id": "a"})
+
+
+# ── 틀린 접속 코드 · 틀린 모양의 메시지 ──
+
+def test_korean_access_code_is_denied_not_crashed(monkeypatch):
+    """접속 코드를 한글 상태로 잘못 침 → 틀린 코드로 닫혀야(4401) 화면이 '접속 코드가 맞지 않음'을 띄운다.
+    예전에는 비교하다 오류가 나서 1006 으로 닫혔고, 화면은 까닭 없이 다시 연결만 되풀이했다."""
+    monkeypatch.setenv("HELPER_ACCESS_CODE", "abc")
+    with TestClient(srv.app) as client:
+        for code in ("ㅁㅠㅊ", "abd", ""):
+            with client.websocket_connect(f"/ws?code={code}") as ws:
+                assert close_code(ws) == 4401
+        monkeypatch.setenv("HELPER_ACCESS_CODE", "공연코드")
+        with client.websocket_connect("/ws?code=공연코드") as ws:
+            done(ws)
+
+
+@pytest.mark.parametrize("raw", [
+    '{"type": "없는 종류"}', "글자", "[]", '"글자"', "3", "null", "", "1" * 5000, "[" * 100000,
+    '{"type": "position.set", "cue_id": 1e999}', '{"type": "cue.send", "cue_id": 1e999}', '{"type": "cue.send", "cue_id": ' + "9" * 400 + "}",
+    '{"type": "deviation.dismiss", "since": -1e999}', '{"type": "settings.update", "kind": 1, "self": 2}', '{"type": ["cue.send"]}',
+    '{"type": "session.start", "cue_file": 3, "input": "text"}', '{"type": "session.start", "input": ["text"]}'], ids=lambda raw: raw[:50])
+def test_malformed_message_does_not_kill_the_session(raw, monkeypatch, clean_seats):
+    """틀린 메시지 하나는 무시하고 회차는 이어진다 (회차를 여는 메시지가 틀렸으면 못 연 까닭을 알린다)."""
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text("a"))
+        wait_for(ws, "input.status")
+        ws.send_text(raw)
+        if "session.start" in raw:
+            assert wait_for(ws, "engine.error")["during"] == "session.start"
+            ws.send_json(start_text("a"))
+        ws.send_json({"type": "screen.clear", "n": 9})
+        assert ack_of(ws, 9) == {"sent": True}

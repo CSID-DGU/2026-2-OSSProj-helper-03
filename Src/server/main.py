@@ -94,6 +94,7 @@ PING_SEC = 1.0                    # link.hello 를 보낸 화면에 이 간격�
 LATE_SEC = 4.0                    # 송출에 붙어 온 seen(화면이 마지막으로 받은 link.ping)이 이보다 오래됐으면 버린다.
                                   # 멀쩡하면 1초 남짓(link.ping 간격 + 오가는 시간)이고, 와이파이가 2 ~ 3초 흔들린 것까지는 내보낸다
 SENDS = ("cue.send", "subtitle.send", "screen.clear")   # 관객에게 나가는 것 (늦으면 버리는 것)
+NOT_A_NUMBER = (TypeError, ValueError, OverflowError)   # int() 가 내는 오류 (1e999 처럼 너무 큰 수는 OverflowError)
 CLIENT_ID_MAX = 100               # client_id 최대 글자 수 (넘으면 없는 것으로 봄)
 DEADLINE_KEEP_SEC = 24 * 3600     # 지난 마감도 이만큼은 기억한다 (늦게 온 이어 열기를 거절하려고). 그 뒤에는 지움
 
@@ -282,7 +283,7 @@ async def ws_endpoint(ws: WebSocket):
     global _starting, _on_air
     await ws.accept()
     code = env("HELPER_ACCESS_CODE")
-    if code and not hmac.compare_digest(ws.query_params.get("code", ""), code):
+    if code and not hmac.compare_digest(ws.query_params.get("code", "").encode(), code.encode()):   # 글자 그대로는 한글이 있으면 오류가 남
         log.warning("접속 코드가 맞지 않아 연결을 닫음")
         await ws.close(code=4401, reason="access code")
         return
@@ -387,8 +388,11 @@ async def ws_endpoint(ws: WebSocket):
                 continue
             try:
                 msg = json.loads(data.get("text") or "")
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):   # 글자가 깨졌거나, 숫자 · 괄호가 터무니없이 긺
                 log.warning("JSON 이 아닌 메시지 무시")
+                continue
+            if not isinstance(msg, dict):   # 틀린 메시지 하나로 연결이 끊기고 회차가 끝나지 않게
+                log.warning("모양이 틀린 메시지 무시: %.200s", msg)
                 continue
             kind = msg.get("type")
             if kind == "link.hello":
@@ -483,7 +487,7 @@ async def ws_endpoint(ws: WebSocket):
             elif kind == "position.set":
                 try:
                     cue_id = int(msg.get("cue_id"))
-                except (TypeError, ValueError):
+                except NOT_A_NUMBER:
                     log.warning("position.set: cue_id 가 숫자가 아님: %s", msg)
                     continue
                 if not pipe or not pipe.jump_to(cue_id):
@@ -509,7 +513,7 @@ async def ws_endpoint(ws: WebSocket):
                     pipe.record("send", cue=msg.get("cue_id"), auto=auto)
                 try:
                     cue_id = int(msg.get("cue_id"))
-                except (TypeError, ValueError):
+                except NOT_A_NUMBER:
                     log.warning("cue.send: cue_id 가 숫자가 아님: %s", msg)
                     answer(msg, "no-cue")
                     continue
@@ -529,7 +533,7 @@ async def ws_endpoint(ws: WebSocket):
             elif kind == "deviation.dismiss":
                 try:
                     since = int(msg.get("since"))
-                except (TypeError, ValueError):
+                except NOT_A_NUMBER:
                     log.warning("deviation.dismiss: since 가 숫자가 아님: %s", msg)
                     continue
                 if pipe:
@@ -544,7 +548,7 @@ async def ws_endpoint(ws: WebSocket):
             elif kind == "settings.update":
                 log.info("설정 변경: %s", msg)
                 if pipe:
-                    pipe.record("settings", **{k: v for k, v in msg.items() if k != "type"})
+                    pipe.record("settings", **{k: v for k, v in msg.items() if k not in ("type", "kind", "self")})
             else:
                 log.warning("모르는 메시지: %s", msg)
     except WebSocketDisconnect:
