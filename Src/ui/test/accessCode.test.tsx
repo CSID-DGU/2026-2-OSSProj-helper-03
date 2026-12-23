@@ -1,6 +1,6 @@
 // 주소로 받은 접속 코드(?code=)를 저장하고 주소창에서 지우기 (src/App.tsx initialCode)
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
@@ -65,6 +65,33 @@ it("'작은 창으로 열기'가 여는 주소와 관객 QR 주소에 코드가 
   visit(opened)
   refresh()
   expect(used()).toBe('abc')
+})
+
+it('옛 코드가 든 주소를 열어도 저장해 둔 맞는 코드가 남는다. 코드 없는 주소로 다시 열면 그 코드로 붙는다', () => {
+  vi.useFakeTimers()
+  localStorage.setItem('helper.code', 'right')
+  visit('/?code=old')
+  render(<App />)
+  expect([used(), address()]).toEqual(['old', '/'])
+  FakeSocket.last.open() // 엔진은 먼저 받고 나서 틀린 코드면 닫는다
+  FakeSocket.last.drop(4401)
+  act(() => vi.advanceTimersByTime(5000))
+  expect(localStorage.getItem('helper.code')).toBe('right')
+  refresh()
+  expect(used()).toBe('right')
+})
+
+it('주소의 코드는 연결이 이어진 뒤에 저장한다. 그 전에 새로 고쳐도 이 창에서는 그 코드를 쓴다', () => {
+  vi.useFakeTimers()
+  localStorage.setItem('helper.code', 'before')
+  visit('/?code=new')
+  render(<App />)
+  FakeSocket.last.drop() // 엔진이 아직 안 켜짐
+  refresh()
+  expect([used(), localStorage.getItem('helper.code')]).toEqual(['new', 'before'])
+  FakeSocket.last.open()
+  act(() => vi.advanceTimersByTime(1000))
+  expect([localStorage.getItem('helper.code'), sessionStorage.getItem('helper.code')]).toEqual(['new', null])
 })
 
 it('저장이 막힌 브라우저에서는 새로 고칠 때 코드를 잃지 않게 주소에 둔다', () => {

@@ -27,21 +27,37 @@ interface Show {
 
 const CODE_KEY = 'helper.code'
 
+/** 연결이 이만큼 이어지면 코드가 맞은 것으로 본다. 엔진은 연결을 먼저 받고 틀린 코드면 바로 닫아서, 틀려도 잠깐은 열린다 */
+const CODE_OK_MS = 1000
+
 /** 접속 코드: 주소의 ?code= 가 먼저, 없으면 지난번에 쓴 코드.
- *  주소의 코드는 저장한 뒤 주소창에서 지운다. 화면 녹화 · 캡처에 남지 않게 (12/23).
- *  새로 고침 · 작은 창은 저장한 코드를 쓴다. 저장이 막힌 브라우저에서는 그때 코드를 잃으므로 주소에 그대로 둔다 */
+ *  주소의 코드는 바로 주소창에서 지운다. 화면 녹화 · 캡처에 남지 않게 (12/23). 연결되기 전에는 이 창에만 두고(새로 고침 · 작은 창),
+ *  연결된 뒤에 저장한다. 바로 저장하면 옛 코드가 든 주소를 눌렀을 때 저장해 둔 맞는 코드가 없어졌음 (QA 12/24).
+ *  저장이 막힌 브라우저에서는 새로 고칠 때 코드를 잃으므로 주소에 그대로 둔다 */
 function initialCode(): string {
   const url = new URL(window.location.href)
   const fromUrl = url.searchParams.get('code')
   try {
-    if (!fromUrl) return localStorage.getItem(CODE_KEY) ?? ''
-    localStorage.setItem(CODE_KEY, fromUrl)
+    if (!fromUrl) return sessionStorage.getItem(CODE_KEY) ?? localStorage.getItem(CODE_KEY) ?? ''
+    sessionStorage.setItem(CODE_KEY, fromUrl)
     url.searchParams.delete('code')
     window.history.replaceState(window.history.state, '', url)
   } catch {
     // 저장이 막혀 있음
   }
   return fromUrl ?? ''
+}
+
+/** 이 창에만 둔 주소의 코드를 치운다. 맞는 코드였으면 다음에도 쓰게 저장하고, 틀렸으면 버린다 (저장해 둔 코드는 그대로) */
+function settleCode(right: boolean) {
+  try {
+    const code = sessionStorage.getItem(CODE_KEY)
+    if (code === null) return
+    if (right) localStorage.setItem(CODE_KEY, code)
+    sessionStorage.removeItem(CODE_KEY)
+  } catch {
+    // 저장이 막혀 있음
+  }
 }
 
 export default function App() {
@@ -91,7 +107,15 @@ export default function App() {
     capture.current = null
   }
 
+  useEffect(() => {
+    if (state.connection === 'denied') settleCode(false)
+    if (state.connection !== 'open') return
+    const timer = setTimeout(() => settleCode(true), CODE_OK_MS)
+    return () => clearTimeout(timer)
+  }, [state.connection])
+
   const changeCode = (next: string) => {
+    settleCode(false)
     try {
       localStorage.setItem(CODE_KEY, next)
     } catch {
