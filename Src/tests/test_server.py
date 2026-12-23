@@ -589,6 +589,40 @@ def test_late_send_is_dropped(sample_cues, monkeypatch, clean_seats, tmp_path):
     assert [r["cue"] for r in rows if r["kind"] == "send"] == [line.id, later.id]      # 버린 것은 보낸 것으로 안 남음
 
 
+def test_resent_before_the_answer_goes_out_once(sample_cues, monkeypatch, clean_seats, tmp_path):
+    """전달이 3초쯤 멈췄다 풀리면 처음 보낸 것과 답을 못 봐서 다시 보낸 것이 같이 닿는다. 송출 신호는 한 번만 보내고 둘 다 나갔다고 답한다."""
+    line, later = [c for c in sample_cues if c.type == "dialogue"][:2]
+    monkeypatch.setenv("HELPER_LOG_DIR", str(tmp_path))
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text("두번", client_id="page-1"))
+        n = 0
+
+        def send(msg: dict, seen: int):
+            nonlocal n
+            n += 1
+            ws.send_json({**msg, "n": n, "seen": seen})
+            assert ack_of(ws, n) == {"sent": True}
+
+        cue, next_cue = ({"type": "cue.send", "cue_id": c.id} for c in (line, later))
+        note = {"type": "subtitle.send", "text": "잠깐만요", "source": "manual"}
+        before = srv.now_ms() - 3000
+        send(cue, before)
+        send(cue, before + 500)                                     # 답을 못 보고 다시 보냄
+        send(cue, before - int(srv.LATE_SEC * 1000))                # 늦게 닿았어도 이미 나간 것
+        send(cue, srv.now_ms() + 1)                                 # 답을 본 뒤 일부러 또 누름
+        send(note, before)
+        send(note, before)
+        send(cue, before)                                           # 사이에 다른 자막이 있었음
+        send({"type": "screen.clear"}, before)
+        send(cue, before)                                           # 사이에 화면을 비웠음
+        send(next_cue, before)
+        ws.send_json({"type": "session.end", "show_id": "두번"})
+    [path] = list(tmp_path.glob("*_두번.jsonl"))
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    assert [r["cue"] for r in rows if r["kind"] == "send"] == [line.id] * 4 + [later.id]
+    assert len([r for r in rows if r["kind"] == "signal" and r["signal"] == "index"]) == 5
+
+
 def test_sends_on_a_taken_over_connection_are_dropped(sample_cues, monkeypatch, clean_seats):
     """새 연결이 회차를 넘겨받은 뒤 예전 연결로 늦게 닿은 송출 · 회차 종료는 관객에게 안 나간다 (값이 안 붙은 예전 화면 것도)."""
     lines = [c for c in sample_cues if c.type == "dialogue"]

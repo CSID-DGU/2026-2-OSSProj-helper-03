@@ -260,6 +260,11 @@ def is_late(msg: dict) -> bool:
     return isinstance(seen, int) and now_ms() - seen > LATE_SEC * 1000
 
 
+def send_key(msg: dict) -> tuple:
+    """무엇을 내보내는 메시지인지. 같은 것을 다시 보냈는지 견줄 때 쓴다."""
+    return msg.get("type"), msg.get("cue_id"), msg.get("text")
+
+
 def client_id_of(msg: dict) -> str | None:
     """session.start 의 client_id. 없거나 글자가 아니거나 너무 길면 None (넘겨받기 · 마감 기억을 하지 않고 예전처럼 동작)."""
     cid = msg.get("client_id")
@@ -337,11 +342,23 @@ async def ws_endpoint(ws: WebSocket):
             pipe.record("signal", signal=signal.kind, **signal.data())
         return True
 
+    last_out: tuple[tuple, int] | None = None   # 마지막으로 내보낸 것과 그때 (now_ms)
+
     def answer(msg: dict, why: str | None = None):
         """번호(n)가 붙은 송출에 답한다: 관객에게 내보냈는지, 아니면 왜 안 나갔는지. 번호가 없으면(예전 화면) 답하지 않는다."""
+        nonlocal last_out
+        if why is None:
+            last_out = send_key(msg), now_ms()
         n = msg.get("n")
         if isinstance(n, int):
             emit({"type": "send.ack", "n": n, "sent": why is None, **({"why": why} if why else {})})
+
+    def already_out(msg: dict) -> bool:
+        """이미 내보낸 것을, 나간 줄 모르는 화면이 다시 보낸 것인지. 화면이 마지막으로 받은 신호(seen)가 내보낸 때보다 앞이면 그 답을
+        아직 못 본 것이다. 전달이 3초쯤 멈췄다 풀리면 처음 것과 다시 보낸 것이 같이 닿아 송출 신호가 두 번 갔음 (QA 12/24).
+        답을 본 뒤에 같은 줄을 또 누른 것은 일부러 누른 것이라 내보낸다"""
+        seen = msg.get("seen")
+        return last_out is not None and last_out[0] == send_key(msg) and isinstance(seen, int) and seen <= last_out[1]
 
     def stop_pipe():
         nonlocal pipe, limit_task, client_id
@@ -479,6 +496,9 @@ async def ws_endpoint(ws: WebSocket):
                 audience.publish(audience_message("end", show_id))
                 answer(msg)
                 log.info("회차 종료: %s", msg.get("show_id"))
+            elif kind in SENDS and may_air() and already_out(msg):   # 늦게 닿았어도 이미 나간 것이므로 먼저 본다
+                log.info("이미 내보낸 것을 다시 보냄. 답만 함: %s", kind)
+                answer(msg)
             elif kind in SENDS and (not may_air() or is_late(msg)):
                 why = "late" if may_air() else "no-session"
                 log.warning("내보내지 않음 (%s): %s", "늦게 닿음" if why == "late" else "이 화면이 연 회차가 없음", kind)

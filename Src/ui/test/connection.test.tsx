@@ -407,10 +407,11 @@ describe('송출이 실제로 나갔는지', () => {
     expect(cues()).toEqual([2, 2, 3, 4])
   })
 
-  it('자동: 새로 붙었으면 그 줄이 다시 들려야 보낸다 (엔진이 되돌려준 끊기기 전 위치만으로는 보내지 않음)', () => {
+  it.each([0, 2100])('자동: 새로 붙은 뒤에는 무엇이 들려도 못 나간 줄을 저절로 보내지 않고, 누르면 보낸다 (보내고 %i ms 뒤에 끊김)', (ms) => {
     ping(5000)
     press('자동')
     engine().emit(position(2))
+    wait(ms)
     reconnect()
     ping(20)
     engine().emit(position(2, { confidence: 1 }), alive)
@@ -418,7 +419,11 @@ describe('송출이 실제로 나갔는지', () => {
     engine().emit(alive)
     expect(cues()).toEqual([])
     expect(has('안 나갔을 수 있어요 · 다시 보내기')).toBe(true)
-    engine().emit(position(2, { transcript: '바람이 많이 부네' }))
+    engine().emit(position(2, { confidence: 1, transcript: '어머 고양이가 지나가네' }))
+    wait(1000)
+    engine().emit(alive)
+    expect(cues()).toEqual([])
+    press('안 나갔을 수 있어요 · 다시 보내기')
     expect(cues()).toEqual([2])
   })
 

@@ -100,7 +100,7 @@ export function AssistScreen(props: Props) {
   /** 마지막으로 누른 송출 (n = null 이면 연결이 끊겨 보내지 못함). 안 나갔으면 위에 알린다. 끊긴 동안 누른 것은 나중에 몰아서 보내지 않는다 */
   const [tried, setTried] = useState<{ n: number | null; what: string; again: Cue | 'clear' | 'subtitle' } | null>(null)
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
-  const { position, passedIds, deviationAt, deviationLog, recognitionLog, input, connection, lastMessageAt, error, sends, airing, heardHere } = engine
+  const { position, passedIds, deviationAt, deviationLog, recognitionLog, input, connection, lastMessageAt, error, sends, airing } = engine
   /** 큐마다 가장 최근 송출이 나갔는지 */
   const delivery = useMemo(() => new Map(cueSends.flatMap((s) => s.ids.map((id) => [id, deliveryOf({ sends }, s.n)] as const))), [cueSends, sends])
   /** 마지막으로 송출한 대본 큐 (안 나갔거나 나갔는지 모르는 것은 빼서, ↓ 가 그 줄부터 다시 보내게) */
@@ -222,8 +222,8 @@ export function AssistScreen(props: Props) {
   // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 추적이 앞으로 가면 자동은 추정 위치를 따라간다
   // (복귀하면 엔진 위치도 복귀 큐로 오므로 복귀 큐는 그대로 보내진다)
   const uncertain = position !== null && position.confidence < threshold
-  // 전달이 멈춰 못 나간 줄은 연결이 살아난 뒤에도 배우가 그 줄이면 다시 보낸다 (안 그러면 다음 줄까지 관객이 앞줄을 봄, QA 12/24).
-  // 새로 붙었으면 그 줄이 다시 들려야 보낸다: 그사이 배우가 앞으로 갔으면 지난 자막이 뜬다. 그 전에는 오퍼레이터가 누르거나 다음 줄로 가면 이어진다
+  // 전달이 멈춰 못 나간 줄은 같은 연결이 풀린 뒤에도 배우가 그 줄이면 다시 보낸다 (안 그러면 다음 줄까지 관객이 앞줄을 봄, QA 12/24).
+  // 새로 붙었으면 다시 보내지 않는다: 그사이 배우가 앞으로 갔으면 지난 자막이 뜬다. 오퍼레이터가 누르거나 다음 줄로 가면 이어진다
   const auto = useMemo((): { cue?: Cue; hold: string | null; jump?: Cue; unsure?: boolean } => {
     if (mode !== 'auto') return { hold: null }
     if (isOffline(hold)) return { hold: '엔진 연결 확인' }
@@ -233,12 +233,12 @@ export function AssistScreen(props: Props) {
     if (target === null || at === undefined || at <= lastIndex || isOut(delivery.get(target))) return { hold: null }
     const last = delivery.get(target)
     const tries = cueSends.filter((s) => s.ids.includes(target)).length
-    if (last && heardHere && !uncertain && tries < AUTO_SEND_TRIES && canRetry(last, lastMessageAt)) return { cue: cueById.get(target), hold: null }
+    if (last && !uncertain && tries < AUTO_SEND_TRIES && canRetry(last, lastMessageAt)) return { cue: cueById.get(target), hold: null }
     if (last) return { hold: '안 나갔을 수 있음', jump: cueById.get(target), unsure: true }
     if (uncertain) return { hold: '위치 불확실' }
     if (at - lastIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
     return { cue: cueById.get(target), hold: null }
-  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, delivery, uncertain, cueById, cueSends, heardHere, lastMessageAt])
+  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, delivery, uncertain, cueById, cueSends, lastMessageAt])
   const latestSend = useRef(sendCue)
   useEffect(() => {
     latestSend.current = sendCue

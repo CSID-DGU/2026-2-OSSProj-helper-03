@@ -123,8 +123,6 @@ export interface EngineState {
   position: PositionUpdate | null
   /** 마지막으로 확실했던(신뢰도가 '불확실' 기준 이상인) 줄. 불확실한 줄은 엔진이 애드리브를 다음 줄로 잘못 알아들은 것일 수 있다 */
   sureCueId?: number | null
-  /** 지금 줄을 이 연결에서 들었는지. 새로 붙은 직후의 지금 줄은 끊기기 전 위치를 엔진이 그대로 되돌려준 것이라, 배우가 아직 그 줄인지 모른다 */
-  heardHere?: boolean
   /** 지나간 줄: 지금 위치로 오면서 화면에 안 뜨고 지나간 줄. 위치가 다시 바뀌면 그 이동의 것으로 바뀐다 */
   passedIds: number[]
   /** 가장 최근 이탈 알림. 복귀하면 return_cue_id가 채워진 상태로 남는다. */
@@ -157,7 +155,6 @@ const initialState: EngineState = {
   opens: 0,
   position: null,
   sureCueId: null,
-  heardHere: false,
   passedIds: [],
   deviation: null,
   deviationAt: null,
@@ -190,7 +187,6 @@ function reducer(state: EngineState, action: Action): EngineState {
         connection: action.connection,
         opens: state.opens + (action.connection === 'open' ? 1 : 0),
         rejoin: null,
-        heardHere: false,
         // 답을 받기 전에 끊긴 송출은 나갔는지 알 수 없다. 다시 붙어도 답은 오지 않는다
         sends: action.connection === 'open' ? state.sends : unanswered(state.sends),
       }
@@ -240,8 +236,7 @@ function reducer(state: EngineState, action: Action): EngineState {
           const moved = msg.cue_id !== state.position?.cue_id
           const passedIds = moved ? (msg.passed_ids ?? []) : state.passedIds
           const sureCueId = msg.confidence >= DEFAULT_ALERT_THRESHOLD ? msg.cue_id : state.sureCueId
-          const heardHere = moved || !!msg.transcript || state.heardHere
-          return { ...next, position: msg, sureCueId, heardHere, passedIds, recognitionLog: logRecognition(state.recognitionLog, msg, at) }
+          return { ...next, position: msg, sureCueId, passedIds, recognitionLog: logRecognition(state.recognitionLog, msg, at) }
         }
         case 'deviation.alert':
           return { ...next, deviation: msg, deviationAt: at, deviationLog: logDeviation(state.deviationLog, msg, at) }
@@ -256,9 +251,10 @@ function reducer(state: EngineState, action: Action): EngineState {
   }
 }
 
+/** 끊기면 답을 못 받은 송출은 나갔는지 모르게 된다. 못 나간 것의 시각(at)도 지운다: 새로 붙은 뒤에는 저절로 다시 보내지 않게 (delivery.ts canRetry) */
 function unanswered(sends: EngineState['sends']): EngineState['sends'] {
-  if (!sends || !Object.values(sends).some((d) => d.status === 'sending')) return sends
-  return Object.fromEntries(Object.entries(sends).map(([n, d]) => [n, d.status === 'sending' ? { status: 'unsure' as const } : d]))
+  if (!sends || !Object.values(sends).some((d) => d.status === 'sending' || d.at !== undefined)) return sends
+  return Object.fromEntries(Object.entries(sends).map(([n, d]) => [n, d.status === 'sending' ? { status: 'unsure' as const } : { ...d, at: undefined }]))
 }
 
 /** 인식 글자가 있는 위치 갱신만 남긴다. 직전과 같은 큐·같은 글자면 건너뛴다. */
