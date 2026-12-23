@@ -32,7 +32,7 @@ def start(ws) -> dict:
     ("http://127.0.0.1:5173", "localhost:8000", True),
     ("http://[::1]:5173", "[::1]:8000", True),
     ("http://192.168.0.7:5173", "192.168.0.7:8000", True),            # 같은 와이파이의 다른 기기가 노트북 주소로 엶
-    ("http://jiho-laptop:5173", "JIHO-LAPTOP:8000", True),
+    ("http://my-laptop:5173", "MY-LAPTOP:8000", True),
     ("http://laptop.local:5173", "laptop.local:8000", True),
     (EVIL, "localhost:8000", False),
     (EVIL, "192.168.0.7:8000", False),

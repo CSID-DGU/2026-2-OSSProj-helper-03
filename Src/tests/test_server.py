@@ -605,7 +605,7 @@ def other_show(resume: bool = True) -> dict:
 
 def test_new_show_after_a_stopped_one_does_not_air_the_old_script(sample_cues, stops_soon):
     """멈춘 공연을 끝내고 다른 대본으로 시작한 순간 전달이 멈춤: 종료와 시작은 안 닿고, 다시 붙은 화면은 새 공연의 이어 열기를 보낸다.
-    엔진이 앞 공연을 쥐고 있어서 앞 대본의 줄이 나가고 답은 '나감'이었음 (12/24 재점검 낮음 14)."""
+    엔진이 앞 공연을 쥐고 있어서 앞 대본의 줄이 나가고 답은 '나감'이었음 (12/24)."""
     with TestClient(srv.app) as client:
         with client.websocket_connect("/ws") as ws:
             ws.send_json(start_text("가", client_id="page-1"))
