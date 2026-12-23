@@ -228,10 +228,13 @@ def start_text(show_id: str = "t", **kw) -> dict:
 
 
 def wait_for(ws, *kinds: str, limit: int = 50) -> dict:
-    """이 종류의 메시지가 올 때까지 받는다 (회차가 돌면 input.status 가 1초마다 와서 오래 막히지 않는다)."""
+    """이 종류의 메시지가 올 때까지 받는다 (회차가 돌면 input.status 가 1초마다 와서 오래 막히지 않는다).
+    회차의 첫 input.status 는 엔진이 회차를 등록하기 전에 올 수 있어, 여는 중인 회차가 없을 때까지 더 기다린다."""
     for _ in range(limit):
         msg = ws.receive_json()
         if msg["type"] in kinds:
+            while ws.portal.call(lambda: srv._starting):   # 엔진의 이벤트 루프에서 물어봐야 등록까지 끝난 것이 확실함
+                time.sleep(0.002)
             return msg
     raise AssertionError(f"{kinds} 가 오지 않음")
 
@@ -365,7 +368,7 @@ def test_fresh_start_and_session_end_reset_the_deadline(monkeypatch, clean_seats
     with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
         ws.send_json(start_text(client_id="page-1"))
         ws.send_json({"type": "screen.clear", "n": 1})
-        ack_of(ws, 1)                                              # 회차의 첫 상태(input.status)는 엔진이 마감을 적기 전에 올 수 있어, 답을 기다림
+        ack_of(ws, 1)                                              # 새로 연 회차의 상태인지 앞 회차가 남긴 것인지 알 수 없어, 답을 기다림
         first = srv._deadlines["page-1"]
         time.sleep(0.05)
         ws.send_json(start_text(client_id="page-1"))
@@ -394,6 +397,7 @@ def test_resume_after_the_deadline_is_refused(monkeypatch, clean_seats):
             b.send_json(start_text(client_id="page-2", resume=True))   # 기록이 없는 화면의 이어 열기는 새 마감으로 열림
             assert wait_for(b, "input.status", "engine.error")["type"] == "input.status"
             assert wait_for(b, "engine.error")["during"] == "limit"    # 0.4초 뒤 제한으로 멈춤
+            time.sleep(0.05)                                           # 타이머는 마감보다 몇 ms 먼저 울릴 수 있음
             b.send_json(start_text(client_id="page-2", resume=True))   # 제한으로 멈춘 회차도 이어 열 수 없음
             assert wait_for(b, "engine.error", "input.status")["during"] == "limit"
             b.send_json(start_text(client_id="page-1"))                # 새 시작은 열림
