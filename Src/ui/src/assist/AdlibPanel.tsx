@@ -14,7 +14,7 @@ import { DELIVERY_TAG, isOut, type Delivery } from '../delivery'
 import type { SubtitleSource } from '../protocol'
 import { ADLIB_LINGER_MS } from '../settings'
 import { mergeTranscripts } from '../transcripts'
-import type { DeviationLogEntry, RecognitionEntry } from '../useEngine'
+import { heardFrom, type DeviationLogEntry, type RecognitionEntry } from '../useEngine'
 
 /** 직접 열었을 때 몇 초 전 인식부터 채울지 */
 const MANUAL_LOOKBACK_MS = 10_000
@@ -85,10 +85,10 @@ export function AdlibPanel({ deviationSince, deviationLog, recognitionLog, sent,
   // 모으는 구간: 이탈 중이면 이탈 시작부터, 직접 열었으면 연 시각 조금 전부터, 복귀한 뒤면 이탈 시작 ~ 복귀
   let from = Infinity
   let to = Infinity
-  if (deviationSince !== null) from = deviationSince
+  if (deviationSince !== null) from = heardFrom(deviationLog, deviationSince)
   else if (openedAt !== null) from = openedAt - MANUAL_LOOKBACK_MS
   else if (lastSince !== null) {
-    from = lastSince
+    from = heardFrom(deviationLog, lastSince)
     if (endedAt !== null) to = endedAt - RETURN_MSG_MARGIN_MS
   }
   from = Math.max(from, consumedAt, consumedFloor)

@@ -36,6 +36,8 @@ interface Props {
   deviation: DeviationAlert | null
   /** deviation을 받은 시각 */
   deviationAt: number | null
+  /** 화면 시계로 본 이탈 시작 시각 */
+  startedAt: number
   hold: HoldReason
   cueById: Map<number, Cue>
   now: number
@@ -47,7 +49,7 @@ interface Props {
 
 const seconds = (ms: number) => `${Math.max(0, Math.floor(ms / 1000))}초`
 
-export function DeviationCard({ deviation, deviationAt, hold, cueById, now, nextCue, onDismiss }: Props) {
+export function DeviationCard({ deviation, deviationAt, startedAt, hold, cueById, now, nextCue, onDismiss }: Props) {
   // 연결이 끊겼거나 응답이 없으면 지난 알림보다 그 사실을 먼저 알린다
   if (hold && isOffline(hold)) return <HoldCard reason={hold} />
 
@@ -56,7 +58,7 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now, next
   if (deviation && deviation.return_cue_id === null && deviation.soft) {
     return (
       <section className="card card-check" aria-live="polite">
-        <p className="card-meta">확인 필요 · 경과 {seconds(now - deviation.since)}</p>
+        <p className="card-meta">확인 필요 · 경과 {seconds(now - startedAt)}</p>
         <h2 className="card-title">대본에 없는 말 같음</h2>
         <p className="card-body">대본과 다른 말이 들리거나, 대사가 길게 이어지거나, 노래 중에 가사와 다른 말이 들립니다. 애드리브인지 확인하세요. 이어지면 이탈 알림으로 바뀝니다.</p>
         <NextLine cue={nextCue} />
@@ -69,7 +71,7 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now, next
     return (
       <section className="card card-during" aria-live="assertive">
         <p className="card-meta">
-          대본 이탈 알림 · {DEVIATION_LABEL[deviation.deviation_type]} · 경과 {seconds(now - deviation.since)}
+          대본 이탈 알림 · {DEVIATION_LABEL[deviation.deviation_type]} · 경과 {seconds(now - startedAt)}
         </p>
         <h2 className="card-title">{HEADLINE[deviation.deviation_type].during}</h2>
         <NextLine cue={nextCue} />
@@ -85,7 +87,7 @@ export function DeviationCard({ deviation, deviationAt, hold, cueById, now, next
       <section className="card card-returned" aria-live="assertive">
         <p className="card-meta">
           {deviation.soft ? '확인 필요 알림' : '대본 이탈 알림'} · {DEVIATION_LABEL[deviation.deviation_type]} · 이탈{' '}
-          {seconds(returnedAt - deviation.since)}
+          {seconds(returnedAt - startedAt)}
         </p>
         <h2 className="card-title">{HEADLINE[deviation.deviation_type].returned}</h2>
         <p className="card-cue">#{deviation.return_cue_id}</p>

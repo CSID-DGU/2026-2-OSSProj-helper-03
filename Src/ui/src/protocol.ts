@@ -201,8 +201,10 @@ export interface PositionUpdate {
 export interface DeviationAlert {
   type: 'deviation.alert'
   deviation_type: DeviationType
-  /** 이탈 시작 시각 (epoch ms) */
+  /** 이탈 시작 시각 (epoch ms, 엔진 시계). 화면 컴퓨터의 시계와 다를 수 있어 어느 이탈인지 가리는 데만 쓴다 */
   since: number
+  /** (추가) 이탈이 시작되고 이 알림을 보낼 때까지 지난 시간 (ms, 엔진 시계끼리 뺀 값). 없으면 since 를 시작 시각으로 본다 */
+  elapsed_ms?: number
   /** 복귀한 큐. 아직 이탈 중이면 null */
   return_cue_id: number | null
   /** (추가) 약한 알림: 지금 대사를 말할 시간보다 한참 오래 말이 이어져서 애드리브로 의심만 함. 화면은 '확인 필요'로 보여 줌 */

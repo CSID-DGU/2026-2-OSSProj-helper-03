@@ -12,7 +12,7 @@ import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
 import { AUTO_SEND_MAX_STEP, NEXT_LINES_SHOWN, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import { shortcutEvent } from '../shortcuts'
-import type { EngineState } from '../useEngine'
+import { startedAt as deviationStart, type EngineState } from '../useEngine'
 import { useBrightness } from '../useBrightness'
 import { useNow } from '../useNow'
 import { shortFollowers } from '../shortLines'
@@ -122,6 +122,7 @@ export function AssistScreen(props: Props) {
   const hold: HoldReason =
     connection === 'rejoining' || connection === 'taken' ? connection : connection !== 'open' ? 'disconnected' : stale ? 'stale' : noInput ? 'no-input' : song ? 'song' : null
 
+  const deviationEntry = deviation && deviationLog.find((e) => e.since === deviation.since)
   const deviating = deviation !== null && deviation.return_cue_id === null
 
   // 보낸 기록은 App 이 모음
@@ -402,6 +403,7 @@ export function AssistScreen(props: Props) {
           <DeviationCard
             deviation={deviation}
             deviationAt={deviationAt}
+            startedAt={deviationEntry ? deviationStart(deviationEntry) : (deviation?.since ?? 0)}
             hold={hold}
             cueById={cueById}
             now={now}

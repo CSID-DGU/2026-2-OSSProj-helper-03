@@ -16,7 +16,7 @@ import { adlibSubtitle, cleanAdlib, NAME_SLOT } from '../adlibText'
 import type { Cue } from '../cues'
 import type { DeviationAlert, SubtitleSource } from '../protocol'
 import { ADLIB_LINGER_MS } from '../settings'
-import type { DeviationLogEntry, RecognitionEntry } from '../useEngine'
+import { heardFrom, type DeviationLogEntry, type RecognitionEntry } from '../useEngine'
 import { adlibPieces, type AdlibPiece } from './adlibPieces'
 import { AdlibLines } from './AdlibLines'
 
@@ -98,7 +98,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   let from = Infinity
   let to = Infinity
   if (!manual && lastSince !== null) {
-    from = lastSince
+    from = heardFrom(deviationLog, lastSince)
     if (endedAt !== null) to = endedAt - RETURN_MSG_MARGIN_MS
   }
   from = Math.max(from, consumedAt, consumedFloor)

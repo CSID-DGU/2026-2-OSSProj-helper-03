@@ -76,6 +76,8 @@ export function notOurs({ error, resuming }: EngineState): boolean {
 /** 이번 회차의 이탈 한 건. since(이탈 시작 시각)로 시작 알림과 복귀 알림을 묶는다. */
 export interface DeviationLogEntry {
   since: number
+  /** 화면 시계로 본 시작 시각 (처음 알림을 받은 시각 - elapsed_ms). elapsed_ms 를 안 보내는 엔진이면 없음 */
+  startedAt?: number
   deviationType: DeviationType
   /** 아직 이탈 중이거나, 위치를 모르는 채 닫았으면 (resumed) null */
   returnCueId: number | null
@@ -83,6 +85,20 @@ export interface DeviationLogEntry {
   returnedAt: number | null
   /** 약한 알림 ('확인 필요') */
   soft: boolean
+}
+
+/** 시작한 것으로 본 시각보다 이만큼 앞에 받은 인식까지 모은다. 이탈 첫 말의 인식과 그 뒤의 알림이 닿는 데 걸린 시간이 조금씩 달라서,
+ *  딱 맞추면 첫 말이 빠질 수 있다. 앞 결과는 보통 1초쯤 앞이라 앞 대사는 안 들어온다 */
+const START_MARGIN_MS = 300
+
+/** 화면 시계로 본 이탈 시작 시각 */
+export const startedAt = (e: DeviationLogEntry): number => e.startedAt ?? e.since
+
+/** 이 이탈의 말로 모으기 시작할 시각. since 는 엔진 시계라 화면이 받은 시각과 견주면, 두 컴퓨터의 시계가 0.2초만 달라도
+ *  애드리브 첫 말이 빠지거나 앞 대사가 섞였다 (12/23) */
+export const heardFrom = (log: DeviationLogEntry[], since: number): number => {
+  const e = log.find((x) => x.since === since)
+  return e?.startedAt === undefined ? since : e.startedAt - START_MARGIN_MS
 }
 
 /** 인식 결과 한 번: 엔진이 고른 큐와 실제로 들린 글자. '추정 위치 / 실제 대사' 기록에 쓴다. */
@@ -253,14 +269,17 @@ function logRecognition(log: RecognitionEntry[], msg: PositionUpdate, at: number
 
 /** 시작 알림이면 새 기록을 더하고, 복귀 알림이면 같은 since의 기록을 채운다 */
 function logDeviation(log: DeviationLogEntry[], msg: DeviationAlert, at: number): DeviationLogEntry[] {
+  const i = log.findIndex((e) => e.since === msg.since)
+  // 같은 이탈의 다음 알림이 와도 시작 시각은 처음 정한 그대로 (고르던 애드리브 후보가 바뀌지 않게)
+  const started = log[i]?.startedAt ?? (msg.elapsed_ms === undefined ? undefined : at - msg.elapsed_ms)
   const entry: DeviationLogEntry = {
     since: msg.since,
+    ...(started !== undefined && { startedAt: started }),
     deviationType: msg.deviation_type,
     returnCueId: msg.return_cue_id,
     returnedAt: msg.return_cue_id === null ? null : at,
     soft: msg.soft ?? false,
   }
-  const i = log.findIndex((e) => e.since === msg.since)
   if (i === -1) return [...log, entry]
   // 이미 복귀한 기록을 늦게 온 시작 알림이 덮어쓰지 않게 한다 (아직 이탈 중이면 약한 알림 → 이탈 알림으로 바꿈)
   if (msg.return_cue_id === null && log[i].returnedAt !== null) return log
