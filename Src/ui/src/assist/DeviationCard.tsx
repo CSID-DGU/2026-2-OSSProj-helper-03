@@ -12,7 +12,7 @@ const HEADLINE: Record<DeviationType, { during: string; returned: string }> = {
 }
 
 /** 이탈 알림이 없을 때 카드에 보여 줄 상태. 위에서부터 우선순위가 높다. */
-export type HoldReason = 'disconnected' | 'rejoining' | 'taken' | 'stale' | 'no-input' | 'song' | null
+export type HoldReason = 'disconnected' | 'rejoining' | 'taken' | 'stopped' | 'stale' | 'no-input' | 'song' | null
 
 const HOLD_TEXT: Record<Exclude<HoldReason, null>, { title: string; body: string }> = {
   disconnected: {
@@ -28,6 +28,7 @@ const HOLD_TEXT: Record<Exclude<HoldReason, null>, { title: string; body: string
     body: '이 창은 더 따라가지 않고, 여기서 누른 송출도 나가지 않습니다. 이어 받은 창에서 계속하세요.',
   },
   stale: { title: '엔진 응답 없음', body: '위치 정보가 들어오지 않습니다. 기존 방식대로 송출하세요.' },
+  stopped: { title: '음성인식 멈춤', body: '위 안내를 확인하세요. 이 회차에서는 알림과 위치 추적이 더 나오지 않습니다.' },
   'no-input': { title: '음향 입력 없음', body: '소리가 들어오지 않아 알림을 멈췄습니다.' },
   song: { title: '노래 구간', body: '가사를 따라가지만, 노래 중에는 이탈 알림을 띄우지 않습니다.' },
 }
@@ -51,7 +52,7 @@ const seconds = (ms: number) => `${Math.max(0, Math.floor(ms / 1000))}초`
 
 export function DeviationCard({ deviation, deviationAt, startedAt, hold, cueById, now, nextCue, onDismiss }: Props) {
   // 연결이 끊겼거나 응답이 없으면 지난 알림보다 그 사실을 먼저 알린다
-  if (hold && isOffline(hold)) return <HoldCard reason={hold} />
+  if (hold && (isOffline(hold) || hold === 'stopped')) return <HoldCard reason={hold} />
 
   // 약한 알림: 대본과 다른 말이 잠깐 들림 · 지금 대사를 말할 시간보다 한참 오래 말이 이어짐 · 노래 중 다른 말. 애드리브로 의심만 함.
   // 빨간 알림 대신 '확인 필요'. 이어지면 엔진이 같은 since 로 이탈 알림을 보내 빨간 카드로 바뀜

@@ -18,7 +18,7 @@ import type { DeviationType, SubtitleSource } from '../protocol'
 import { RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import { TestInput } from '../assist/TestInput'
 import { formatElapsed } from '../time'
-import type { EngineState } from '../useEngine'
+import { isStopped, type EngineState } from '../useEngine'
 import { useNow } from '../useNow'
 import { AdlibCard } from './AdlibCard'
 import { AdlibLines } from './AdlibLines'
@@ -142,8 +142,9 @@ export function PopupScreen(props: Props) {
   // 지금 대사 아래에 그 대사 뒤에 보낸 애드리브를 파란색으로 함께 보여 준다 (원래 대본에 함께 띄우기)
   const adlibsHere = current ? sent.filter((s) => s.anchorId === current.id && isOut(deliveryOf(engine, s.n))).slice(-2) : []
 
-  // 회차를 못 열었거나 시간 제한으로 멈췄으면 엔진이 조용한 것이 당연하다
-  const stopped = error !== null && error.during !== 'recognize'
+  const stopped = isStopped(engine)
+  /** 지금 듣고 있는지. 멈춘 뒤에도 초록 점이 켜져 있어 듣는 것처럼 보였음 (12/24) */
+  const hearing = listening && !stopped
   const stale = connection === 'open' && !stopped && lastMessageAt !== null && now - lastMessageAt > STALE_MS
   const shownError = error && error.at !== dismissedErrorAt ? error : null
 
@@ -154,13 +155,14 @@ export function PopupScreen(props: Props) {
         <span className="pp-muted">{formatElapsed(now - startedAt)}</span>
       </div>
       <button
-        className={`pp-listen ${listening ? 'on' : 'off'}`}
+        className={`pp-listen ${hearing ? 'on' : 'off'}`}
         onClick={() => onListen(!listening)}
-        aria-pressed={!listening}
-        title={listening ? '음성인식을 멈춥니다 (요금이 나가지 않음)' : '음성인식을 다시 켭니다'}
+        disabled={stopped}
+        aria-pressed={!hearing}
+        title={stopped ? '이 회차에서는 다시 켤 수 없습니다. 아래 안내를 보세요' : listening ? '음성인식을 멈춥니다 (요금이 나가지 않음)' : '음성인식을 다시 켭니다'}
       >
         <span className="pp-dot" aria-hidden />
-        {listening ? '음성인식 멈추기' : '음성인식 다시 켜기'}
+        {stopped ? '음성인식 멈춤' : listening ? '음성인식 멈추기' : '음성인식 다시 켜기'}
       </button>
     </header>
   )

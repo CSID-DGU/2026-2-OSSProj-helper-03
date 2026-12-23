@@ -68,6 +68,11 @@ function isBusy(msg: EngineError): boolean {
   return msg.during === 'session.start' && (msg.busy === true || msg.message.includes('다른 사람이 쓰고 있습니다'))
 }
 
+/** 음성인식이 멈춰 있고 이 회차에서는 다시 켜지지 않음: 회차를 못 열었거나 시간 제한으로 멈춤. 엔진이 조용한 것이 당연하다 */
+export function isStopped({ error }: Pick<EngineState, 'error'>): boolean {
+  return error !== null && error.during !== 'recognize'
+}
+
 /** 엔진에 이 회차가 열려 있지 않음: 처음 시작이 거절됐거나, 이어 열기가 끝내 거절돼 다른 사람이 쓰고 있음. 이때 session.end 를
  *  보내면 예전 엔진은 지금 쓰고 있는 사람의 관객 화면을 '끝'으로 바꾼다 (12/23) */
 export function notOurs({ error, resuming }: EngineState): boolean {

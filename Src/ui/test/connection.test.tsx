@@ -531,6 +531,31 @@ describe('시간 제한으로 멈춘 뒤 끊겼다 다시 붙음', () => {
     expect(cues()).toEqual([4])
   })
 
+  it('두 화면 모두 음성인식이 멈췄다고 보여 준다. 누를 수 없고, 시간이 지나도 엔진 응답 없음으로 바뀌지 않는다', () => {
+    const button = () => screen.getByRole<HTMLButtonElement>('button', { name: /^음성인식/ })
+    expect([button().textContent, button().disabled, button().className]).toEqual(['음성인식 멈춤', true, 'pp-listen off'])
+    press('자동')
+    press('지금 줄부터 이어가기') // 멈춘 뒤에도 아직 안 보낸 지금 줄은 보낼 수 있다
+    engine().emit({ type: 'send.ack', n: engine().sentOf('cue.send')[0].n!, sent: true })
+    expect(document.querySelector('.pp-mode-note')?.textContent).toBe('멈춤 · 음성인식 멈춤')
+    press('팀 화면')
+    for (let k = 0; k < 10; k++) {
+      wait(1000)
+      engine().emit({ type: 'link.ping', t: k * 1000 })
+    }
+    expect(document.querySelector('.card-title')?.textContent).toBe('음성인식 멈춤')
+    expect(document.querySelector('.status .badge')?.textContent).toBe('음성인식 멈춤')
+    expect(button().disabled).toBe(true)
+  })
+
+  it('음성인식 오류(recognize)는 다시 들을 수 있어 그대로 둔다', () => {
+    press('처음으로')
+    press('시작')
+    engine().emit({ type: 'engine.error', message: '요청이 3번 연달아 실패했습니다', during: 'recognize' })
+    expect(has('음성인식 멈추기')).toBe(true)
+    expect(document.querySelector('.pp-listen.on')).not.toBeNull()
+  })
+
   it('끊긴 동안의 안내에 이어서 따라간다는 말을 넣지 않는다', () => {
     engine().drop()
     expect(banner()).toBe('엔진과 연결이 끊겼어요. 자막 송출도 멈췄어요. 와이파이를 확인해 주세요')
