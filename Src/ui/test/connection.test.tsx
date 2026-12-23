@@ -630,6 +630,17 @@ describe('시간 제한으로 멈춘 뒤 끊겼다 다시 붙음', () => {
     expect(cues()).toEqual([4, 6])
   })
 
+  it('그사이 다른 사람이 회차를 열어 못 보내게 되면 안내를 바꾼다', () => {
+    /** 두 화면(둘 다 켜져 있음)에 그 말이 몇 번 보이는지 */
+    const shown = (text: string) => document.body.textContent!.split(text).length - 1
+    press('팀 화면')
+    engine().emit({ type: 'link.ping', t: 1000 }) // 송출에 답하는 엔진
+    expect([shown('음성인식을 멈췄습니다'), shown('자막을 보낼 수 없습니다')]).toEqual([2, 0])
+    key('Space')
+    engine().emit({ type: 'send.ack', n: engine().sentOf('cue.send')[0].n!, sent: false, why: 'no-session' })
+    expect([shown('음성인식을 멈췄습니다'), shown('자막을 보낼 수 없습니다')]).toEqual([0, 2])
+  })
+
   it('음성인식 오류(recognize)는 다시 들을 수 있어 그대로 둔다', () => {
     press('처음으로')
     press('시작')

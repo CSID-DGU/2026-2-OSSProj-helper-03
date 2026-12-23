@@ -68,6 +68,9 @@ function isBusy(msg: EngineError): boolean {
   return msg.during === 'session.start' && (msg.busy === true || msg.message.includes('다른 사람이 쓰고 있습니다'))
 }
 
+const LOST_MESSAGE =
+  '이제 이 화면에서는 자막을 보낼 수 없습니다. 그사이 다른 사람이 회차를 열었거나 엔진이 다시 켜졌습니다. 이어 하려면 시작 화면에서 새로 시작하세요'
+
 /** 음성인식이 멈춰 있고 이 회차에서는 다시 켜지지 않음: 회차를 못 열었거나 시간 제한으로 멈춤. 엔진이 조용한 것이 당연하다 */
 export function isStopped({ error }: Pick<EngineState, 'error'>): boolean {
   return error !== null && error.during !== 'recognize'
@@ -204,7 +207,11 @@ function reducer(state: EngineState, action: Action): EngineState {
       // 지난 회차의 것이거나, 2초가 지난 것으로 바꾸려는데 이미 답이 왔음
       if (!now || (action.delivery.status === 'unsure' && now.status !== 'sending')) return state
       const airing = action.delivery.status === 'sent' ? action.n : state.airing
-      return { ...state, sends: { ...state.sends, [action.n]: action.delivery }, airing }
+      const sends = { ...state.sends, [action.n]: action.delivery }
+      // 멈춘 뒤 손으로 보내던 화면이 더는 관객 화면의 주인이 아님. '계속 손으로 보낼 수 있습니다' 안내를 그대로 두지 않는다
+      const lost = action.delivery.why === 'no-session' && isStopped(state) && !notOurs(state)
+      const error = lost && state.error ? { ...state.error, message: LOST_MESSAGE, at: action.delivery.at ?? state.error.at } : state.error
+      return { ...state, sends, airing, error }
     }
     case 'reset':
       // 다시 잇는 중이었으면 그만둔다 (연결은 열려 있음)
