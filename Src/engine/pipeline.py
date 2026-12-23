@@ -331,7 +331,7 @@ class Pipeline:
             with self.lock:              # 작업 스레드 여러 개가 같이 센다
                 self.fail_streak += 1
                 alert = self.fail_streak == FAIL_ALERT_AFTER
-            if alert:                    # 연달아 실패하면 한 번 알린다 (성공하면 다시 셈)
+            if alert and not self.stopped.is_set():   # 연달아 실패하면 한 번 알린다 (성공하면 다시 셈). 끝난 회차는 안 알림
                 self.emit(engine_error(f"음성인식 요청이 {FAIL_ALERT_AFTER}번 연달아 실패했습니다 (인터넷 연결을 확인하세요. "
                                        f"돌아오면 다음 조각부터 다시 인식합니다): {ex}", "recognize"))
         else:
@@ -390,7 +390,8 @@ class Pipeline:
                     prev = ""
         except Exception as ex:
             log.warning("스트리밍 끊김: %s", ex)
-            self.emit(engine_error(f"음성인식 스트리밍이 끊겼습니다: {ex}", "recognize"))
+            if not self.stopped.is_set():
+                self.emit(engine_error(f"음성인식 스트리밍이 끊겼습니다: {ex}", "recognize"))
             self.record("error", error=str(ex))
         finally:
             self.source.done.set()

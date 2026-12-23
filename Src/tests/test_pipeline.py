@@ -3,6 +3,7 @@ import threading
 import time
 
 import numpy as np
+import pytest
 from conftest import FakeSTT
 
 from engine.pipeline import Pipeline, implausible
@@ -563,3 +564,33 @@ def test_tracking_goes_on_when_session_log_cannot_be_written(sample_cues, silenc
     again("end")
     again.close()
     assert not again._failed and len((tmp_path / "s.jsonl").read_text(encoding="utf-8").splitlines()) == 2
+
+
+@pytest.mark.parametrize("mode", ["chunk", "stream"])
+def test_failures_after_stop_are_not_sent(sample_cues, silence, mode):
+    """회차를 끝낸 뒤 늦게 실패한 요청은 화면에 알리지 않는다 (시작 화면이나 다음 회차에 오류가 떴음)."""
+    class Down(STTEngine):
+        key = label = "down"
+        workers = 4
+
+        def __init__(self):
+            self.mode, self.go, self.asked = mode, threading.Event(), threading.Semaphore(0)
+
+        def transcribe(self, audio, hints=None):
+            self.asked.release()
+            self.go.wait(5)
+            raise ConnectionError("network down")
+
+        def stream(self, frames, hints=None):
+            yield {"text": self.transcribe(None), "final": True}
+
+    msgs, stt = [], Down()
+    pipe = Pipeline(sample_cues, silence, stt, msgs.append, speed=30, chunk_sec=3.0, hop_sec=1.0)
+    pipe.start()
+    for _ in range(4 if mode == "chunk" else 1):
+        assert stt.asked.acquire(timeout=5)
+    pipe.stop()
+    stt.go.set()
+    pipe.join(timeout=5)
+    time.sleep(0.2)
+    assert of(msgs, "engine.error") == []
