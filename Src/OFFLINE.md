@@ -37,15 +37,23 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env
-# .env: HELPER_STT=whisper, HF_HOME=<모델을 둘 폴더> (비우면 사용자 폴더의 기본 위치)
+# .env: HELPER_STT=whisper
+#       HF_HOME 은 비워 두면 됨 (모델이 사용자 폴더의 .cache\huggingface 에 들어감). 다른 폴더에 두려면 받기 전에 적기
 
-# whisper 모델 받기 (small 약 0.5GB). 공연장에서는 받지 못하니 꼭 미리
-python -c "from faster_whisper import WhisperModel; WhisperModel('small')"
+# whisper 모델 받기 (small 약 0.5GB). 공연장에서는 받지 못하니 꼭 미리.
+# 엔진과 같은 .env 를 읽어서 엔진이 찾는 폴더에 받는다
+python -m engine.stt.whisper
+
+# 인터넷 없이도 켜지는지 확인. 끝에 '준비됨: whisper-small' 이 나와야 함
+python -m engine.stt.whisper --offline
 
 cd ui
 npm ci
 npm run build          # ui/dist 에 화면을 만들어 둔다
 ```
+
+다 됐으면 **와이파이를 끄고** 아래 '공연장에서' 순서대로 한 번 켜서 회차를 시작해 봅니다. 엔진 창에 `음성인식 준비됨`이 뜨고 말할 때 화면의 줄이 따라오면 인터넷 없이 쓸 준비가 된 것입니다.
+그 뒤에 `.env`의 `HF_HOME`이나 `WHISPER_MODEL`을 바꾸면 모델을 다시 받아야 합니다.
 
 화면은 바깥 주소(글꼴, CDN 등)를 부르지 않습니다. 관객 QR도 노트북 안에서 만듭니다.
 
@@ -70,7 +78,8 @@ localhost 는 https 가 아니어도 브라우저가 마이크를 허락합니�
 
 ## 확인할 것
 
-- 엔진 창에 `음성인식 준비됨: whisper`가 뜨는지 (모델이 없으면 여기서 오류)
+- 엔진 창에 `음성인식 준비됨: whisper`가 뜨는지. `음성인식 준비 실패 (whisper): whisper 모델(small)이 … 에 없음`이 뜨면 모델이 그 폴더에 없는 것이라,
+  인터넷(휴대폰 핫스팟도 됨)에 연결해 `python -m engine.stt.whisper`로 받고 엔진을 다시 켭니다
 - 시작 화면의 연결 표시가 초록인지
 - 송출 프로그램과 같이 켰을 때 송출이 느려지지 않는지 (아래 실측 참고)
 - 관객 휴대폰으로 나가는 자막은 오롯플래닛 송출 프로그램이 보냅니다. 그쪽은 원래대로 공연장 네트워크가 필요합니다.

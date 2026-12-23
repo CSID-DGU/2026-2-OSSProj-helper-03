@@ -51,6 +51,7 @@ uvicorn server.main:app --port 8000
 | `HELPER_INPUT` | `file`(녹음 파일 재생, 기본) / `mic`(마이크. 녹음 파일이 필요 없음) / `text`(대사 입력 테스트) / `browser`(화면이 보낸 소리). 화면의 시작 패널에서 소리 입력을 고르면(`session.start`의 `input`) 그 값이 먼저 |
 | `HELPER_MIC_DEVICE` | 마이크 장치 번호 또는 이름 일부. 비우면 기본 장치 (`python -m engine.audio_input --list`로 확인) |
 | `HELPER_STT` | `whisper`(로컬, 기본) / `google`(chirp_3 3초 조각) / `google_stream`(long 실시간) / `clova_stream` |
+| `HF_HOME` | whisper 모델(small 약 0.5GB)을 둘 폴더. 비우면 사용자 폴더의 `.cache/huggingface`. 미리 받기는 `python -m engine.stt.whisper` (안 받아 두면 엔진을 처음 켤 때 받음, 인터넷 없이 쓰는 준비는 [OFFLINE.md](OFFLINE.md)) |
 | `HELPER_CHUNK_SEC` / `HELPER_HOP_SEC` | 음성인식에 보내는 조각 길이 / 간격. 비우면 음성인식 엔진의 권장값 (google 3초를 1.5초마다, whisper 3초를 안 겹치게). 배포본(Dockerfile)은 2.5초를 1초마다. 간격을 짧게 하면 조각이 겹쳐 반응이 빨라지지만 CPU · API 사용량이 늘어남 |
 | `GOOGLE_STT_HEDGE` | 같은 인식 요청을 동시에 몇 번 보낼지 (기본 2). 먼저 온 답을 써서 인식이 느릴 때를 피함 (도달 지연 중앙 약 3.0 → 2.6초, 인식 비용 2배). `1`이면 비용 절반. 구글 US 인식 요청 한도는 프로젝트당 분당 201번이라, 3초 조각을 1.5초마다 2번씩이면 회차 하나가 분당 80번 (동시에 2회차까지), 2.5초를 1초마다면 분당 120번 (동시에 1회차, 배포본) |
 | `GOOGLE_STT_QUOTA_COOLDOWN_SEC` | 구글 요청 한도(429)에 걸리면 이 시간(초, 기본 60) 동안 같은 요청을 1번만 보냄 (배포본 회차 하나 분당 120 → 60번). 실패한 조각은 다시 보내지 않고, 지나면 `GOOGLE_STT_HEDGE` 값으로 돌아감. `0`이면 끔 |
