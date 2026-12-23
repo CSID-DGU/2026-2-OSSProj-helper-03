@@ -53,6 +53,8 @@ GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면
       GET /health 의 code 로 상태를 봄: none / short(12글자보다 짧음) / ok
 - HELPER_ALLOW_NO_CODE=1           : 접속 코드 없이 누구나 회차를 열게 함
 - HELPER_MAX_SESSION_SEC=600       : 한 회차를 이 시간이 지나면 멈춤 (음성인식 요금 보호). 끊겼다 이어 열어도 처음 시작부터 셈
+- HELPER_MAX_DAILY_SEC=21600       : 하루(처음 쓴 때부터 24시간)에 음성인식 회차를 모두 이만큼까지만. 비우면 끔.
+      메모리에만 세서 서버가 내려갔다 다시 켜지면 0 부터 (server/guard.py DailyUse)
 - HELPER_MAX_SESSIONS=3            : 동시에 도는 회차 수 (같은 화면이 다시 붙은 것은 예전 회차를 넘겨받아서 세지 않음)
 - HELPER_LOG_DIR=off               : 회차 기록을 남기지 않음
 """
@@ -99,6 +101,8 @@ _newest: dict[str, int] = {}      # client_id → 그 화면으로 회차를 열
 _deadlines: dict[str, float] = {}            # client_id → 회차 마감 시각 (time.monotonic). 이어 열어도 그대로 둔다
 _on_air: object = None            # 관객 화면을 맡은 쪽: 마지막으로 회차를 연 화면의 client_id (없으면 그 연결). 회차를 끝내면 None
 _wrong_codes = guard.WrongCodes()
+_daily = guard.DailyUse()        # 하루에 음성인식을 쓴 시간 (HELPER_MAX_DAILY_SEC)
+_last_open = float("-inf")        # 음성인식 회차를 마지막으로 연 시각 (START_GAP_SEC)
 _TAKEN = object()                 # 보내기 줄에 넣는 표시: 회차를 넘겨줬으니 이 연결을 닫는다
 CLOSE_TAKEN = 4409                # 같은 화면의 새 연결이 회차를 넘겨받아 예전 연결을 닫을 때의 닫기 코드
 PING_SEC = 1.0                    # link.hello 를 보낸 화면에 이 간격으로 link.ping
@@ -106,6 +110,9 @@ LATE_SEC = 4.0                    # 송출에 붙어 온 seen(화면이 마지�
                                   # 멀쩡하면 1초 남짓(link.ping 간격 + 오가는 시간)이고, 와이파이가 2 ~ 3초 흔들린 것까지는 내보낸다
 SENDS = ("cue.send", "subtitle.send", "screen.clear")   # 관객에게 나가는 것 (늦으면 버리는 것)
 NOT_A_NUMBER = (TypeError, ValueError, OverflowError)   # int() 가 내는 오류 (1e999 처럼 너무 큰 수는 OverflowError)
+START_GAP_SEC = 2.0               # 음성인식 회차는 앞 회차를 연 지 이만큼 지나야 연다. 회차를 닫아도 보낸 인식 요청은 끝까지 돌아서, 쉬지 않고
+                                  # 새로 열면 요청이 겹쳐 요금이 늚 (12/23). 새 연결(다시 붙은 화면)은 기다렸다 열고, 같은 연결에서
+                                  # 되풀이하면 거절한다 (쌓인 시작마다 기다리면 끊긴 뒤에도 자리를 오래 잡음)
 CLIENT_ID_MAX = 100               # client_id 최대 글자 수 (넘으면 없는 것으로 봄)
 DEADLINE_KEEP_SEC = 24 * 3600     # 지난 마감도 이만큼은 기억한다 (늦게 온 이어 열기를 거절하려고). 그 뒤에는 지움
 
@@ -263,6 +270,10 @@ def limit_error(limit_sec: float) -> dict:
     return engine_error(f"한 회차는 {minutes(limit_sec)}까지 쓸 수 있어 멈췄습니다. 시작 화면에서 다시 시작하세요", "limit")
 
 
+def daily_error(daily_sec: float, during: str) -> dict:
+    return engine_error(f"이 서버에서 하루에 쓸 수 있는 음성인식 시간({minutes(daily_sec)})을 다 썼습니다. 서버를 올린 사람에게 알려 주세요", during)
+
+
 def now_ms() -> int:
     """엔진이 켜진 뒤 흐른 시간(ms). 화면 컴퓨터와 시계가 달라도 되게, 시각이 아니라 이 값을 주고받는다."""
     return int(time.monotonic() * 1000)
@@ -307,7 +318,7 @@ async def audience_endpoint(ws: WebSocket):
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
-    global _starting, _on_air
+    global _starting, _on_air, _last_open
     await ws.accept()
     code = env("HELPER_ACCESS_CODE")
     if code and not hmac.compare_digest(ws.query_params.get("code", "").encode(), code.encode()):   # 글자 그대로는 한글이 있으면 오류가 남
@@ -319,6 +330,7 @@ async def ws_endpoint(ws: WebSocket):
     loop = asyncio.get_running_loop()
     out: asyncio.Queue = asyncio.Queue()
     limit_sec = env_float("HELPER_MAX_SESSION_SEC", 0.0)
+    daily_sec = env_float("HELPER_MAX_DAILY_SEC", 0.0)
     max_sessions = int(env("HELPER_MAX_SESSIONS") or 0)
 
     def emit(msg: dict):   # 엔진 스레드에서 부르므로 이벤트 루프로 넘긴다
@@ -347,6 +359,7 @@ async def ws_endpoint(ws: WebSocket):
     show_id: str | None = None   # 관객 화면 메시지에 같이 보냄
     limit_task: asyncio.Task | None = None
     client_id: str | None = None   # 이 연결이 맡은 회차의 화면 (session.start 의 client_id)
+    opened_at = float("-inf")      # 이 연결이 음성인식 회차를 마지막으로 연 시각
     taken = False                  # 같은 화면의 새 연결이 회차를 넘겨받았음. 이 연결은 닫히는 중이라 더 받지 않는다
     me: object = object()          # 관객 화면을 누가 맡았는지 견줄 때의 이 화면 (client_id 를 알면 그것)
     try:
@@ -388,6 +401,7 @@ async def ws_endpoint(ws: WebSocket):
         if pipe:
             pipe.stop()
             _live.discard(pipe)
+            _daily.stop(pipe)
         pipe = None
         if limit_task:
             limit_task.cancel()
@@ -414,12 +428,12 @@ async def ws_endpoint(ws: WebSocket):
         빼앗아 끝냈음 (12/24)"""
         return _newest.get(who, order) > order
 
-    async def time_limit(p: Pipeline, wait: float):
+    async def time_limit(p: Pipeline, wait: float, error: dict):
         await asyncio.sleep(max(0.0, wait))
         if pipe is p:
-            log.info("회차 시간 제한(%s)으로 멈춤", minutes(limit_sec))
+            log.info("회차를 멈춤: %s", error["message"])
             stop_pipe()
-            emit(limit_error(limit_sec))
+            emit(error)
 
     order = next(_order)
     _connected.add(order)
@@ -455,6 +469,8 @@ async def ws_endpoint(ws: WebSocket):
             elif kind == "session.start" and closed:   # 회차가 없으면 관객 화면 · 마이크 · 음성인식에 닿는 것이 없다
                 log.warning("회차를 열지 않음: %s", closed)
                 emit(engine_error(closed, "session.start"))
+            elif kind == "session.start" and time.monotonic() - opened_at < START_GAP_SEC:
+                emit(engine_error("방금 회차를 열었습니다. 잠시 뒤 다시 시작하세요", "session.start"))
             elif kind == "session.start":
                 stop_pipe()
                 me = cid or me
@@ -471,6 +487,11 @@ async def ws_endpoint(ws: WebSocket):
                     log.info("이어 열기 거절: 회차 시간 제한(%s)이 이미 지남", minutes(limit_sec))
                     emit(limit_error(limit_sec))
                     continue
+                paid = (msg.get("input") or env("HELPER_INPUT", "file")) != "text"   # 대사 입력은 음성인식을 안 써서 세지 않음
+                if paid and daily_sec > 0 and _daily.left(daily_sec) < 1:   # 1초도 안 남음 (제한 타이머가 조금 일찍 울려도 다시 열리지 않게)
+                    log.warning("회차를 열지 않음: 하루 음성인식 시간(%s)을 다 씀", minutes(daily_sec))
+                    emit(daily_error(daily_sec, "session.start"))
+                    continue
                 if max_sessions and len(_live) + _starting >= max_sessions:
                     emit(engine_error(f"지금 다른 사람이 쓰고 있습니다 (동시에 {max_sessions}회차까지). "
                                       "잠시 뒤 다시 시작하세요", "session.start", busy=True))
@@ -480,6 +501,8 @@ async def ws_endpoint(ws: WebSocket):
                     client_id = cid
                     _seats[cid] = hand_over
                 try:
+                    if paid:
+                        await asyncio.sleep(max(0.0, _last_open + START_GAP_SEC - time.monotonic()))
                     started = await loop.run_in_executor(None, start_session, msg, emit)
                 except Exception as ex:   # 키 없음 · 파일 없음 · 마이크 오류 등: 서버 로그와 화면에 알린다
                     log.error("회차 시작 실패: %s", ex)
@@ -494,6 +517,9 @@ async def ws_endpoint(ws: WebSocket):
                 pipe = started
                 last_out = None   # 앞 회차에서 내보낸 줄과 견주지 않게
                 _live.add(pipe)
+                if paid:
+                    _last_open = opened_at = time.monotonic()
+                    _daily.start(pipe)
                 _on_air = me
                 show_id = msg.get("show_id")
                 if resume:   # 끊겼다 다시 붙은 화면: 마지막 위치에서 이어서. 관객 화면은 그대로 둔다
@@ -504,6 +530,9 @@ async def ws_endpoint(ws: WebSocket):
                         log.warning("이어서 열 위치를 모름: #%s", cue_id)
                 else:
                     audience.publish(audience_message("none", show_id))
+                limits: list[tuple[float, dict]] = []   # (남은 시간, 다 됐을 때 보낼 오류)
+                if paid and daily_sec > 0:
+                    limits.append((_daily.left(daily_sec), daily_error(daily_sec, "limit")))
                 if limit_sec > 0:
                     # 처음 시작이면 새 마감, 이어 열기면 처음 정한 마감 그대로 (화면이 보낸 값은 쓰지 않고 엔진이 기억한 것만).
                     # client_id 가 없으면 기억할 곳이 없어 예전처럼 매번 새로 센다
@@ -513,7 +542,9 @@ async def ws_endpoint(ws: WebSocket):
                         deadline = now + limit_sec
                     if cid:
                         _deadlines[cid] = deadline
-                    limit_task = asyncio.create_task(time_limit(pipe, deadline - now))
+                    limits.append((deadline - now, limit_error(limit_sec)))
+                if limits:
+                    limit_task = asyncio.create_task(time_limit(pipe, *min(limits, key=lambda x: x[0])))
             elif kind == "session.end":
                 if cid and not pipe:
                     # 끊긴 동안 '회차 종료'를 누른 화면이 다시 붙어 보낸 것. 엔진이 예전 연결이 끊긴 줄 아직 모르면 그 회차를 멈춘다

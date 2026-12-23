@@ -20,6 +20,7 @@ log = logging.getLogger("helper.guard")
 
 CODE_MIN = 12           # 이보다 짧은 접속 코드는 대입해서 맞힐 수 있다 (초당 1,000번이면 영문 소문자와 숫자 6글자가 25일)
 WRONG_WARN = 20         # 1분 사이 이만큼 틀리면 누가 대입해 보는 것으로 보고 알린다
+DAY_SEC = 24 * 3600
 THIS_COMPUTER = ("localhost", "127.0.0.1", "::1")
 
 
@@ -100,3 +101,28 @@ class WrongCodes:
             log.warning("접속 코드가 맞지 않아 연결을 닫음")
         elif self.count == WRONG_WARN:
             log.warning("접속 코드가 1분 사이 %d번 틀림. 누가 대입해 보는 것일 수 있습니다", self.count)
+
+
+class DailyUse:
+    """음성인식 회차가 열려 있던 시간의 합 (HELPER_MAX_DAILY_SEC). 회차 시간 제한은 끝나면 바로 새로 시작할 수 있어서, 접속 코드를 아는
+    사람이 하루 내내 쓰는 것은 못 막는다. 처음 쓴 때부터 24시간이 지나면 다시 0 부터 센다.
+    메모리에만 세므로 엔진이 쉬다 켜지면 지워진다. 여러 회차가 함께 돌면 각자 남은 시간을 받아 조금 넘을 수 있다."""
+
+    def __init__(self):
+        self.since = float("-inf")
+        self.used = 0.0
+        self.running: dict[object, float] = {}   # 도는 회차 → 세기 시작한 시각
+
+    def left(self, daily_sec: float) -> float:
+        now = time.monotonic()
+        if now - self.since >= DAY_SEC:
+            self.since, self.used = now, 0.0
+            self.running = dict.fromkeys(self.running, now)
+        return daily_sec - self.used - sum(now - t for t in self.running.values())
+
+    def start(self, session: object):
+        self.running[session] = time.monotonic()
+
+    def stop(self, session: object):
+        if session in self.running:
+            self.used += time.monotonic() - self.running.pop(session)

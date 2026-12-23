@@ -1,7 +1,9 @@
-"""접속 코드가 없거나 짧은 엔진, 다른 웹사이트에서 온 연결, 접속 코드 대입 (server/guard.py)."""
+"""접속 코드가 없거나 짧은 엔진, 다른 웹사이트에서 온 연결, 접속 코드 대입 (server/guard.py), 요금을 막는 제한."""
 import logging
+import time
 
 import pytest
+from conftest import FakeSTT
 from fastapi.testclient import TestClient
 
 import server.main as srv
@@ -103,3 +105,110 @@ def test_many_wrong_codes_are_reported_once_a_minute(monkeypatch, caplog):
     now[0] += 61
     wrong.add()                                                       # 한두 번 틀린 1분은 합계를 적지 않음
     assert caplog.records[-1].message == caplog.records[-2].message
+
+
+# ── 요금: 회차 열기 간격, 하루 제한 ──
+
+def open_session(ws, mode: str = "browser", **kw) -> dict:
+    """회차를 열고 처음 온 상태(input.status)나 오류를 돌려준다."""
+    ws.send_json({"type": "session.start", "show_id": "t", "cue_file": "a.csv", "cue_csv": CSV, "input": mode, **kw})
+    while (msg := ws.receive_json())["type"] not in ("input.status", "engine.error"):
+        pass
+    return msg
+
+
+CSV = "id,order,type,speaker,text\n1,1,dialogue,하나,안녕하세요\n2,2,dialogue,두리,반갑습니다\n"
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    monkeypatch.setattr(srv, "get_engine", lambda name: FakeSTT([]))
+    monkeypatch.setattr(srv, "_daily", guard.DailyUse())
+    monkeypatch.setattr(srv, "_last_open", float("-inf"))
+
+
+def test_sessions_open_at_most_once_per_gap(engine, monkeypatch):
+    """음성인식 회차를 쉬지 않고 새로 열어도 간격(실제 2초)마다 하나씩만 열린다. 새 연결은 기다렸다 열고(끊겼다 바로 다시 붙은
+    화면), 같은 연결에서 되풀이하면 거절하되 돌던 회차는 그대로 둔다. 대사 입력은 요금이 없어 기다리지 않는다."""
+    monkeypatch.setattr(srv, "START_GAP_SEC", 0.5)
+    opened = []
+    real = srv.start_session
+    monkeypatch.setattr(srv, "start_session", lambda msg, emit: opened.append((msg["input"], time.monotonic())) or real(msg, emit))
+    with TestClient(srv.app) as client:
+        for _ in range(3):
+            with client.websocket_connect("/ws") as ws:
+                assert open_session(ws)["type"] == "input.status"
+                for _ in range(20):
+                    ws.send_json({"type": "session.start", "input": "browser", "cue_csv": CSV, "client_id": "x"})
+                ws.send_json({"type": "screen.clear", "n": 1})
+                got = []
+                while not got or got[-1]["type"] != "send.ack":
+                    got.append(ws.receive_json())
+                assert sum("잠시 뒤" in m.get("message", "") for m in got) == 20 and got[-1]["sent"]
+        with client.websocket_connect("/ws") as ws:
+            assert open_session(ws)["type"] == "input.status"
+            ws.send_json({"type": "session.end", "show_id": "t"})
+            time.sleep(0.5)
+            assert open_session(ws, "text")["type"] == "input.status"       # 간격이 지나면 같은 연결에서도 열림
+        with client.websocket_connect("/ws") as ws:
+            t0 = time.monotonic()
+            assert open_session(ws, "text")["type"] == "input.status" and time.monotonic() - t0 < 0.4
+    at = [t for mode, t in opened if mode == "browser"]
+    assert len(at) == 4 and all(b - a >= 0.48 for a, b in zip(at, at[1:]))
+
+
+def test_daily_limit_stops_and_then_refuses(engine, monkeypatch):
+    """하루 제한이 차면 도는 회차를 멈추고, 새 회차 · 이어 열기 · 새 연결을 모두 거절한다. 대사 입력은 그대로 되고, 하루가 지나면 다시 열림."""
+    monkeypatch.setenv("HELPER_MAX_DAILY_SEC", "1.2")
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "100")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as ws:
+            assert open_session(ws)["type"] == "input.status"
+            while (msg := ws.receive_json())["type"] != "engine.error":
+                pass
+            assert msg["during"] == "limit" and "하루" in msg["message"]
+        with client.websocket_connect("/ws") as ws:
+            for more in ({}, {"client_id": "다른 화면"}, {"resume": True}):
+                assert open_session(ws, **more)["during"] == "session.start"
+            assert open_session(ws, "text")["type"] == "input.status"
+            srv._daily.since -= guard.DAY_SEC
+            assert open_session(ws)["type"] == "input.status"
+    assert not srv._live and not srv._daily.running
+
+
+def test_daily_limit_is_off_by_default(engine, monkeypatch):
+    monkeypatch.delenv("HELPER_MAX_DAILY_SEC", raising=False)
+    srv._daily.left(1)
+    srv._daily.used = 1e9
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        assert open_session(ws)["type"] == "input.status"
+
+
+def test_session_limit_comes_first_when_shorter(engine, monkeypatch):
+    monkeypatch.setenv("HELPER_MAX_DAILY_SEC", "100")
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.3")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        open_session(ws)
+        while (msg := ws.receive_json())["type"] != "engine.error":
+            pass
+    assert msg["during"] == "limit" and "0.3초" in msg["message"] and 99 < srv._daily.left(100) < 100
+
+
+def test_daily_use_counts_running_and_finished_sessions(monkeypatch):
+    now = [5000.0]
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+    use = guard.DailyUse()
+    assert use.left(100) == 100
+    use.start("a")
+    now[0] += 30
+    use.start("b")
+    now[0] += 10
+    assert use.left(100) == 100 - 40 - 10
+    use.stop("a"), use.stop("a"), use.stop("모르는 회차")
+    now[0] += 5
+    assert use.left(100) == 100 - 40 - 15
+    now[0] += guard.DAY_SEC                                           # 하루가 지나면 도는 회차도 그때부터 다시 셈
+    assert use.left(100) == 100
+    now[0] += 7
+    use.stop("b")
+    assert use.left(100) == 93
