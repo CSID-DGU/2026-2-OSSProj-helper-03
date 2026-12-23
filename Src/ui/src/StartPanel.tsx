@@ -117,7 +117,7 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
     try {
       applyCsv(file.name, decodeCueFile(new Uint8Array(await file.arrayBuffer())))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(`${file.name}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
@@ -185,11 +185,17 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
 
       <label>
         대본 파일
-        <input type="file" accept=".csv,text/csv,.json,application/json" onChange={(e) => loadFile(e.target.files?.[0])} />
+        <input
+          type="file"
+          accept=".csv,text/csv,.json,application/json"
+          // 비워 둬야 고쳐서 저장한 같은 파일을 다시 골랐을 때도 읽는다 (고른 대본 이름은 아래 줄에 나옴)
+          onClick={(e) => (e.currentTarget.value = '')}
+          onChange={(e) => loadFile(e.target.files?.[0])}
+        />
       </label>
       <p className={`small ${error ? 'error' : 'muted'}`}>
         {error ?? `${cueFile} · ${cues.length}줄`}
-        {!error && cueFile !== SAMPLE.cueFile && (
+        {(error || cueFile !== SAMPLE.cueFile) && (
           <button className="link small" onClick={() => applyCsv(SAMPLE.cueFile, SAMPLE.csv)}>
             샘플 대본으로
           </button>
@@ -202,6 +208,7 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
         className="start-go"
         disabled={
           connection !== 'open' ||
+          error !== null || // 틀린 파일을 고른 채 앞에 고른 대본으로 시작하지 않게
           cues.length === 0 ||
           name.trim() === '' ||
           (input === 'browser-file' && audioFile === null)

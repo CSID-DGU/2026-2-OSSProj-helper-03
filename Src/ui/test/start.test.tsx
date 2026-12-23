@@ -33,3 +33,37 @@ describe('대본 파일', () => {
     expect(started()).toEqual([['excel.csv', `${HEAD}1,1,대사,하나,안녕`]])
   })
 })
+
+describe('틀린 대본 파일', () => {
+  it.each([
+    ['열이 다른 CSV', 'number,line\n1,안녕', '필요한 열이 없습니다'],
+    ['빈 파일', '', '빈 파일입니다'],
+    ['깨진 JSON', '{"contents": [', '읽을 수 없습니다'],
+  ])('%s: 까닭을 보여 주고, 앞에 고른 대본으로 시작되지 않는다', async (_, content, why) => {
+    expect(go().disabled).toBe(false)
+    await pick('wrong.csv', content)
+    expect(status()).toContain('wrong.csv: ')
+    expect(status()).toContain(why)
+    expect(go().disabled).toBe(true)
+    fireEvent.click(go())
+    expect(started()).toEqual([])
+
+    await pick('right.csv', `${HEAD}1,1,대사,하나,안녕`)
+    expect(status()).toContain('right.csv · 1줄')
+    expect(go().disabled).toBe(false)
+  })
+
+  it('파일을 못 찾겠으면 샘플 대본으로 빠져나올 수 있다', async () => {
+    await pick('wrong.csv', '')
+    fireEvent.click(screen.getByRole('button', { name: '샘플 대본으로' }))
+    expect(status()).toBe('sample_cues.csv · 30줄')
+    expect(go().disabled).toBe(false)
+  })
+
+  it('고쳐서 저장한 같은 이름의 파일을 다시 고를 수 있게, 누를 때 칸을 비운다', () => {
+    let value = 'wrong.csv'
+    Object.defineProperty(file(), 'value', { get: () => value, set: (v) => (value = v) })
+    fireEvent.click(file())
+    expect(value).toBe('')
+  })
+})
