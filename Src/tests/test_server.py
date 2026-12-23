@@ -1,9 +1,12 @@
 """화면과 같은 방식으로 WebSocket 에 붙어 회차를 시작해 본다 (가짜 음성인식, 30배속)."""
 import json
+import threading
 import time
 
+import pytest
 from conftest import FakeSTT
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 import server.main as srv
 
@@ -202,3 +205,204 @@ def test_listen_set_pauses_typed_session(sample_cues, monkeypatch, tmp_path):
     [path] = list(tmp_path.glob("*_멈춤.jsonl"))
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
     assert [r["on"] for r in rows if r["kind"] == "listen"] == [False, True]
+
+
+# ── 같은 화면이 다시 붙었을 때: 회차 넘겨받기, 시간 제한 마감 유지 (client_id) ──
+
+@pytest.fixture
+def clean_seats():
+    """client_id 별 기록(넘겨받기 자리 · 마감)은 서버가 켜져 있는 동안 남으므로 테스트마다 비운다."""
+    srv._seats.clear()
+    srv._deadlines.clear()
+    yield
+    srv._seats.clear()
+    srv._deadlines.clear()
+
+
+def start_text(show_id: str = "t", **kw) -> dict:
+    return {"type": "session.start", "show_id": show_id, "cue_file": "sample_cues.csv", "input": "text", **kw}
+
+
+def wait_for(ws, *kinds: str, limit: int = 50) -> dict:
+    """이 종류의 메시지가 올 때까지 받는다 (회차가 돌면 input.status 가 1초마다 와서 오래 막히지 않는다)."""
+    for _ in range(limit):
+        msg = ws.receive_json()
+        if msg["type"] in kinds:
+            return msg
+    raise AssertionError(f"{kinds} 가 오지 않음")
+
+
+def close_code(ws, timeout: float = 5.0) -> int | None:
+    """서버가 이 연결을 닫을 때까지 받고 닫기 코드를 돌려준다. 안 닫히면 None (받기가 끝없이 막히지 않게 따로 돌림)."""
+    codes: list[int] = []
+
+    def run():
+        try:
+            while True:
+                ws.receive_json()
+        except WebSocketDisconnect as ex:
+            codes.append(ex.code)
+
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    th.join(timeout)
+    return codes[0] if codes else None
+
+
+def test_same_client_takes_over_its_old_session(sample_cues, monkeypatch, clean_seats):
+    """와이파이가 순간 끊기면 화면은 새 연결로 다시 붙는데 엔진은 예전 연결이 끊긴 줄 모른다. 같은 client_id 로 이어 열면
+    동시 회차 제한에 자기 자신이 걸리지 않고 예전 회차를 넘겨받으며, 예전 연결은 4409 로 닫는다 (QA 12/23)."""
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+            b.send_json(start_text("a", client_id="page-1", resume=True, resume_cue_id=lines[2].id))
+            first = wait_for(b, "position.update", "engine.error")
+            assert first["type"] == "position.update" and first["cue_id"] == lines[2].id
+            assert close_code(a) == srv.CLOSE_TAKEN == 4409
+            assert len(srv._live) == 1                         # 예전 회차는 멈추고 새 회차 하나만
+            b.send_json({"type": "test.say", "text": lines[3].text})
+            assert wait_for(b, "position.update")["cue_id"] == lines[3].id
+            b.send_json({"type": "session.end", "show_id": "a"})
+    assert not srv._live and not srv._seats and srv._starting == 0
+
+
+def test_takeover_also_on_fresh_start(monkeypatch, clean_seats):
+    """이어 열기가 아니라 처음부터 다시 시작해도(화면에서 '처음으로' 뒤 시작) 같은 화면이면 넘겨받는다."""
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+            b.send_json(start_text("a", client_id="page-1"))
+            assert wait_for(b, "input.status", "engine.error")["type"] == "input.status"
+            assert close_code(a) == 4409
+            b.send_json({"type": "session.end", "show_id": "a"})
+    assert not srv._live and not srv._seats
+
+
+def test_other_client_is_still_refused(sample_cues, monkeypatch, clean_seats):
+    """client_id 가 다른 화면은 지금처럼 동시 회차 제한에 걸리고(busy 표시), 돌고 있던 회차는 그대로 돈다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+            b.send_json(start_text("b", client_id="page-2", resume=True, resume_cue_id=line.id))
+            err = wait_for(b, "engine.error", "input.status")
+            assert err["type"] == "engine.error" and err["during"] == "session.start" and err["busy"] is True
+            assert "다른 사람" in err["message"]
+            a.send_json({"type": "test.say", "text": line.text})     # a 의 회차는 살아 있음
+            assert wait_for(a, "position.update")["cue_id"] == line.id
+            a.send_json({"type": "session.end", "show_id": "a"})
+    assert not srv._live and not srv._seats
+
+
+@pytest.mark.parametrize("first, second", [(None, None), ("page-1", None), (None, "page-1")])
+def test_without_client_id_nothing_changes(sample_cues, monkeypatch, clean_seats, first, second):
+    """client_id 를 안 보내는 쪽(예전 화면 · 평가 도구)이 끼면 넘겨받지 않는다: 두 번째 연결은 지금처럼 거절."""
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    ids = [{"client_id": c} if c else {} for c in (first, second)]
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", **ids[0]))
+            wait_for(a, "input.status")
+            b.send_json(start_text("a", resume=True, resume_cue_id=line.id, **ids[1]))
+            err = wait_for(b, "engine.error", "input.status")
+            assert err["type"] == "engine.error" and "다른 사람" in err["message"]
+            a.send_json({"type": "test.say", "text": line.text})
+            assert wait_for(a, "position.update")["cue_id"] == line.id
+            a.send_json({"type": "session.end", "show_id": "a"})
+    assert not srv._live and not srv._seats
+    if not first and not second:
+        assert not srv._deadlines
+
+
+@pytest.mark.parametrize("client_id", [123, "", "x" * 101, ["page-1"]])
+def test_odd_client_id_is_ignored(monkeypatch, clean_seats, client_id):
+    """글자가 아니거나 비었거나 너무 긴 client_id 는 없는 것으로 본다."""
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "60")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text(client_id=client_id))
+        wait_for(ws, "input.status")
+        assert not srv._seats and not srv._deadlines
+        ws.send_json({"type": "session.end", "show_id": "t"})
+
+
+def test_resume_keeps_the_deadline(monkeypatch, clean_seats):
+    """회차 시간 제한은 이어 열어도 처음 시작부터 센다. 예전에는 이어 열 때마다 처음부터 다시 세어져서
+    30초 제한 회차가 끊김 두 번에 67초를 돌았다 (QA 12/23)."""
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "3")
+    began = time.monotonic()
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a:
+            a.send_json(start_text(client_id="page-1"))
+            wait_for(a, "input.status")
+            deadline = srv._deadlines["page-1"]
+            time.sleep(max(0.0, began + 2.0 - time.monotonic()))
+        with client.websocket_connect("/ws") as b:                # 끊겼다 다시 붙음 (엔진이 끊긴 것을 아는 경우)
+            b.send_json(start_text(client_id="page-1", resume=True))
+            wait_for(b, "input.status")
+            assert srv._deadlines["page-1"] == deadline            # 마감은 그대로
+            err = wait_for(b, "engine.error")
+            took = time.monotonic() - began
+            assert err["during"] == "limit" and "3초" in err["message"]
+    assert 2.9 <= took < 4.5, took                                 # 다시 세면 2 + 3 = 5초 뒤
+    assert not srv._live and not srv._seats
+
+
+def test_fresh_start_and_session_end_reset_the_deadline(monkeypatch, clean_seats):
+    """이어 열기가 아닌 새 시작은 마감을 새로 잡고, session.end 로 끝내면 기억을 지운다."""
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "60")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text(client_id="page-1"))
+        wait_for(ws, "input.status")
+        first = srv._deadlines["page-1"]
+        time.sleep(0.05)
+        ws.send_json(start_text(client_id="page-1"))
+        wait_for(ws, "input.status")
+        wait_for(ws, "input.status")                               # 앞 회차가 남긴 것일 수 있어 한 번 더
+        assert srv._deadlines["page-1"] > first
+        ws.send_json({"type": "session.end", "show_id": "t"})
+        ws.send_json(start_text(input="radio"))                    # 답(오류)이 오면 session.end 는 처리된 뒤
+        wait_for(ws, "engine.error")
+        assert "page-1" not in srv._deadlines
+
+
+def test_resume_after_the_deadline_is_refused(monkeypatch, clean_seats):
+    """마감이 지난 뒤의 이어 열기는 열지 않고 limit 오류. 끊긴 동안 마감이 지난 경우도 같다. 새로 시작하면 다시 열린다."""
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.4")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a:
+            a.send_json(start_text(client_id="page-1"))
+            wait_for(a, "input.status")
+        time.sleep(0.6)                                            # 끊긴 동안 마감이 지남
+        with client.websocket_connect("/ws") as b:
+            b.send_json(start_text(client_id="page-1", resume=True))
+            err = wait_for(b, "engine.error", "input.status")
+            assert err["type"] == "engine.error" and err["during"] == "limit" and "0.4초" in err["message"]
+            assert not srv._live
+            b.send_json(start_text(client_id="page-2", resume=True))   # 기록이 없는 화면의 이어 열기는 새 마감으로 열림
+            assert wait_for(b, "input.status", "engine.error")["type"] == "input.status"
+            assert wait_for(b, "engine.error")["during"] == "limit"    # 0.4초 뒤 제한으로 멈춤
+            b.send_json(start_text(client_id="page-2", resume=True))   # 제한으로 멈춘 회차도 이어 열 수 없음
+            assert wait_for(b, "engine.error", "input.status")["during"] == "limit"
+            b.send_json(start_text(client_id="page-1"))                # 새 시작은 열림
+            assert wait_for(b, "input.status", "engine.error")["type"] == "input.status"
+    assert not srv._live
+
+
+def test_old_deadlines_are_forgotten(monkeypatch, clean_seats):
+    """지난 지 오래된 마감은 다음 회차 시작 때 지운다 (기록이 끝없이 쌓이지 않게)."""
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "60")
+    now = time.monotonic()
+    srv._deadlines.update({"long-ago": now - srv.DEADLINE_KEEP_SEC - 1, "just-passed": now - 1, "running": now + 30})
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text(client_id="page-1"))
+        wait_for(ws, "input.status")
+        assert set(srv._deadlines) == {"just-passed", "running", "page-1"}
+        ws.send_json({"type": "session.end", "show_id": "t"})

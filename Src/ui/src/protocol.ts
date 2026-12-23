@@ -38,6 +38,13 @@ export interface SessionStart {
    */
   resume?: boolean
   resume_cue_id?: number | null
+  /**
+   * (추가) 이 화면을 가리키는 무작위 값. 페이지를 열 때마다 새로 만들고 메모리에만 둔다 (탭을 복제해도 같은 값이 되지 않게).
+   * 와이파이가 순간 끊기면 화면은 새 연결로 다시 붙는데 엔진은 예전 연결이 끊긴 줄 30초쯤 모른다. 엔진은 같은 client_id 의
+   * 회차가 다른 연결에 살아 있으면 그 회차를 넘겨받고 예전 연결을 4409 로 닫는다 (안 그러면 동시 회차 제한에 자기 자신이 걸림).
+   * 회차 시간 제한의 마감도 이 값으로 기억해서, 이어 열어도 처음 시작부터 센다. 없으면 엔진은 예전처럼 동작한다
+   */
+  client_id?: string
 }
 
 /** 회차 종료 */
@@ -214,6 +221,11 @@ export interface EngineError {
    * / limit: 인터넷 서버의 1회 사용 시간이 다 되어 회차를 멈춤
    */
   during: 'session.start' | 'recognize' | 'limit'
+  /**
+   * (추가) 동시 회차 수가 차서 회차를 못 엶 (그럴 때만 true). 이어 열기(resume)가 이 오류로 거절되면 화면은 바로 끝내지 않고
+   * 잠깐 다시 시도한다 (엔진이 예전 연결의 회차를 아직 닫지 않았을 수 있음)
+   */
+  busy?: boolean
 }
 
 export type ServerMessage = PositionUpdate | DeviationAlert | InputStatus | CueOnAir | EngineError

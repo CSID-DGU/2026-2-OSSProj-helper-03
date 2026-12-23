@@ -10,6 +10,12 @@
       resume = true, resume_cue_id = 마지막 위치: 연결이 끊겼다 다시 붙은 화면이 같은 회차를 이어서 연다.
       배포본(Cloud Run --timeout 3600)은 WebSocket 을 1시간에 끊고, 끊기면 서버는 회차를 닫으므로 1시간 넘는 공연에 필요.
       추적은 그 큐에서 다시 시작하고, 관객 화면은 비우지 않는다. 녹음 재생(file)은 녹음이 처음부터 다시 돌아서 안 됨
+      client_id = 화면이 페이지를 열 때 만든 무작위 값 (없어도 됨: 예전 화면 · 평가 도구는 안 보내고, 그러면 아래 둘은 안 함)
+        · 넘겨받기: 같은 client_id 의 회차가 다른 연결에 살아 있으면 그 회차를 멈추고 그 연결을 4409 로 닫은 뒤 연다.
+          와이파이가 순간 끊기면 화면은 새 연결로 다시 붙는데 엔진은 예전 연결이 끊긴 줄 30초쯤 모른다. 예전에는 그 회차가
+          동시 회차 수(HELPER_MAX_SESSIONS)를 차지해서 이어 열기가 자기 자신에게 막혔음
+        · 시간 제한(HELPER_MAX_SESSION_SEC)의 마감 시각을 client_id 별로 기억해서, resume 으로 이어 열면 남은 시간만 쓴다
+          (예전에는 이어 열 때마다 처음부터 다시 셌음). 마감이 지난 이어 열기는 열지 않고 limit 오류. session.end 로 지움
 - (바이너리)                         : browser 회차에서 브라우저가 보낸 소리 (16kHz 모노 PCM16 조각)
 - session.end   {show_id}           : 멈춤
 - test.say {text}                   : 대사 입력 테스트 회차에서, 친 글자를 음성인식 결과 한 번으로 보고 추적
@@ -26,19 +32,22 @@
 GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면이 같은 녹음을 틀어 들으면서 볼 때)
 - settings.update {alert_threshold} : 지금은 기록만
 엔진 → 화면: position.update / deviation.alert / input.status / engine.error (회차를 못 엶 · 음성인식이 계속 실패 · 시간 제한)
+      engine.error 의 busy = true: 동시 회차 수가 차서 못 엶. 화면은 이어 열기가 이것으로 거절되면 3초마다 다시 시도한다
 회차마다 인식 글자 · 추적 위치 · 알림을 HELPER_LOG_DIR(기본 Src/logs)에 JSONL 로 남긴다 (engine/session_log.py)
 
 인터넷에 올릴 때 (Src/DEPLOY.md)
 - HELPER_INPUTS=browser,text       : 서버 마이크 · 서버 녹음은 막고 브라우저 소리와 대사 입력만
 - HELPER_ACCESS_CODE=...           : 화면이 ws://.../ws?code=... 로 붙어야 함 (틀리면 4401 로 닫음)
-- HELPER_MAX_SESSION_SEC=600       : 한 회차를 이 시간이 지나면 멈춤 (음성인식 요금 보호)
-- HELPER_MAX_SESSIONS=3            : 동시에 도는 회차 수
+- HELPER_MAX_SESSION_SEC=600       : 한 회차를 이 시간이 지나면 멈춤 (음성인식 요금 보호). 끊겼다 이어 열어도 처음 시작부터 셈
+- HELPER_MAX_SESSIONS=3            : 동시에 도는 회차 수 (같은 화면이 다시 붙은 것은 예전 회차를 넘겨받아서 세지 않음)
 - HELPER_LOG_DIR=off               : 회차 기록을 남기지 않음
 """
 import asyncio
 import hmac
 import json
 import logging
+import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -66,6 +75,12 @@ _engines: dict[str, STTEngine] = {}
 _audio_file: Path | None = None   # 진행 중인 녹음 재생 회차의 녹음 (GET /session/audio)
 _live: set[Pipeline] = set()      # 지금 돌고 있는 회차 (HELPER_MAX_SESSIONS)
 _starting = 0                     # 여는 중인 회차 수. 엔진을 준비하는 사이에 다른 회차가 열려 제한을 넘지 않게 자리를 잡아 둔다
+_seats: dict[str, Callable[[], None]] = {}   # client_id → 그 화면의 회차를 맡은 연결이 자리를 내주는 함수 (넘겨받기)
+_deadlines: dict[str, float] = {}            # client_id → 회차 마감 시각 (time.monotonic). 이어 열어도 그대로 둔다
+_TAKEN = object()                 # 보내기 줄에 넣는 표시: 회차를 넘겨줬으니 이 연결을 닫는다
+CLOSE_TAKEN = 4409                # 같은 화면의 새 연결이 회차를 넘겨받아 예전 연결을 닫을 때의 닫기 코드
+CLIENT_ID_MAX = 100               # client_id 최대 글자 수 (넘으면 없는 것으로 봄)
+DEADLINE_KEEP_SEC = 24 * 3600     # 지난 마감도 이만큼은 기억한다 (늦게 온 이어 열기를 거절하려고). 그 뒤에는 지움
 
 
 @asynccontextmanager
@@ -213,6 +228,22 @@ def minutes(sec: float) -> str:
     return f"{sec / 60:g}분" if sec >= 60 else f"{sec:g}초"
 
 
+def limit_error(limit_sec: float) -> dict:
+    return engine_error(f"한 회차는 {minutes(limit_sec)}까지 쓸 수 있어 멈췄습니다. 시작 화면에서 다시 시작하세요", "limit")
+
+
+def client_id_of(msg: dict) -> str | None:
+    """session.start 의 client_id. 없거나 글자가 아니거나 너무 길면 None (넘겨받기 · 마감 기억을 하지 않고 예전처럼 동작)."""
+    cid = msg.get("client_id")
+    return cid if isinstance(cid, str) and 0 < len(cid) <= CLIENT_ID_MAX else None
+
+
+def forget_old_deadlines(now: float):
+    """지난 지 오래된 마감을 지운다 (기록이 끝없이 쌓이지 않게)."""
+    for cid in [c for c, d in _deadlines.items() if d + DEADLINE_KEEP_SEC < now]:
+        del _deadlines[cid]
+
+
 @app.websocket("/audience")
 async def audience_endpoint(ws: WebSocket):
     """관객 휴대폰 자막 화면 (보기만, 접속 코드 없음). HELPER_AUDIENCE_MAX 대까지."""
@@ -239,12 +270,21 @@ async def ws_endpoint(ws: WebSocket):
 
     async def sender():
         while True:
-            await ws.send_text(json.dumps(await out.get(), ensure_ascii=False))
+            msg = await out.get()
+            if msg is _TAKEN:   # 보내기와 닫기가 겹치지 않게 닫기도 여기서 한다. 끊긴 연결이면 닫기가 몇 초 걸릴 수 있음
+                try:
+                    await ws.close(code=CLOSE_TAKEN, reason="taken over")
+                except Exception as ex:
+                    log.info("넘겨준 연결 닫기: %s", ex)
+                return
+            await ws.send_text(json.dumps(msg, ensure_ascii=False))
 
     send_task = asyncio.create_task(sender())
     pipe: Pipeline | None = None
     show_id: str | None = None   # 관객 화면 메시지에 같이 보냄
     limit_task: asyncio.Task | None = None
+    client_id: str | None = None   # 이 연결이 맡은 회차의 화면 (session.start 의 client_id)
+    taken = False                  # 같은 화면의 새 연결이 회차를 넘겨받았음. 이 연결은 닫히는 중이라 더 받지 않는다
     try:
         channel = make_channel()   # 송출 신호 채널 (HELPER_OUTPUT, engine/output.py)
     except ValueError as ex:
@@ -261,7 +301,7 @@ async def ws_endpoint(ws: WebSocket):
             pipe.record("signal", signal=signal.kind, **signal.data())
 
     def stop_pipe():
-        nonlocal pipe, limit_task
+        nonlocal pipe, limit_task, client_id
         if pipe:
             pipe.stop()
             _live.discard(pipe)
@@ -269,20 +309,31 @@ async def ws_endpoint(ws: WebSocket):
         if limit_task:
             limit_task.cancel()
             limit_task = None
+        if client_id and _seats.get(client_id) is hand_over:
+            del _seats[client_id]
+        client_id = None   # 마감(_deadlines)은 남긴다: 끊겼다 이어 열 때 남은 시간만 쓰게
 
-    async def time_limit(p: Pipeline):
-        await asyncio.sleep(limit_sec)
+    def hand_over():
+        """같은 화면(client_id)의 새 연결이 부른다: 이 연결의 회차를 멈추고 자리를 비운 뒤 4409 로 닫는다."""
+        nonlocal taken
+        taken = True
+        stop_pipe()
+        loop.call_soon_threadsafe(out.put_nowait, _TAKEN)
+
+    async def time_limit(p: Pipeline, wait: float):
+        await asyncio.sleep(max(0.0, wait))
         if pipe is p:
             log.info("회차 시간 제한(%s)으로 멈춤", minutes(limit_sec))
             stop_pipe()
-            emit(engine_error(f"한 회차는 {minutes(limit_sec)}까지 쓸 수 있어 멈췄습니다. 시작 화면에서 다시 시작하세요",
-                              "limit"))
+            emit(limit_error(limit_sec))
 
     try:
         while True:
             data = await ws.receive()
             if data["type"] == "websocket.disconnect":
                 break
+            if taken:
+                continue
             if data.get("bytes") is not None:      # 브라우저 소리
                 if pipe and isinstance(pipe.source, PushSource):
                     pipe.source.feed(data["bytes"])
@@ -295,23 +346,44 @@ async def ws_endpoint(ws: WebSocket):
             kind = msg.get("type")
             if kind == "session.start":
                 stop_pipe()
+                cid = client_id_of(msg)
+                resume = bool(msg.get("resume"))
+                holder = _seats.get(cid) if cid else None
+                if holder and holder is not hand_over:
+                    # 같은 화면이 새 연결로 다시 옴: 예전 연결은 화면 쪽에서 이미 끊겼는데 엔진만 모르는 것이다.
+                    # 동시 회차 수를 세기 전에 그 회차를 넘겨받아야 자기 자신에게 막히지 않는다
+                    log.info("같은 화면이 새 연결로 와서 예전 연결의 회차를 넘겨받음")
+                    holder()
+                now = time.monotonic()
+                forget_old_deadlines(now)
+                if limit_sec > 0 and cid and resume and _deadlines.get(cid, now + 1) <= now:
+                    log.info("이어 열기 거절: 회차 시간 제한(%s)이 이미 지남", minutes(limit_sec))
+                    emit(limit_error(limit_sec))
+                    continue
                 if max_sessions and len(_live) + _starting >= max_sessions:
                     emit(engine_error(f"지금 다른 사람이 쓰고 있습니다 (동시에 {max_sessions}회차까지). "
-                                      "잠시 뒤 다시 시작하세요", "session.start"))
+                                      "잠시 뒤 다시 시작하세요", "session.start", busy=True))
                     continue
-                _starting += 1   # 확인과 자리 잡기 사이에 await 가 없어서 다른 연결이 끼어들지 못한다
+                _starting += 1   # 넘겨받기 · 확인과 자리 잡기 사이에 await 가 없어서 다른 연결이 끼어들지 못한다
+                if cid:
+                    client_id = cid
+                    _seats[cid] = hand_over
                 try:
-                    pipe = await loop.run_in_executor(None, start_session, msg, emit)
+                    started = await loop.run_in_executor(None, start_session, msg, emit)
                 except Exception as ex:   # 키 없음 · 파일 없음 · 마이크 오류 등: 서버 로그와 화면에 알린다
                     log.error("회차 시작 실패: %s", ex)
                     emit(engine_error(str(ex), "session.start"))   # 원인만. '회차를 못 엶'은 화면이 붙인다
-                    pipe = None
+                    stop_pipe()
                     continue
                 finally:
                     _starting -= 1
+                if taken:   # 여는 사이에 같은 화면의 새 연결이 넘겨받음: 방금 연 것은 바로 멈춘다
+                    started.stop()
+                    continue
+                pipe = started
                 _live.add(pipe)
                 show_id = msg.get("show_id")
-                if msg.get("resume"):   # 끊겼다 다시 붙은 화면: 마지막 위치에서 이어서. 관객 화면은 그대로 둔다
+                if resume:   # 끊겼다 다시 붙은 화면: 마지막 위치에서 이어서. 관객 화면은 그대로 둔다
                     cue_id = msg.get("resume_cue_id")
                     pipe.record("resume", cue=cue_id)
                     log.info("연결이 다시 붙어 회차를 이어서 엶 (#%s)", cue_id)
@@ -320,8 +392,18 @@ async def ws_endpoint(ws: WebSocket):
                 else:
                     audience.publish(audience_message("none", show_id))
                 if limit_sec > 0:
-                    limit_task = asyncio.create_task(time_limit(pipe))
+                    # 처음 시작이면 새 마감, 이어 열기면 처음 정한 마감 그대로 (화면이 보낸 값은 쓰지 않고 엔진이 기억한 것만).
+                    # client_id 가 없으면 기억할 곳이 없어 예전처럼 매번 새로 센다
+                    now = time.monotonic()
+                    deadline = _deadlines.get(cid) if cid and resume else None
+                    if deadline is None:
+                        deadline = now + limit_sec
+                    if cid:
+                        _deadlines[cid] = deadline
+                    limit_task = asyncio.create_task(time_limit(pipe, deadline - now))
             elif kind == "session.end":
+                if client_id:
+                    _deadlines.pop(client_id, None)   # 끝낸 회차의 마감은 지운다
                 stop_pipe()
                 audience.publish(audience_message("end", show_id))
                 log.info("회차 종료: %s", msg.get("show_id"))
