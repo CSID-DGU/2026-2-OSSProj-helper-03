@@ -849,6 +849,29 @@ button.send-desc-button {
   border-radius: 4px;
 }
 
+/* 송출 답을 기다리는 중: 보통 0.1초 안에 답이 와서, 조금 뒤에야 보이게 한다 (송출할 때마다 번쩍이지 않게) */
+.tag-sent-sending,
+.send-done-sending {
+  color: var(--muted);
+  background: #2a2d37;
+  animation: show-late 0s 0.3s both;
+}
+
+@keyframes show-late {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* 나갔는지 모르거나 엔진이 안 내보냄 */
+.tag-sent-unsure,
+.send-done-unsure,
+.tag-sent-failed,
+.send-done-failed {
+  color: #ffe1e1;
+  background: #6b2329;
+}
+
 /* 애드리브 임시 자막 */
 
 .adlib {
@@ -984,7 +1007,8 @@ button.send-desc-button {
 
 .adlib-sent li {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
   gap: 10px;
   padding: 4px 0;
   font-size: 13px;

@@ -61,8 +61,8 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const manualBox = useRef<HTMLTextAreaElement>(null)
   // 후보를 고르기 · 고치기 시작할 때 보던 인식 목록 (아래 busy 설명)
   const [held, setHeld] = useState<{ from: number; heard: Props['recognitionLog'] } | null>(null)
-  /** 방금 누른 송출이 연결이 끊겨 나가지 않았음 (다음 송출이 나가거나 지우면 내림) */
-  const [unsent, setUnsent] = useState(false)
+  /** 방금 누른 송출이 연결이 끊겨 나가지 않았음: 그때 열려 있던 카드 (다음 송출이 나가거나 지우면 내림. 다음 애드리브에는 안 보임) */
+  const [unsentIn, setUnsentIn] = useState<string | null>(null)
   // 커서를 [ ] 안으로: 다음 그리기 뒤 한 번 (slotNext), 마우스로 눌렀으면 뗄 때 한 번 더 (slotMouse). 글자를 치면 그만둔다
   // (계속 옮기면 한글을 칠 때마다 커서가 앞으로 돌아가 '민수'가 '수민'으로 들어갔음)
   const slotNext = useRef<number | 'manual' | null>(null)
@@ -133,7 +133,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
   const edited = pieces.some((p) => editMap[p.start] !== undefined)
 
   const open = manual || picked.length > 0 || edited || ((tracking || lingering) && pieces.length > 0)
-  if (!open && unsent) setUnsent(false) // 카드가 닫히면 못 보낸 알림도 내린다 (다음 애드리브에 남지 않게)
+  const thisCard = manual ? 'manual' : `${lastSince}`
 
   const linesOf = (list: AdlibPiece[]) => list.map((p) => cleanAdlib(textOf(p))).filter(Boolean)
   const outgoing = manual ? [cleanAdlib(typed)].filter(Boolean) : linesOf(picked.length > 0 ? picked : pieces)
@@ -156,7 +156,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     setTyped('')
     setSel({ from: NaN, starts: [] })
     setEdits({ from: NaN, map: {} })
-    setUnsent(false)
+    setUnsentIn(null)
   }
 
   // 지우기 · 전부 송출: 지금까지 들린 말을 모두 보낸 것으로
@@ -169,7 +169,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
     const adlib = lines.join('\n')
     const attach = withLine && anchor ? anchor : undefined
     const ok = onSend(adlibSubtitle(adlib, attach), source, adlib, attach?.id ?? null, upTo)
-    setUnsent(!ok)
+    setUnsentIn(ok ? null : thisCard)
     return ok
   }
 
@@ -341,7 +341,7 @@ export function AdlibCard({ deviation, deviationLog, recognitionLog, now, curren
         </label>
       )}
 
-      {unsent && (
+      {unsentIn === thisCard && (
         <p className="pp-unsent" role="alert">
           연결이 끊겨 송출되지 않았어요. 다시 연결되면 한 번 더 보내 주세요
         </p>

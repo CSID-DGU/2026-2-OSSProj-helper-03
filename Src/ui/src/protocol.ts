@@ -47,6 +47,16 @@ export interface SessionStart {
   client_id?: string
 }
 
+/**
+ * (추가) 송출에 붙이는 것. link.ping 을 보내는 엔진에만 붙인다 (12/23 이전 엔진에 보내는 메시지는 전과 같음)
+ * n = 화면이 매긴 번호. 엔진이 관객에게 내보낸 뒤 같은 번호로 send.ack 를 보낸다
+ * seen = 마지막으로 받은 link.ping 의 t 그대로. 엔진은 이것으로 늦게 닿은 송출을 가려 버린다 (화면 컴퓨터의 시계는 쓰지 않음)
+ */
+export interface Numbered {
+  n?: number
+  seen?: number
+}
+
 /** 회차 종료 */
 export interface SessionEnd {
   type: 'session.end'
@@ -77,7 +87,7 @@ export type SubtitleSource = 'recognized' | 'manual'
  * 수행계획서에서는 '애드리브 임시 자막'이 이번 학기 범위 밖(Won't)이고 보조 화면에 송출 기능이 없었으므로(R3),
  * 팀 합의가 필요하다. 실서버는 받아서 회차 기록 · 로그에만 남긴다 (실제 송출은 2단계 송출 프로그램 연동).
  */
-export interface SubtitleSend {
+export interface SubtitleSend extends Numbered {
   type: 'subtitle.send'
   text: string
   source: SubtitleSource
@@ -98,14 +108,14 @@ export interface PositionSet {
  * 오롯플래닛 관객 화면은 신호 하나에 한 줄만 띄워서 한 번에 한 줄씩 보낸다. 실서버는 index 신호(암전 줄은 blackout)로
  * 바꿔 송출 채널로 보낸다 (engine/output.py).
  */
-export interface CueSend {
+export interface CueSend extends Numbered {
   type: 'cue.send'
   cue_id: number
   auto?: boolean
 }
 
 /** (추가) 관객 화면 비우기. 잘못 보낸 줄을 바로 내리거나 비상일 때. 실서버는 blackout(화면 끄기) 신호로 보낸다. */
-export interface ScreenClear {
+export interface ScreenClear extends Numbered {
   type: 'screen.clear'
 }
 
@@ -246,7 +256,18 @@ export interface LinkPing {
   t: number
 }
 
-export type ServerMessage = PositionUpdate | DeviationAlert | InputStatus | CueOnAir | EngineError | LinkPing
+/**
+ * (추가) 송출 답. sent = 관객에게 내보냈는지. 아니면 why: late(늦게 닿아 버림), no-session(이 화면이 연 회차가 없음),
+ * no-cue(모르는 큐), empty(빈 글자), channel(송출 프로그램에 신호를 못 보냄. 관객 휴대폰 화면에는 나갔을 수 있음)
+ */
+export interface SendAck {
+  type: 'send.ack'
+  n: number
+  sent: boolean
+  why?: 'late' | 'no-session' | 'no-cue' | 'empty' | 'channel'
+}
+
+export type ServerMessage = PositionUpdate | DeviationAlert | InputStatus | CueOnAir | EngineError | LinkPing | SendAck
 
 const SERVER_TYPES = new Set<ServerMessage['type']>([
   'position.update',
@@ -255,6 +276,7 @@ const SERVER_TYPES = new Set<ServerMessage['type']>([
   'cue.onair',
   'engine.error',
   'link.ping',
+  'send.ack',
 ])
 
 /** 받은 문자열을 ServerMessage로 해석. 모르는 형식이면 null */

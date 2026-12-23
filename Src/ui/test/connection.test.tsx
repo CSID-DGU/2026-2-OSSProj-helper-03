@@ -3,7 +3,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
-import type { EngineError } from '../src/protocol'
+import type { EngineError, SendAck } from '../src/protocol'
 import { FakeSocket } from './fakeSocket'
 import { position, rememberShow } from './fixtures'
 
@@ -209,5 +209,194 @@ describe('끊긴 동안 누른 송출', () => {
     key('ArrowDown')
     expect(cues()).toEqual([])
     expect(screen.getByText(/송출되지 않았습니다/)).toBeTruthy()
+  })
+})
+
+
+// link.ping 을 보내는 엔진은 송출마다 답(send.ack)도 한다. 답이 오기 전에는 '송출됨'으로 굳히지 않는다
+describe('송출이 실제로 나갔는지', () => {
+  const ping = (t: number) => engine().emit({ type: 'link.ping', t })
+  const ack = (n: number, why?: SendAck['why']) => engine().emit({ type: 'send.ack', n, sent: why === undefined, ...(why && { why }) })
+  const tags = () => screen.queryAllByText(/./, { selector: '.tag-sent' }).map((e) => e.textContent)
+  const lastCue = () => engine().sentOf('cue.send').at(-1)
+  const lastSubtitle = () => engine().sentOf('subtitle.send').at(-1)
+  const preview = () => document.querySelector('.phone-screen')?.textContent
+  const card = () => document.querySelector('.pp-last')?.textContent
+  const logged = () => (JSON.parse(localStorage.getItem('helper.adlibLog') ?? '[]') as { adlib: string }[]).map((e) => e.adlib)
+
+  it('번호와 마지막으로 받은 신호 값을 붙여 보내고, 답이 와야 송출됨으로 바뀐다', () => {
+    ping(5000)
+    ping(6000)
+    press('팀 화면')
+    key('ArrowDown')
+    expect(lastCue()).toEqual({ type: 'cue.send', cue_id: 1, auto: false, n: expect.any(Number), seen: 6000 })
+    expect(tags()).toEqual(['보내는 중'])
+    expect(preview()).toBe('…')
+    ack(lastCue()?.n ?? 0)
+    expect(tags()).toEqual(['송출됨'])
+    expect(preview()).toBe('곧 시작합니다')
+    key('ArrowDown')
+    expect(lastCue()?.cue_id).toBe(2)
+    expect(lastCue()?.n).toBeGreaterThan(engine().sentOf('cue.send')[0].n ?? Infinity)
+  })
+
+  it('답할 줄 모르는 엔진이면 예전처럼 아무것도 안 붙이고 보내자마자 송출됨으로 본다', () => {
+    press('팀 화면')
+    key('ArrowDown')
+    expect(lastCue()).toEqual({ type: 'cue.send', cue_id: 1, auto: false })
+    expect(tags()).toEqual(['송출됨'])
+    wait(10_000)
+    expect(tags()).toEqual(['송출됨'])
+  })
+
+  it("답이 2초 안에 안 오면 '안 나갔을 수 있음'. ↓ 는 같은 줄을 다시 보내고, 답이 늦게라도 오면 송출됨", () => {
+    ping(5000)
+    press('팀 화면')
+    key('ArrowDown')
+    wait(1900)
+    expect(tags()).toEqual(['보내는 중'])
+    wait(200)
+    expect(tags()).toEqual(['안 나갔을 수 있음'])
+    expect(screen.getByText(/안 나갔을 수 있습니다 · #1 /)).toBeTruthy()
+    key('ArrowDown')
+    expect(cues()).toEqual([1, 1])
+    wait(2100)
+    ack(lastCue()?.n ?? 0)
+    expect(tags()).toEqual(['송출됨'])
+    expect(screen.queryByText(/안 나갔을 수 있습니다/)).toBeNull()
+  })
+
+  it('엔진이 안 내보냈다고 답하면 까닭을 보여 준다', () => {
+    ping(5000)
+    press('팀 화면')
+    key('ArrowDown')
+    ack(lastCue()?.n ?? 0, 'late')
+    expect(tags()).toEqual(['안 나감'])
+    expect(screen.getByText(/송출되지 않았습니다 \(늦게 닿음\) · #1 /)).toBeTruthy()
+    press('관객 화면 비우기')
+    const clear = engine().sentOf('screen.clear')[0]
+    expect(screen.queryByText(/꺼진 화면/)).toBeNull()
+    ack(clear.n ?? 0)
+    expect(screen.getByText(/꺼진 화면/)).toBeTruthy()
+  })
+
+  it("팀 화면 위 알림의 '다시 보내기'는 안 나갔을 수 있는 그것을 다시 보낸다 (줄, 화면 비우기, 임시 자막)", () => {
+    ping(5000)
+    press('팀 화면')
+    key('Space')
+    key('ArrowDown')
+    wait(2100)
+    press('다시 보내기')
+    expect(cues()).toEqual([1, 1])
+    press('관객 화면 비우기')
+    wait(2100)
+    press('다시 보내기')
+    expect(engine().sentOf('screen.clear')).toHaveLength(2)
+    press('열기')
+    const box = screen.getByPlaceholderText('자막을 직접 입력')
+    fireEvent.change(box, { target: { value: '잠깐만요' } })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    wait(2100)
+    fireEvent.click(screen.getAllByRole('button', { name: '다시 보내기' })[0])
+    expect(engine().sentOf('subtitle.send').map((m) => m.text)).toEqual(['잠깐만요', '잠깐만요'])
+  })
+
+  it("팝업: 답이 없으면 '다시 보내기'가 생기고, 누르면 그 말을 다시 보낸다. 기록에는 나간 것만 남는다", () => {
+    ping(5000)
+    engine().emit(position(4))
+    typeAdlib('찻잔이 또 깨졌네')
+    press(/^송출/)
+    expect(card()).toContain('보내는 중')
+    expect(has('다시 보내기')).toBe(false)
+    wait(2100)
+    expect(card()).toContain('안 나갔을 수 있어요')
+    expect(logged()).toEqual([])
+
+    ping(9000)
+    const first = lastSubtitle()
+    press('다시 보내기')
+    expect(engine().sentOf('subtitle.send')).toHaveLength(2)
+    expect(lastSubtitle()).toEqual({ ...first, seen: 9000 })
+    expect(card()).toContain('보내는 중')
+    ack(first?.n ?? 0)
+    expect(card()).toContain('방금 보낸 자막')
+    expect(logged()).toEqual(['찻잔이 또 깨졌네'])
+  })
+
+  it('답이 오기 전에 끊기면 바로 안 나갔을 수 있다고 알리고, 다시 붙어도 저절로 보내지 않는다', () => {
+    ping(5000)
+    typeAdlib('찻잔이 또 깨졌네')
+    press(/^송출/)
+    engine().drop()
+    expect(card()).toContain('안 나갔을 수 있어요')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '다시 보내기' }).disabled).toBe(true)
+    wait(1000)
+    engine().open()
+    ping(20)
+    wait(5000)
+    expect(engine().sentOf('subtitle.send')).toEqual([])
+    press('다시 보내기')
+    expect(lastSubtitle()).toMatchObject({ text: '찻잔이 또 깨졌네', seen: 20 })
+  })
+
+  it('다시 보낸 애드리브가 그 뒤에 보낸 줄보다 나중에 나갔으면 미리보기도 애드리브다', () => {
+    ping(5000)
+    typeAdlib('찻잔이 또 깨졌네')
+    press(/^송출/)
+    const n = lastSubtitle()?.n ?? 0
+    wait(2100)
+    press('팀 화면')
+    key('ArrowDown')
+    ack(lastCue()?.n ?? 0)
+    expect(preview()).toBe('곧 시작합니다')
+    press('팝업 화면')
+    press('다시 보내기')
+    ack(n)
+    expect(preview()).toBe('찻잔이 또 깨졌네')
+  })
+
+  it("자동: 안 나갔을 수 있는 줄을 저절로 다시 보내지 않고 알린다. 누르면 보내고, 다음 줄부터는 저절로 이어 간다", () => {
+    ping(5000)
+    press('자동')
+    engine().emit(position(2))
+    expect(cues()).toEqual([2])
+    wait(2100)
+    engine().emit(position(2))
+    expect(cues()).toEqual([2])
+    press('안 나갔을 수 있어요 · 다시 보내기')
+    expect(cues()).toEqual([2, 2])
+    wait(2100)
+    engine().emit(position(3))
+    expect(cues()).toEqual([2, 2, 3])
+    ack(lastCue()?.n ?? 0)
+    expect(has('안 나갔을 수 있어요 · 다시 보내기')).toBe(false)
+  })
+
+  it('자동: 끊겼다 다시 붙은 뒤에도 답을 못 받은 줄을 저절로 보내지 않는다', () => {
+    ping(5000)
+    press('자동')
+    engine().emit(position(2))
+    reconnect()
+    ping(20)
+    engine().emit(position(2))
+    expect(cues()).toEqual([])
+    engine().emit(position(3))
+    expect(cues()).toEqual([3])
+  })
+})
+
+describe('팀 화면의 알림 보류 카드', () => {
+  const title = () => document.querySelector('.card-title')?.textContent
+
+  it('끊김 · 다시 잇는 중 · 다른 창이 이어 받음을 가려서 보여 준다', () => {
+    press('팀 화면')
+    engine().drop()
+    expect(title()).toBe('엔진 연결 끊김')
+    wait(1000)
+    engine().open()
+    engine().emit(refused(true))
+    expect(title()).toBe('회차를 다시 잇는 중')
+    engine().drop(4409)
+    expect(title()).toBe('다른 창이 이어 받음')
   })
 })

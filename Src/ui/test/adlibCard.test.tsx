@@ -266,3 +266,33 @@ describe('고르던 것 붙잡아 두기', () => {
     expect(idle()).toBe(true)
   })
 })
+
+
+describe('연결이 끊겨 못 보낸 알림', () => {
+  const notice = () => screen.queryByText(/연결이 끊겨 송출되지 않았어요/)
+
+  it('후보를 그대로 두고 알리고, 다음 송출이 나가면 내린다', () => {
+    const s = card()
+    s.onSend.mockReturnValueOnce(false)
+    press(/^전부 송출/)
+    expect(notice()).toBeTruthy()
+    expect(texts()).toHaveLength(2)
+    press(/^전부 송출/)
+    expect(notice()).toBeNull()
+    expect(s.onSend).toHaveBeenCalledTimes(2)
+  })
+
+  it('카드가 닫힌 뒤 다음 애드리브에는 남아 있지 않다', () => {
+    const s = card()
+    s.onSend.mockReturnValueOnce(false)
+    press(/^전부 송출/)
+    const back = T0 + 3000
+    s.set({ deviation: alert('adlib', T0, 5), deviationLog: [logged(T0, 5, back)], now: back + ADLIB_LINGER_MS })
+    expect(idle()).toBe(true)
+    const again = back + ADLIB_LINGER_MS + 5000
+    s.set({ deviation: alert('adlib', again), deviationLog: [logged(T0, 5, back), logged(again)], now: again })
+    s.hear(again + 1000, '찻잔이 또 깨졌네')
+    expect(texts()).toEqual(['찻잔이 또 깨졌네'])
+    expect(notice()).toBeNull()
+  })
+})

@@ -10,6 +10,7 @@
 // 복귀한 뒤의 ①은 이탈 시작 ~ 복귀 사이에 들린 말만 모은다 (돌아온 다음 줄 대사는 넣지 않음).
 
 import { useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { DELIVERY_TAG, isOut, type Delivery } from '../delivery'
 import type { SubtitleSource } from '../protocol'
 import { ADLIB_LINGER_MS } from '../settings'
 import { mergeTranscripts } from '../transcripts'
@@ -22,6 +23,8 @@ const MANUAL_LOOKBACK_MS = 10_000
 const RETURN_MSG_MARGIN_MS = 200
 
 export interface SentSubtitle {
+  /** 송출 번호 (나갔는지는 delivery.ts 로 봄) */
+  n: number
   at: number
   text: string
   source: SubtitleSource
@@ -34,6 +37,9 @@ interface Props {
   deviationLog: DeviationLogEntry[]
   recognitionLog: RecognitionEntry[]
   sent: SentSubtitle[]
+  deliveryOf: (n: number) => Delivery
+  /** 안 나갔을 수 있는 것을 다시 보내기. 연결이 끊겨 있으면 없음 */
+  onResend?: (n: number) => void
   now: number
   /** 다른 화면(팝업)에서 인식된 애드리브를 송출한 때의 마지막 인식 시각. 그 전 인식은 이미 보낸 것으로 보고 뺀다 */
   consumedFloor?: number
@@ -46,7 +52,7 @@ const clock = (ms: number) =>
 
 const SOURCE_LABEL: Record<SubtitleSource, string> = { recognized: '인식 수정', manual: '직접 작성' }
 
-export function AdlibPanel({ deviationSince, deviationLog, recognitionLog, sent, now, consumedFloor = 0, onSend }: Props) {
+export function AdlibPanel({ deviationSince, deviationLog, recognitionLog, sent, deliveryOf, onResend, now, consumedFloor = 0, onSend }: Props) {
   const [openedAt, setOpenedAt] = useState<number | null>(null) // 직접 연 시각
   const [edited, setEdited] = useState<string | null>(null) // ①을 누르거나 고치면 고정한 글자
   const [frozenAt, setFrozenAt] = useState<number | null>(null) // ①을 고정할 때 들어 있던 마지막 인식의 받은 시각
@@ -252,11 +258,20 @@ export function AdlibPanel({ deviationSince, deviationLog, recognitionLog, sent,
           {[...sent]
             .reverse()
             .slice(0, 3)
+            .map((s) => ({ ...s, status: deliveryOf(s.n) }))
             .map((s) => (
-              <li key={s.at}>
+              <li key={s.n}>
                 <time>{clock(s.at)}</time>
                 <span className="adlib-src">{SOURCE_LABEL[s.source]}</span>
                 <span className="adlib-text">{s.text}</span>
+                {s.status.status !== 'sent' && (
+                  <span className={`send-done send-done-${s.status.status}`}>{DELIVERY_TAG[s.status.status]}</span>
+                )}
+                {!isOut(s.status) && (
+                  <button className="ghost small" disabled={!onResend} onClick={() => onResend?.(s.n)}>
+                    다시 보내기
+                  </button>
+                )}
               </li>
             ))}
         </ol>

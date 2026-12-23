@@ -650,6 +650,26 @@
   color: #7a5200;
 }
 
+/* 보냈는데 나갔는지 모르거나 엔진이 안 내보냄: 까닭과 다시 보내기 */
+.pp .pp-unsure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* 보내는 중: 보통 0.1초 안에 답이 와서, 조금 뒤에야 보이게 한다 (보낼 때마다 글자가 번쩍이지 않게) */
+.pp-late {
+  animation: pp-show-late 0s 0.3s both;
+}
+
+@keyframes pp-show-late {
+  from {
+    visibility: hidden;
+  }
+}
+
 /* 연결이 끊겨 방금 누른 송출이 나가지 않았음 (송출 버튼 바로 위) */
 .pp-unsent {
   padding: 8px 10px;

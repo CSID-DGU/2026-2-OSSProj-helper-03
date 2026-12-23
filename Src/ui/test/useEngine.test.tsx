@@ -328,6 +328,31 @@ describe('전달만 멈춘 연결 (패킷만 사라지는 와이파이 끊김)',
     expect(state().connection).toBe('open')
   })
 
+  it('공연 중에 link.ping 을 모르는 엔진으로 바뀌면 두 번만 다시 붙고 그 뒤로는 끊지 않는다', () => {
+    connected()
+    pinged(1)
+    FakeSocket.last.drop()
+    wait(1000)
+    FakeSocket.last.open()
+    wait(8000) // 7 ~ 8초에 버림
+    FakeSocket.last.open()
+    wait(8000)
+    FakeSocket.last.open()
+    const n = FakeSocket.all.length
+    wait(120_000)
+    expect(FakeSocket.all).toHaveLength(n)
+  })
+
+  it('다시 붙자마자 신호가 한 번도 안 와도 알아챈다', () => {
+    connected()
+    pinged(1)
+    FakeSocket.last.drop()
+    wait(1000)
+    FakeSocket.last.open()
+    wait(8000)
+    expect(FakeSocket.all).toHaveLength(3)
+  })
+
   it('처음 붙는 연결은 오래 걸려도 기다린다 (꺼져 있던 배포본이 켜지는 데 10초 넘게 걸림)', () => {
     renderHook(() => useEngine())
     wait(60_000)

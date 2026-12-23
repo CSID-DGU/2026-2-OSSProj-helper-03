@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react'
+import type { Delivery } from './delivery'
 import {
   parseServerMessage,
   type ClientMessage,
+  type CueSend,
   type CueOnAir,
   type DeviationAlert,
   type DeviationType,
@@ -9,7 +11,10 @@ import {
   type InputStatus,
   type LinkPing,
   type PositionUpdate,
+  type ScreenClear,
+  type SendAck,
   type ServerMessage,
+  type SubtitleSend,
 } from './protocol'
 
 /** 엔진 주소. 실서버와 모의 서버 모두 기본값을 쓴다. .env.local의 VITE_ENGINE_URL로 바꿀 수 있다. */
@@ -119,6 +124,10 @@ export interface EngineState {
   resuming?: boolean
   /** 이어 열기가 '동시 회차'로 거절돼 다시 시도하는 중이면 처음 거절된 시각과 가장 최근에 거절된 시각 */
   rejoin?: { since: number; at: number } | null
+  /** 송출 번호별로 나갔는지. 답할 줄 모르는 엔진에 보낸 것은 바로 '나감' (delivery.ts 의 deliveryOf 로 봄) */
+  sends?: Record<number, Delivery>
+  /** 마지막으로 나간 것이 확인된 송출 번호 (지금 관객 화면에 있는 것) */
+  airing?: number | null
 }
 
 const initialState: EngineState = {
@@ -136,11 +145,16 @@ const initialState: EngineState = {
   error: null,
   resuming: false,
   rejoin: null,
+  sends: {},
+  airing: null,
 }
 
 type Action =
   | { kind: 'connection'; connection: Connection }
-  | { kind: 'message'; msg: Exclude<ServerMessage, LinkPing>; at: number }
+  | { kind: 'message'; msg: Exclude<ServerMessage, LinkPing | SendAck>; at: number }
+  /** 송출을 보냄. answers = 엔진이 답할 줄 앎 */
+  | { kind: 'aired'; n: number; answers: boolean }
+  | { kind: 'answer'; n: number; delivery: Delivery }
   | { kind: 'reset' }
   | { kind: 'resumed'; at: number }
 
@@ -152,7 +166,20 @@ function reducer(state: EngineState, action: Action): EngineState {
         connection: action.connection,
         opens: state.opens + (action.connection === 'open' ? 1 : 0),
         rejoin: null,
+        // 답을 받기 전에 끊긴 송출은 나갔는지 알 수 없다. 다시 붙어도 답은 오지 않는다
+        sends: action.connection === 'open' ? state.sends : unanswered(state.sends),
       }
+    case 'aired': {
+      const sends = { ...state.sends, [action.n]: { status: action.answers ? 'sending' : 'sent' } satisfies Delivery }
+      return action.answers ? { ...state, sends } : { ...state, sends, airing: action.n }
+    }
+    case 'answer': {
+      const now = state.sends?.[action.n]
+      // 지난 회차의 것이거나, 2초가 지난 것으로 바꾸려는데 이미 답이 왔음
+      if (!now || (action.delivery.status === 'unsure' && now.status !== 'sending')) return state
+      const airing = action.delivery.status === 'sent' ? action.n : state.airing
+      return { ...state, sends: { ...state.sends, [action.n]: action.delivery }, airing }
+    }
     case 'reset':
       // 다시 잇는 중이었으면 그만둔다 (연결은 열려 있음)
       return { ...initialState, connection: state.connection === 'rejoining' ? 'open' : state.connection, opens: state.opens }
@@ -202,6 +229,11 @@ function reducer(state: EngineState, action: Action): EngineState {
   }
 }
 
+function unanswered(sends: EngineState['sends']): EngineState['sends'] {
+  if (!sends || !Object.values(sends).some((d) => d.status === 'sending')) return sends
+  return Object.fromEntries(Object.entries(sends).map(([n, d]) => [n, d.status === 'sending' ? { status: 'unsure' as const } : d]))
+}
+
 /** 인식 글자가 있는 위치 갱신만 남긴다. 직전과 같은 큐·같은 글자면 건너뛴다. */
 function logRecognition(log: RecognitionEntry[], msg: PositionUpdate, at: number): RecognitionEntry[] {
   const transcript = msg.transcript?.trim()
@@ -245,6 +277,8 @@ const QUIET_MS = 6000
 const QUIET_CHECK_MS = 1000
 /** 다시 붙는 연결이 이 시간 안에 안 열리면 버리고 다시 시도한다 (멈춘 동안 새로 붙으려 하면 열리지도 닫히지도 않음) */
 const CONNECT_MS = 8000
+/** 송출 답이 이만큼 안 오면 '안 나갔을 수 있어요'로 바꾼다 (보통 0.1초 안에 옴. 늦게라도 답이 오면 그것으로 바꿈) */
+const ANSWER_MS = 2000
 
 /** 엔진과 WebSocket으로 연결하고, 받은 메시지를 화면용 상태로 모은다. 끊기면 자동으로 다시 연결한다. */
 // attempt 가 바뀌면 주소가 같아도 새로 연결한다 (틀린 접속 코드로 '연결'을 다시 누른 때)
@@ -252,15 +286,21 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   const [state, dispatch] = useReducer(reducer, initialState)
   const socketRef = useRef<WebSocket | null>(null)
   const reconnectRef = useRef<() => void>(() => {})
+  /** 이 엔진이 link.ping 을 보내고 송출에 답할 줄 아는지, 지금 연결에서 마지막으로 받은 link.ping 의 t */
+  const link = useRef<{ answers: boolean; seen: number | null }>({ answers: false, seen: null })
+  const sendCount = useRef(0)
+  const answerTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
 
   useEffect(() => {
     let retryMs = RETRY_MIN_MS
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     let disposed = false
     let connectTimer: ReturnType<typeof setTimeout> | undefined
-    /** 이 엔진이 link.ping 을 보낼 줄 아는지. 모르면 예전처럼 브라우저가 끊겼다고 할 때까지 기다린다 */
-    let pings = false
-    /** 지금 연결에서 마지막으로 무엇이든 받은 때 (performance.now). 이 연결에 link.ping 이 온 적이 없으면 null */
+    // link.ping 을 모르는 엔진이면 예전처럼 브라우저가 끊겼다고 할 때까지 기다린다
+    link.current = { answers: false, seen: null }
+    /** 신호가 한 번도 안 온 채 버린 연결이 잇달아 몇 번인지. 두 번이면 예전 엔진으로 바뀐 것으로 보고 더 버리지 않는다 */
+    let mute = 0
+    /** 지금 연결에서 마지막으로 무엇이든 받은 때 (performance.now). 신호를 기다리지 않는 연결이면 null */
     let heardAt: number | null = null
     /** 조용한 것을 한 번 봤음. 화면이 멈췄다 깨어나면 쌓인 메시지보다 이 확인이 먼저 돌 수 있어 한 번 더 보고 버린다 */
     let suspect = false
@@ -285,7 +325,8 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
       const ws = new WebSocket(url)
       socketRef.current = ws
       heardAt = null
-      if (pings) {
+      link.current.seen = null
+      if (link.current.answers) {
         connectTimer = setTimeout(() => {
           abandon(ws)
           retry()
@@ -295,6 +336,7 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
       ws.onopen = () => {
         clearTimeout(connectTimer)
         retryMs = RETRY_MIN_MS
+        if (link.current.answers) heardAt = performance.now()
         ws.send(JSON.stringify({ type: 'link.hello' } satisfies ClientMessage))
         dispatch({ kind: 'connection', connection: 'open' })
       }
@@ -303,8 +345,11 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
         suspect = false
         if (heardAt !== null) heardAt = performance.now()
         if (msg?.type === 'link.ping') {
-          pings = true
+          link.current = { answers: true, seen: msg.t }
           heardAt = performance.now()
+          mute = 0
+        } else if (msg?.type === 'send.ack') {
+          dispatch({ kind: 'answer', n: msg.n, delivery: msg.sent ? { status: 'sent' } : { status: 'failed', why: msg.why } })
         } else if (msg) dispatch({ kind: 'message', msg, at: Date.now() })
         else console.warn('[engine] 알 수 없는 메시지', event.data)
       }
@@ -331,6 +376,7 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
         return
       }
       console.warn('[engine] 연결은 열려 있는데 신호가 끊겨 새로 붙음')
+      if (link.current.seen === null && ++mute >= 2) link.current.answers = false
       abandon(ws)
       connect()
     }, QUIET_CHECK_MS)
@@ -357,6 +403,22 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
     return true
   }, [])
 
+  /** 관객에게 나가는 것을 보낸다. 송출 번호를 돌려주고, 연결이 안 돼 있으면 null. 나갔는지는 state.sends 에 번호로 들어온다.
+   *  again = 다시 보내는 송출의 번호 (같은 번호로 다시 보내서 상태가 이어짐) */
+  const air = useCallback(
+    (msg: SubtitleSend | CueSend | ScreenClear, again?: number): number | null => {
+      const { answers, seen } = link.current
+      const n = again ?? sendCount.current + 1
+      if (!send(answers ? { ...msg, n, ...(seen !== null && { seen }) } : msg)) return null
+      sendCount.current = Math.max(sendCount.current, n)
+      dispatch({ kind: 'aired', n, answers })
+      clearTimeout(answerTimers.current.get(n))
+      if (answers) answerTimers.current.set(n, setTimeout(() => dispatch({ kind: 'answer', n, delivery: { status: 'unsure' } }), ANSWER_MS))
+      return n
+    },
+    [send],
+  )
+
   /** 브라우저 소리 입력 회차에서 소리 조각(PCM16)을 보냄. 연결이 안 돼 있으면 버림 */
   const sendAudio = useCallback((pcm: ArrayBuffer) => {
     const ws = socketRef.current
@@ -372,5 +434,5 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   /** 다시 연결하지 않는 상태(taken)에서 새로 연결한다 (회차를 끝내고 시작 화면으로 돌아갈 때) */
   const reconnect = useCallback(() => reconnectRef.current(), [])
 
-  return { state, send, sendAudio, reset, resumed, reconnect }
+  return { state, send, air, sendAudio, reset, resumed, reconnect }
 }

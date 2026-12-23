@@ -8,7 +8,7 @@ import { openPopoutWindow } from './popoutWindow'
 import { captureErrorMessage, startCapture, type Capture } from './browserAudio'
 import type { Cue } from './cues'
 import { isBrowserInput, wireInput, type InputChoice } from './inputs'
-import type { ClientMessage, SubtitleSource } from './protocol'
+import type { CueSend, ScreenClear, SubtitleSend, SubtitleSource } from './protocol'
 import { DEFAULT_ALERT_THRESHOLD } from './settings'
 import { teamShortcuts } from './shortcuts'
 import { StartPanel, type StartRequest } from './StartPanel'
@@ -42,7 +42,7 @@ export default function App() {
   const [code, setCode] = useState(initialCode)
   /** '연결'을 누른 횟수. 같은 코드로 다시 눌러도 새로 연결해 본다 */
   const [attempt, setAttempt] = useState(0)
-  const { state, send, sendAudio, reset, resumed, reconnect } = useEngine(engineUrl(code), attempt)
+  const { state, send, air, sendAudio, reset, resumed, reconnect } = useEngine(engineUrl(code), attempt)
   const [show, setShow] = useState<Show | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
   /** 팀 화면(예전 넓은 보조 화면). 기본은 오퍼레이터 팝업 화면 */
@@ -104,18 +104,25 @@ export default function App() {
     teamShortcuts.on = dark
   }, [dark])
 
-  /** 관객에게 나가는 것(임시 자막 · 대본 큐 · 화면 비우기)을 보낸다. 못 보냈으면 false: 연결이 끊겼거나, 붙었지만 회차를
-   *  다시 잇는 중. 끊긴 동안 누른 것은 모아 두었다 나중에 보내지 않는다 (지난 자막이 한꺼번에 뜨면 안 됨). 그 대신 화면이
-   *  보낸 것으로 표시하지 않고 못 보냈다고 알린다. 예전에는 이 값을 안 봐서 안 나간 줄이 '송출됨'으로 보였음 (QA 12/23) */
-  const sendOut = (msg: ClientMessage): boolean => state.connection === 'open' && send(msg)
+  /** 관객에게 나가는 것(임시 자막 · 대본 큐 · 화면 비우기)을 보내고 송출 번호를 돌려준다. 못 보냈으면 null: 연결이 끊겼거나,
+   *  붙었지만 회차를 다시 잇는 중. 끊긴 동안 누른 것은 모아 두었다 나중에 보내지 않는다 (지난 자막이 한꺼번에 뜨면 안 됨).
+   *  그 대신 화면이 보낸 것으로 표시하지 않고 못 보냈다고 알린다. 예전에는 안 나간 줄이 '송출됨'으로 보였음 (QA 12/23).
+   *  보냈어도 관객에게 나갔는지는 엔진의 답으로 안다 (delivery.ts) */
+  const sendOut = (msg: SubtitleSend | CueSend | ScreenClear, again?: number) => (state.connection === 'open' ? air(msg, again) : null)
 
-  const sendSubtitle = (by: 'popup' | 'team') => (text: string, source: SubtitleSource, upTo?: number): boolean => {
-    if (!sendOut({ type: 'subtitle.send', text, source })) return false
-    setSubtitles((list) => [...list, { at: Date.now(), text, source }])
-    if (source !== 'recognized') return true
+  const sendSubtitle = (by: 'popup' | 'team') => (text: string, source: SubtitleSource, upTo?: number): number | null => {
+    const n = sendOut({ type: 'subtitle.send', text, source })
+    if (n === null) return null
+    setSubtitles((list) => [...list, { n, at: Date.now(), text, source }])
+    if (source !== 'recognized') return n
     const at = upTo ?? state.recognitionLog[state.recognitionLog.length - 1]?.at ?? Date.now()
     setAdlibConsumed((c) => ({ ...c, [by]: Math.max(c[by], at) }))
-    return true
+    return n
+  }
+  /** 안 나갔을 수 있는 임시 자막을 오퍼레이터가 다시 보냄 (두 화면 어디서든) */
+  const resendSubtitle = (n: number) => {
+    const s = subtitles.find((e) => e.n === n)
+    if (s) sendOut({ type: 'subtitle.send', text: s.text, source: s.source }, n)
   }
 
   /** 음성인식 멈춤 / 다시 듣기. 브라우저 소리는 여기서 보내기를 멈추고, 서버 마이크 · 녹음은 엔진이 멈춘다 */
@@ -303,6 +310,7 @@ export default function App() {
           listening={listening}
           onListen={listen}
           onSendSubtitle={sendSubtitle('popup')}
+          onResend={resendSubtitle}
           onSay={(text) => send({ type: 'test.say', text })}
           onEnd={end}
           onTeamView={() => setTeamView(true)}
@@ -330,6 +338,7 @@ export default function App() {
           onEnd={end}
           onSay={(text) => send({ type: 'test.say', text })}
           onSendSubtitle={sendSubtitle('team')}
+          onResend={resendSubtitle}
           onJump={(cueId) => send({ type: 'position.set', cue_id: cueId })}
           onSendCue={(cueId, auto) => sendOut({ type: 'cue.send', cue_id: cueId, auto })}
           onClearScreen={() => sendOut({ type: 'screen.clear' })}

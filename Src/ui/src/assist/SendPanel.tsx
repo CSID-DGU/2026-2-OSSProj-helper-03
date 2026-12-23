@@ -12,6 +12,7 @@
 
 import { useEffect, useRef } from 'react'
 import type { Cue } from '../cues'
+import { DELIVERY_TAG, isOut, type Delivery } from '../delivery'
 import { SHORTCUT_HELP, shortcutEvent } from '../shortcuts'
 
 export type SendMode = 'manual' | 'auto'
@@ -19,8 +20,10 @@ export type SendMode = 'manual' | 'auto'
 /** 자동인데 지금 보내지 않고 기다리는 까닭 */
 export interface AutoHold {
   why: string
-  /** 큰 이동이라 기다릴 때만: 지금 줄을 보내서 자동을 이어 간다 (팝업 화면에는 손 송출이 없어서) */
+  /** 오퍼레이터가 누르면 지금 줄을 보내서 자동을 이어 간다. 큰 이동이거나 지금 줄이 안 나갔을 수 있을 때만 (팝업 화면에는 손 송출이 없어서) */
   resume?: () => void
+  /** 지금 줄을 보냈는데 안 나갔을 수 있어서 멈춤 (저절로 다시 보내지는 않음) */
+  unsure?: boolean
 }
 
 interface Props {
@@ -32,8 +35,8 @@ interface Props {
   passed: Cue[]
   /** 다음 상황 자막: 추천 큐 바로 뒤의 상황 설명 줄 중 아직 송출하지 않은 첫 줄 */
   desc: Cue | undefined
-  /** 이번 회차에 송출한 대본 큐 */
-  sentIds: number[]
+  /** 이번 회차에 송출한 대본 큐마다 관객에게 나갔는지 */
+  delivery: Map<number, Delivery>
   /** 대본 이탈 중이면 추천이 오래된 위치일 수 있음 */
   deviating: boolean
   /** ↓: 마지막으로 송출한 줄의 다음 줄 (아직 안 보냈으면 첫 줄) */
@@ -60,7 +63,7 @@ function BlockTag({ size }: { size: number }) {
 const KEY_TARGET = { Space: 'cue', ArrowDown: 'next', ArrowUp: 'prev' } as const
 
 export function SendPanel(props: Props) {
-  const { cue, followers, passed, desc, sentIds, deviating, next, after, prev, mode, autoHold, onSend } = props
+  const { cue, followers, passed, desc, delivery, deviating, next, after, prev, mode, autoHold, onSend } = props
   const blockSize = props.blockSize ?? (() => 1)
   // 단축키 처리는 최신 값으로 (매번 리스너를 다시 달지 않게)
   const latest = useRef({ cue, next, prev, onSend })
@@ -84,8 +87,8 @@ export function SendPanel(props: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const sent = cue !== undefined && sentIds.includes(cue.id)
-  const upcoming = followers.filter((f) => !sentIds.includes(f.id))
+  const sent = cue && delivery.get(cue.id)?.status
+  const upcoming = followers.filter((f) => !isOut(delivery.get(f.id)))
   // 다음 줄(↓)이 추천 큐 · 곧 나올 짧은 줄 · 다음 상황 자막과 같으면 그 줄에 키만 같이 적고 따로 안 보여 준다
   const nextShown = next !== undefined && next.id !== cue?.id && !upcoming.some((f) => f.id === next.id) && next.id !== desc?.id
 
@@ -99,7 +102,7 @@ export function SendPanel(props: Props) {
               {autoHold ? `자동 멈춤 · ${autoHold}` : '자동 송출 중'}
             </span>
           )}
-          {sent && <span className="send-done">송출됨</span>}
+          {sent && <span className={`send-done send-done-${sent}`}>{DELIVERY_TAG[sent]}</span>}
         </span>
       </div>
       <div className="send-row">

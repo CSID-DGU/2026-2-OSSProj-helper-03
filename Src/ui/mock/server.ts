@@ -388,6 +388,8 @@ wss.on('connection', (ws) => {
     }
     console.log('[mock] 받음:', msg)
 
+    // 번호가 붙은 송출에는 답한다 (모의 서버는 늦게 닿은 것을 가리지 않음)
+    if ('n' in msg && msg.n !== undefined) ws.send(JSON.stringify({ type: 'send.ack', n: msg.n, sent: true }))
     switch (msg.type) {
       case 'link.hello':
         clearInterval(ping)
