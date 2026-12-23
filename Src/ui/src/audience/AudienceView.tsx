@@ -46,7 +46,10 @@ export function AudienceView() {
       ws.onmessage = (e) => {
         try {
           const msg = JSON.parse(String(e.data)) as AudienceSubtitle
-          if (msg.type === 'audience.subtitle') setSub(msg)
+          if (msg.type !== 'audience.subtitle') return
+          // 엔진이 꺼졌다 켜지면 무엇이 떠 있었는지 몰라서 회차 이름 없는 빈 상태를 보낸다. 그때는 보이던 자막을 그대로 둔다
+          // (예전에는 다음 송출 전까지 '자막이 여기에 나옵니다'로 바뀌었음, QA 12/23). 새 회차가 시작된 것이면 이름이 있다
+          setSub((now) => (now && msg.kind === 'none' && msg.show_id === null ? now : msg))
         } catch {
           // 모르는 메시지는 무시
         }

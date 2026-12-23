@@ -42,7 +42,7 @@ export default function App() {
   const [code, setCode] = useState(initialCode)
   /** '연결'을 누른 횟수. 같은 코드로 다시 눌러도 새로 연결해 본다 */
   const [attempt, setAttempt] = useState(0)
-  const { state, send, air, sendAudio, reset, resumed, reconnect } = useEngine(engineUrl(code), attempt)
+  const { state, send, air, endShow, sendAudio, reset, resumed, reconnect } = useEngine(engineUrl(code), attempt)
   const [show, setShow] = useState<Show | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
   /** 팀 화면(예전 넓은 보조 화면). 기본은 오퍼레이터 팝업 화면 */
@@ -176,7 +176,7 @@ export default function App() {
         })
         .catch((e) => {
           if (run.current !== id) return
-          if (!latest.current.refused) send({ type: 'session.end', show_id: req.name })
+          if (!latest.current.refused) endShow(req.name)
           setShow(null)
           closePopout()
           setStartError(captureErrorMessage(e))
@@ -187,7 +187,7 @@ export default function App() {
   const end = () => {
     run.current++
     stopCapture()
-    if (show && !notOurs(state)) send({ type: 'session.end', show_id: show.name })
+    if (show && !notOurs(state) && state.connection !== 'taken') endShow(show.name) // 넘겨준 회차는 이어 받은 창의 것
     setShow(null)
     closePopout() // 따로 띄운 팝업 창도 닫는다
     reset() // 회차를 다시 잇는 중이었으면 그만둔다 (시작 화면의 연결 표시와 시작 버튼이 돌아오게)

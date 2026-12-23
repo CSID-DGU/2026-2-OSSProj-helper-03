@@ -12,6 +12,7 @@ import {
   type LinkPing,
   type PositionUpdate,
   type ScreenClear,
+  type SessionEnd,
   type SendAck,
   type ServerMessage,
   type SubtitleSend,
@@ -289,6 +290,8 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   /** 이 엔진이 link.ping 을 보내고 송출에 답할 줄 아는지, 지금 연결에서 마지막으로 받은 link.ping 의 t */
   const link = useRef<{ answers: boolean; seen: number | null }>({ answers: false, seen: null })
   const sendCount = useRef(0)
+  /** 보냈는데 아직 답이 없는(또는 끊겨서 못 보낸) 회차 종료. 다시 붙으면 보낸다 */
+  const ending = useRef<SessionEnd | null>(null)
   const answerTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
 
   useEffect(() => {
@@ -345,10 +348,13 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
         suspect = false
         if (heardAt !== null) heardAt = performance.now()
         if (msg?.type === 'link.ping') {
+          // 이 연결의 첫 신호: 엔진이 답할 줄 아는 것을 알았으니, 끊긴 동안 누른 회차 종료를 이제 보낸다
+          if (link.current.seen === null && ending.current) ws.send(JSON.stringify(ending.current))
           link.current = { answers: true, seen: msg.t }
           heardAt = performance.now()
           mute = 0
         } else if (msg?.type === 'send.ack') {
+          if (msg.n === ending.current?.n) ending.current = null
           dispatch({ kind: 'answer', n: msg.n, delivery: msg.sent ? { status: 'sent' } : { status: 'failed', why: msg.why } })
         } else if (msg) dispatch({ kind: 'message', msg, at: Date.now() })
         else console.warn('[engine] 알 수 없는 메시지', event.data)
@@ -399,9 +405,22 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   const send = useCallback((msg: ClientMessage): boolean => {
     const ws = socketRef.current
     if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    if (msg.type === 'session.start') ending.current = null // 새 회차를 열면 지난 회차의 종료는 필요 없다
     ws.send(JSON.stringify(msg))
     return true
   }, [])
+
+  /** 회차를 끝낸다. 끊겨 있거나 답이 오기 전에 끊기면 다시 붙은 뒤 한 번 더 보낸다: 예전에는 끊긴 동안 누르면 관객 화면이
+   *  마지막 자막에 머물렀음 (QA 12/23). 답할 줄 모르는 엔진이면 예전처럼 지금 한 번만 (그 엔진은 다른 사람의 관객 화면도 끝내서) */
+  const endShow = useCallback(
+    (showId: string) => {
+      const msg: SessionEnd = { type: 'session.end', show_id: showId, client_id: CLIENT_ID }
+      const n = ++sendCount.current
+      const sent = send(link.current.answers ? { ...msg, n } : msg)
+      ending.current = sent && !link.current.answers ? null : { ...msg, n }
+    },
+    [send],
+  )
 
   /** 관객에게 나가는 것을 보낸다. 송출 번호를 돌려주고, 연결이 안 돼 있으면 null. 나갔는지는 state.sends 에 번호로 들어온다.
    *  again = 다시 보내는 송출의 번호 (같은 번호로 다시 보내서 상태가 이어짐) */
@@ -434,5 +453,5 @@ export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   /** 다시 연결하지 않는 상태(taken)에서 새로 연결한다 (회차를 끝내고 시작 화면으로 돌아갈 때) */
   const reconnect = useCallback(() => reconnectRef.current(), [])
 
-  return { state, send, air, sendAudio, reset, resumed, reconnect }
+  return { state, send, air, endShow, sendAudio, reset, resumed, reconnect }
 }

@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
+import { CLIENT_ID } from '../src/useEngine'
 import { FakeSocket } from './fakeSocket'
 import { alert, position, rememberShow } from './fixtures'
 
@@ -207,7 +208,7 @@ describe('끊겼다 다시 붙기', () => {
 
   it('회차를 끝낸 뒤에는 다시 붙어도 열지 않는다', () => {
     endShow()
-    expect(engine().sentOf('session.end')).toEqual([{ type: 'session.end', show_id: '시험 공연' }])
+    expect(engine().sentOf('session.end')).toEqual([{ type: 'session.end', show_id: '시험 공연', client_id: CLIENT_ID }])
     reconnect()
     expect(engine().sent).toEqual([])
   })

@@ -58,9 +58,11 @@ export interface Numbered {
 }
 
 /** 회차 종료 */
-export interface SessionEnd {
+export interface SessionEnd extends Numbered {
   type: 'session.end'
   show_id: string
+  /** (추가) 어느 화면의 회차인지. 끊긴 동안 누른 종료를 다시 붙은 뒤 새 연결로 보내도 엔진이 그 회차를 끝낼 수 있게 */
+  client_id?: string
 }
 
 /** 설정 변경 */

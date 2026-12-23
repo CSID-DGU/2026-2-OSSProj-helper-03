@@ -18,7 +18,7 @@
         · 시간 제한(HELPER_MAX_SESSION_SEC)의 마감 시각을 client_id 별로 기억해서, resume 으로 이어 열면 남은 시간만 쓴다
           (예전에는 이어 열 때마다 처음부터 다시 셌음). 마감이 지난 이어 열기는 열지 않고 limit 오류. session.end 로 지움
 - (바이너리)                         : browser 회차에서 브라우저가 보낸 소리 (16kHz 모노 PCM16 조각)
-- session.end   {show_id}           : 멈춤
+- session.end   {show_id, client_id?} : 멈춤. client_id 가 있으면 끊긴 동안 누른 종료를 화면이 다시 붙어 새 연결로 보내도 그 회차를 끝낸다
 - test.say {text}                   : 대사 입력 테스트 회차에서, 친 글자를 음성인식 결과 한 번으로 보고 추적
 - subtitle.send {text, source}      : 애드리브 임시 자막 송출 → 오롯플래닛 emergence 신호
 - cue.send {cue_id, auto}           : 대본 큐 송출 (한 번에 한 줄) → index 신호 (암전 줄은 blackout). auto = 화면의 '자막 넘기기 자동'이
@@ -457,6 +457,15 @@ async def ws_endpoint(ws: WebSocket):
                         _deadlines[cid] = deadline
                     limit_task = asyncio.create_task(time_limit(pipe, deadline - now))
             elif kind == "session.end":
+                cid = client_id_of(msg)
+                if cid and not pipe:
+                    # 끊긴 동안 '회차 종료'를 누른 화면이 다시 붙어 보낸 것. 엔진이 예전 연결이 끊긴 줄 아직 모르면 그 회차를 멈춘다
+                    me = cid
+                    show_id = msg.get("show_id")
+                    _deadlines.pop(cid, None)
+                    holder = _seats.get(cid)
+                    if holder and holder is not hand_over:
+                        holder()
                 if client_id:
                     _deadlines.pop(client_id, None)   # 끝낸 회차의 마감은 지운다
                 ours = may_air()

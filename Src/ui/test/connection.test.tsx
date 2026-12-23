@@ -61,7 +61,8 @@ describe('같은 화면이 회차를 넘겨받기', () => {
     press('처음으로')
     expect(FakeSocket.all).toHaveLength(2)
     engine().open()
-    expect(starts()).toEqual([]) // 끝낸 회차를 이어 열지 않음
+    engine().emit({ type: 'link.ping', t: 20 })
+    expect(engine().sent).toEqual([]) // 끝낸 회차를 이어 열지도, 이어 받은 창의 회차를 끝내지도 않음
     press('시작')
     expect(starts()).toHaveLength(1)
     expect(starts()[0].resume).toBeUndefined()
@@ -398,5 +399,69 @@ describe('팀 화면의 알림 보류 카드', () => {
     expect(title()).toBe('회차를 다시 잇는 중')
     engine().drop(4409)
     expect(title()).toBe('다른 창이 이어 받음')
+  })
+})
+
+
+describe("끊긴 동안 누른 '회차 종료'", () => {
+  const ends = () => engine().sentOf('session.end')
+  const ping = (t: number) => engine().emit({ type: 'link.ping', t })
+  const endShow = () => {
+    press('회차 종료')
+    wait(600)
+    press('정말 종료?')
+  }
+
+  it('다시 붙으면 그때 보낸다. 엔진이 답할 때까지 연결마다 한 번씩만', () => {
+    ping(5000)
+    engine().drop()
+    endShow()
+    expect(has('시작')).toBe(true)
+    wait(1000)
+    engine().open()
+    expect(ends()).toEqual([])
+    ping(20)
+    ping(1020)
+    const [end] = ends()
+    expect(ends()).toEqual([{ type: 'session.end', show_id: '시험 공연', client_id: expect.any(String), n: expect.any(Number) }])
+    expect(starts()).toEqual([])
+
+    reconnect() // 답을 받기 전에 또 끊김
+    ping(20)
+    expect(ends()).toEqual([end])
+    engine().emit({ type: 'send.ack', n: end.n ?? 0, sent: true })
+    reconnect()
+    ping(20)
+    expect(ends()).toEqual([])
+  })
+
+  it('보냈는데 답이 오기 전에 끊겨도 다시 보낸다', () => {
+    ping(5000)
+    endShow()
+    expect(ends()).toHaveLength(1)
+    reconnect()
+    ping(20)
+    expect(ends()).toHaveLength(1)
+  })
+
+  it('다시 붙은 엔진이 link.ping 을 모르면 보내지 않는다 (예전 엔진은 다른 사람의 관객 화면을 끝낼 수 있음)', () => {
+    engine().drop()
+    endShow()
+    wait(1000)
+    engine().open()
+    engine().emit(alive)
+    wait(10_000)
+    expect(ends()).toEqual([])
+  })
+
+  it('그사이 새 회차를 시작했으면 지난 회차의 종료는 보내지 않는다', () => {
+    ping(5000)
+    engine().drop()
+    endShow()
+    wait(1000)
+    engine().open()
+    press('시작')
+    ping(20)
+    expect(ends()).toEqual([])
   })
 })

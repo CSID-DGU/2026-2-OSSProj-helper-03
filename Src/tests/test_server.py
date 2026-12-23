@@ -638,6 +638,56 @@ def test_unsent_reasons(sample_cues, monkeypatch, clean_seats):
             ws.send_json({"type": "session.end", "show_id": "a"})
 
 
+# ── 끊긴 동안 누른 '회차 종료' ──
+
+def test_end_pressed_while_disconnected_reaches_the_audience_later(sample_cues, monkeypatch, clean_seats):
+    """끊긴 동안 '회차 종료'를 누르면 화면이 다시 붙은 뒤 새 연결로 session.end 를 보낸다 (client_id 로 누구의 회차인지 앎).
+    엔진이 예전 연결이 끊긴 줄 아직 몰라도 그 회차를 멈추고 관객 화면을 '끝'으로 바꾼다 (QA 12/23)."""
+    monkeypatch.setenv("HELPER_MAX_SESSIONS", "1")
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "600")
+    end = {"type": "session.end", "show_id": "a", "client_id": "page-1", "n": 7}
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+            b.send_json(end)
+            assert ack_of(b, 7) == {"sent": True}
+            assert srv.audience.current["kind"] == "end" and srv.audience.current["show_id"] == "a"
+            assert close_code(a) == srv.CLOSE_TAKEN
+            assert not srv._live and not srv._seats and not srv._deadlines
+            b.send_json(start_text("b", client_id="page-1"))           # 같은 연결로 다음 회차를 열 수 있다
+            wait_for(b, "input.status")
+            assert srv.audience.current["kind"] == "none" and srv.audience.current["show_id"] == "b"
+
+
+def test_end_after_the_engine_already_closed_the_old_connection(sample_cues, monkeypatch, clean_seats):
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+        with client.websocket_connect("/ws") as b:
+            b.send_json({"type": "session.end", "show_id": "a", "client_id": "page-1", "n": 1})
+            assert ack_of(b, 1) == {"sent": True} and srv.audience.current["kind"] == "end"
+
+
+def test_late_end_does_not_end_someone_elses_show(sample_cues, monkeypatch, clean_seats):
+    """그사이 다른 사람이 회차를 열었으면 뒤늦은 session.end 는 그 사람의 관객 화면을 건드리지 않는다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client:
+        with client.websocket_connect("/ws") as a:
+            a.send_json(start_text("a", client_id="page-1"))
+            wait_for(a, "input.status")
+        with client.websocket_connect("/ws") as other, client.websocket_connect("/ws") as b:
+            other.send_json(start_text("other", client_id="page-2"))
+            other.send_json({"type": "cue.send", "cue_id": line.id, "n": 1})
+            assert ack_of(other, 1) == {"sent": True}
+            shown = srv.audience.current
+            b.send_json({"type": "session.end", "show_id": "a", "client_id": "page-1", "n": 1})
+            assert ack_of(b, 1) == {"sent": False, "why": "no-session"}
+            assert srv.audience.current == shown and len(srv._live) == 1
+            other.send_json({"type": "session.end", "show_id": "other"})
+
+
 # ── 틀린 접속 코드 · 틀린 모양의 메시지 ──
 
 def test_korean_access_code_is_denied_not_crashed(monkeypatch):
