@@ -477,6 +477,7 @@ async def ws_endpoint(ws: WebSocket):
                     started.stop()
                     continue
                 pipe = started
+                last_out = None   # 앞 회차에서 내보낸 줄과 견주지 않게
                 _live.add(pipe)
                 _on_air = me
                 show_id = msg.get("show_id")

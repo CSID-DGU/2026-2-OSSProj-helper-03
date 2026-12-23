@@ -364,12 +364,13 @@ def test_fresh_start_and_session_end_reset_the_deadline(monkeypatch, clean_seats
     monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "60")
     with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
         ws.send_json(start_text(client_id="page-1"))
-        wait_for(ws, "input.status")
+        ws.send_json({"type": "screen.clear", "n": 1})
+        ack_of(ws, 1)                                              # 회차의 첫 상태(input.status)는 엔진이 마감을 적기 전에 올 수 있어, 답을 기다림
         first = srv._deadlines["page-1"]
         time.sleep(0.05)
         ws.send_json(start_text(client_id="page-1"))
-        wait_for(ws, "input.status")
-        wait_for(ws, "input.status")                               # 앞 회차가 남긴 것일 수 있어 한 번 더
+        ws.send_json({"type": "screen.clear", "n": 2})
+        ack_of(ws, 2)
         assert srv._deadlines["page-1"] > first
         ws.send_json({"type": "session.end", "show_id": "t"})
         ws.send_json(start_text(input="radio"))                    # 답(오류)이 오면 session.end 는 처리된 뒤
@@ -701,6 +702,17 @@ def test_resent_before_the_answer_goes_out_once(sample_cues, monkeypatch, clean_
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
     assert [r["cue"] for r in rows if r["kind"] == "send"] == [line.id] * 4 + [later.id]
     assert len([r for r in rows if r["kind"] == "signal" and r["signal"] == "index"]) == 5
+
+
+def test_same_line_in_a_new_session_goes_out_again(sample_cues, clean_seats):
+    """같은 연결에서 회차를 새로 열고 바로 같은 줄을 보내면, 앞 회차에서 이미 내보낸 것으로 보지 않고 내보낸다."""
+    line = next(c for c in sample_cues if c.type == "dialogue")
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        seen = srv.now_ms()                                        # 두 번 다 첫 송출보다 앞선 신호까지만 받은 것으로
+        for n in (1, 2):
+            ws.send_json(start_text("가", client_id="page-1"))
+            ws.send_json({"type": "cue.send", "cue_id": line.id, "n": n, "seen": seen})
+            assert ack_of(ws, n) == {"sent": True} and srv.audience.current["kind"] == "line"
 
 
 def test_sends_on_a_taken_over_connection_are_dropped(sample_cues, monkeypatch, clean_seats):
