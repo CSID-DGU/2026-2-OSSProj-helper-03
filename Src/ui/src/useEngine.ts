@@ -36,7 +36,7 @@ const CLOSE_DENIED = 4401
 export interface DeviationLogEntry {
   since: number
   deviationType: DeviationType
-  /** 아직 이탈 중이면 null */
+  /** 아직 이탈 중이거나, 위치를 모르는 채 닫았으면 (resumed) null */
   returnCueId: number | null
   /** 복귀 알림을 받은 시각. 아직 이탈 중이면 null */
   returnedAt: number | null
@@ -113,7 +113,11 @@ function reducer(state: EngineState, action: Action): EngineState {
       // 이어서 연 회차는 끊기기 전 이탈을 모르므로 화면에서 닫는다 (약한 알림으로 닫아 복귀 강조 · 추천 고정은 안 함)
       const open = state.deviation !== null && state.deviation.return_cue_id === null
       if (!open || !state.deviation) return state
-      if (!state.position) return { ...state, deviation: null, deviationAt: null }
+      const { since } = state.deviation
+      if (!state.position) {
+        const deviationLog = state.deviationLog.map((e) => (e.since === since ? { ...e, returnedAt: action.at } : e))
+        return { ...state, deviation: null, deviationAt: null, deviationLog }
+      }
       const closed: DeviationAlert = { ...state.deviation, return_cue_id: state.position.cue_id, soft: true }
       return { ...state, deviation: closed, deviationAt: action.at, deviationLog: logDeviation(state.deviationLog, closed, action.at) }
     }

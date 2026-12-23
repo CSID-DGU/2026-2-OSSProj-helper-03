@@ -31,7 +31,7 @@ export function DeviationTimeline({ log, now, dismissed = [] }: Props) {
         <ol className="timeline-list">
           {[...log].reverse().map((entry) => {
             const closed = dismissed.includes(entry.since)
-            const during = entry.returnCueId === null && !closed
+            const during = entry.returnedAt === null && !closed
             return (
               <li key={entry.since} className={during ? 'timeline-during' : undefined}>
                 <time>{clock(entry.since)}</time>
@@ -46,7 +46,7 @@ export function DeviationTimeline({ log, now, dismissed = [] }: Props) {
                       ? `진행 중 ${seconds(now - entry.since)}`
                       : duration((entry.returnedAt ?? now) - entry.since)}
                 </span>
-                <span className="timeline-return">{during || closed ? '' : `→ #${entry.returnCueId}`}</span>
+                <span className="timeline-return">{during || closed || entry.returnCueId === null ? '' : `→ #${entry.returnCueId}`}</span>
               </li>
             )
           })}

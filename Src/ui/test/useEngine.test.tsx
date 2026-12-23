@@ -86,12 +86,18 @@ describe('이어서 연 회차 (resumed)', () => {
     expect(state().deviationLog).toEqual([{ since: T0, deviationType: 'adlib', returnCueId: 4, returnedAt: T0 + 7000, soft: true }])
   })
 
-  it('위치를 모르면 알림만 지운다', () => {
+  it('위치를 모르면 알림을 지우고, 기록은 돌아온 줄 없이 닫는다', () => {
     const { state, engine } = connected()
     FakeSocket.last.emit(alert('adlib', T0))
     act(() => engine().resumed(T0 + 7000))
     expect(state().deviation).toBeNull()
     expect(state().deviationAt).toBeNull()
+    expect(state().deviationLog).toEqual([{ since: T0, deviationType: 'adlib', returnCueId: null, returnedAt: T0 + 7000, soft: false }])
+    wait(600_000)
+    expect(timeline(state())).toMatch(/애드리브7초$/) // '진행 중'도, 없는 줄 번호도 안 나옴
+
+    FakeSocket.last.emit(alert('adlib', T0)) // 늦게 온 시작 알림이 다시 열지 않음
+    expect(state().deviationLog[0].returnedAt).toBe(T0 + 7000)
   })
 
   it('열린 이탈이 없거나 이미 복귀했으면 아무것도 바꾸지 않는다', () => {
