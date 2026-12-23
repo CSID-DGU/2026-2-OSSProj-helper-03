@@ -216,7 +216,8 @@ class Pipeline:
             shown = self.aligner.shown         # 화면 줄 (보통은 추적 위치 step.cue)
             conf = self.aligner.confidence     # 화면 줄을 믿을 만한 정도 (이번 글자의 맞춤 점수가 아님)
             song = self._segment() == "song"
-            alert = self.detector.update(step, self.aligner.pos, int(time.time() * 1000), hold=song)
+            alert = self.detector.update(step, self.aligner.pos, int(time.time() * 1000), hold=song,
+                                         audio_ms=int(audio_end * 1000))
         if step.heard or shown is not before:
             latency_ms = (self.source.now_audio() - audio_end) * 1000 / self.speed
             passed = [c.id for c in step.passed]

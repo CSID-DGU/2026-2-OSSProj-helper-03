@@ -435,6 +435,37 @@ def test_early_soft_alert_when_second_miss_comes_just_under_a_second():
     assert old.update(miss(), 1, 1950) is None
 
 
+def test_early_soft_alert_counts_sound_time_not_arrival():
+    """인식 시간이 흔들려 소리로는 1초 떨어진 안 맞는 결과 두 번이 0.5초 간격으로 와도 약한 알림을 낸다. 앞 조각이 더 늦게
+    와도 같다. 소리 시각이 0.8초에 못 미치면 안 냄. 이탈 알림(2초)은 예전처럼 온 시각으로 잰다."""
+    for second in (12000, 10000):              # 뒤 조각 / 뒤늦게 온 앞 조각
+        d = DeviationDetector()
+        assert d.update(move(1), 1, 11000, audio_ms=9500) is None
+        assert d.update(miss(), 1, 12400, audio_ms=11000) is None
+        early = d.update(miss(), 1, 12900, audio_ms=second)
+        assert early and early.soft and early.since == 12400
+        assert d.update(miss(), 1, 14300, audio_ms=13000) is None
+        hard = d.update(miss(), 1, 14400, audio_ms=13100)
+        assert hard and not hard.soft and hard.since == 12400
+    for kw in ({}, {"audio_ms": 11500}):       # 소리 시각을 안 주면 온 시각으로 / 소리로 0.5초
+        d = DeviationDetector()
+        d.update(move(1), 1, 11000, audio_ms=None if not kw else 9500)
+        d.update(miss(), 1, 12400, audio_ms=None if not kw else 11000)
+        assert d.update(miss(), 1, 12900 if not kw else 13900, **kw) is None
+
+
+def test_pipeline_gives_detector_the_sound_time(sample_cues, silence, monkeypatch):
+    """실시간 파이프라인도 조각 소리의 끝 시각을 감지기에 넘긴다."""
+    seen, update = [], DeviationDetector.update
+
+    def spy(self, step, idx, now_ms, hold=False, audio_ms=None):
+        seen.append(audio_ms)
+        return update(self, step, idx, now_ms, hold, audio_ms)
+    monkeypatch.setattr(DeviationDetector, "update", spy)
+    run_pipeline(sample_cues, silence, [c.spoken for c in sample_cues[:3]])
+    assert seen and all(isinstance(t, int) for t in seen) and seen == sorted(seen) and 0 < seen[-1] <= len(silence) / 16
+
+
 def test_early_soft_alert_closes_after_quiet():
     """먼저 보낸 약한 알림 뒤 5초(early_ttl) 동안 안 맞는 말이 없으면(조용해짐) 약한 복귀로 닫는다. 안 닫으면 화면 카드가
     떠 있고 자동 넘기기가 멈춘 채로 남았음. early_ttl_sec=0 이면 안 닫음.

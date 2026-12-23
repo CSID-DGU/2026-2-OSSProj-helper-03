@@ -56,7 +56,7 @@ def replay(cues, records, aligner_kw=None, detector_kw=None, song_hold=True, pos
         if positions is not None and (not positions or positions[-1][1].id != al.current.id):
             positions.append((now, al.current))
         hold = song_hold and al.current.type == "lyric"
-        alert = det.update(step, al.pos, int(now * 1000), hold=hold)
+        alert = det.update(step, al.pos, int(now * 1000), hold=hold, audio_ms=int(r["chunk_end"] * 1000))
         if alert:
             alerts.append((now, alert))
         if not states or states[-1][1] != det.state:
