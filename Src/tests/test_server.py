@@ -545,6 +545,40 @@ def test_stuck_connection_does_not_get_the_stopped_show_back(sample_cues, stops_
             assert send_by_hand(new, line.id) == BY_HAND
 
 
+def moved_to(ws, cue_id: int):
+    """위치 맞추기를 보내고 엔진이 돌려준 위치 (아무것도 안 돌려주면 None)."""
+    ws.send_json({"type": "position.set", "cue_id": cue_id})
+    ws.send_json({"type": "cue.send", "cue_id": None, "n": 77})      # 답이 꼭 오는 것을 뒤에 보내 처리가 끝난 것을 앎
+    while (got := ws.receive_json()).get("n") != 77:
+        if got["type"] == "position.update":
+            assert (got["confidence"], got["transcript"]) == (1.0, "")
+            assert ack_of(ws, 77)["sent"] is False
+            return got["cue_id"]
+
+
+def test_stopped_show_can_still_be_moved_by_its_owner(sample_cues, stops_soon):
+    """멈춘 뒤에도 대본 목록에서 줄을 옮길 수 있다. 화면은 엔진이 돌려준 위치로만 옮겨서, 전에는 멈춘 자리부터 한 줄씩 다 보내야 했음 (QA 12/24)."""
+    spoken = [c.id for c in sample_cues if c.type in ("dialogue", "lyric")]
+    sound = next(c.id for c in sample_cues if c.type not in ("dialogue", "lyric"))
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as other:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(start_text("가", client_id="page-1"))
+            assert wait_for(ws, "engine.error")["during"] == "limit"
+            before = srv.audience.current
+            assert [moved_to(ws, i) for i in (spoken[4], spoken[0], sound, 9999)] == [spoken[4], spoken[0], None, None]   # 음향 줄은 회차 중에도 안 옮김
+            assert srv.audience.current == before and not srv._live and not srv._seats     # 송출이 아니고, 회차도 음성인식도 안 켜짐
+            other.send_json({"type": "link.hello", "client_id": "page-2"})
+            assert moved_to(other, spoken[4]) is None                                      # 다른 화면은 못 옮김
+        with client.websocket_connect("/ws") as ws:                                        # 끊겼다 다시 붙어도
+            ws.send_json({"type": "link.hello", "client_id": "page-1"})
+            assert moved_to(ws, spoken[4]) == spoken[4]
+            other.send_json(start_text("나", client_id="page-2"))
+            wait_for(other, "input.status")
+            assert moved_to(ws, spoken[4]) is None                                         # 그사이 다른 사람이 회차를 열었으면 그 사람 것
+            other.send_json({"type": "session.end", "show_id": "나", "client_id": "page-2", "n": 1})
+            assert ack_of(other, 1) == {"sent": True} and moved_to(other, spoken[4]) is None   # 끝낸 뒤에도
+
+
 def other_show(resume: bool = True) -> dict:
     """'다른 공연'을 여는 메시지. 큐 번호는 예시 대본과 같고 글은 다름"""
     lines = "\n".join(f"{i},{i},dialogue,,다른 대본의 {i}번 줄" for i in range(101, 108))

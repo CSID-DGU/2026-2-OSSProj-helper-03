@@ -599,6 +599,37 @@ describe('시간 제한으로 멈춘 뒤 끊겼다 다시 붙음', () => {
     expect(button().disabled).toBe(true)
   })
 
+  /** 대본 목록에서 줄을 눌러 옮김. 화면은 엔진이 돌려준 위치로만 옮긴다 */
+  const moveTo = (id: number) => {
+    fireEvent.click(document.querySelectorAll('[title="누르면 여기로 위치 맞추기"]')[id - 1])
+    expect(engine().sentOf('position.set').at(-1)).toEqual({ type: 'position.set', cue_id: id })
+    engine().emit(position(id, { confidence: 1, transcript: '' }))
+  }
+
+  it('팀 화면에서 옮긴 줄부터 Space · ↓ 로 나간다. 끊겼다 다시 붙어도 옮긴 자리 그대로다', () => {
+    press('팀 화면')
+    moveTo(9)
+    reconnect()
+    expect(starts()).toEqual([])
+    key('Space')
+    expect(cues()).toEqual([9]) // 가사는 묶음 첫 줄
+    key('ArrowDown')
+    expect(cues()).toEqual([9, 12])
+  })
+
+  it('자동이어도 옮긴 줄을 저절로 보내지 않는다. 버튼으로는 보낸다', () => {
+    press('팀 화면')
+    key('Space')
+    key('KeyA')
+    moveTo(5)
+    moveTo(6)
+    wait(3000)
+    expect(cues()).toEqual([4])
+    press('팝업 화면')
+    press('지금 줄부터 이어가기')
+    expect(cues()).toEqual([4, 6])
+  })
+
   it('음성인식 오류(recognize)는 다시 들을 수 있어 그대로 둔다', () => {
     press('처음으로')
     press('시작')

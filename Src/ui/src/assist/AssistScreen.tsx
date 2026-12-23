@@ -238,6 +238,8 @@ export function AssistScreen(props: Props) {
     const tries = cueSends.filter((s) => s.ids.includes(target)).length
     if (last && !uncertain && tries < AUTO_SEND_TRIES && canRetry(last, lastMessageAt)) return { cue: cueById.get(target), hold: null }
     if (last) return { hold: '안 나갔을 수 있음', jump: cueById.get(target), unsure: true }
+    // 멈춘 뒤 위치가 바뀌는 것은 오퍼레이터가 줄을 옮길 때뿐이다. 옮기는 것은 송출이 아니므로 저절로 보내지 않고 버튼으로만
+    if (hold === 'stopped') return { hold: '음성인식 멈춤', jump: cueById.get(target) }
     if (uncertain) return { hold: '위치 불확실' }
     if (at - triedIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
     return { cue: cueById.get(target), hold: null }

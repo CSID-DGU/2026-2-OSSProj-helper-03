@@ -36,7 +36,7 @@
       (브라우저 소리는 화면이 보내기를 멈춤). 열려 있던 이탈 알림은 약한 복귀로 닫고, 다시 켤 때 이탈 판단을 새로 시작. 회차 기록에 listen
 관객 휴대폰 자막 화면 (server/audience.py): /audience 로 붙은 휴대폰에 송출한 줄 글자를 바로 보낸다 (접속 코드 없음, 보기만)
       송출 신호는 HELPER_OUTPUT 채널로 보낸다 (engine/output.py). 기본 log 는 서버 로그와 회차 기록에만 남김
-- position.set {cue_id}             : 오퍼레이터 위치 맞추기 (추적 위치를 이 큐로, 이탈 판단도 여기서 다시)
+- position.set {cue_id}             : 오퍼레이터 위치 맞추기 (추적 위치를 이 큐로, 이탈 판단도 여기서 다시. 시간 제한으로 멈춘 뒤에는 그 위치만 돌려줌)
 GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면이 같은 녹음을 틀어 들으면서 볼 때)
 - settings.update {alert_threshold} : 지금은 기록만
 엔진 → 화면: position.update / deviation.alert / input.status / engine.error (회차를 못 엶 · 음성인식이 계속 실패 · 시간 제한)
@@ -78,10 +78,10 @@ from engine.aligner import parse_settings
 from engine.deviation import DeviationDetector
 from engine.audio_input import MicSource, PushSource, TextSource, load_wav
 from engine.config import SRC, env, env_float, env_path
-from engine.cue_loader import Cue, load_cues, parse_cues, read_json
+from engine.cue_loader import TRACK_TYPES, Cue, load_cues, parse_cues, read_json
 from engine.output import OffChannel, Signal, clear_signal, cue_signal, make_channel, text_signal
 from engine.pipeline import Pipeline, TypedInput
-from engine.protocol import engine_error
+from engine.protocol import engine_error, position_update
 from engine.session_log import SessionLog
 from engine.stt import STTEngine, make_engine
 from engine.vad import VADGate
@@ -644,7 +644,16 @@ async def ws_endpoint(ws: WebSocket):
                 except NOT_A_NUMBER:
                     log.warning("position.set: cue_id 가 숫자가 아님: %.200r", msg)
                     continue
-                if not pipe or not pipe.jump_to(cue_id):
+                if pipe:
+                    moved = pipe.jump_to(cue_id)
+                else:
+                    # 시간 제한으로 멈춘 회차: 추적기가 없으므로 그 줄을 그대로 돌려준다. 화면은 엔진이 돌려준 위치로만 옮겨서, 예전에는
+                    # 배우가 앞서 있어도 멈춘 자리부터 한 줄씩 다 보내야 했음 (QA 12/24). 음성인식은 켜지지 않는다
+                    cue = _aired[1].get(cue_id) if may_air() else None
+                    moved = cue is not None and cue.type in TRACK_TYPES
+                    if moved:
+                        emit(position_update(cue_id, 1.0, 0, ""))
+                if not moved:
                     log.warning("position.set 무시: 회차가 없거나 모르는 큐 #%s", cue_id)
             elif kind == "subtitle.send":
                 # 애드리브 임시 자막 → 긴급 문구 신호 (emergence)
