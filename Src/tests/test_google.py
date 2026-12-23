@@ -225,3 +225,106 @@ def test_check_without_key_file(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "")
     with pytest.raises(MissingConfig):
         GoogleEngine().check()
+
+
+def stuck(code=504):
+    from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
+    return DeadlineExceeded("Deadline Exceeded") if code == 504 else ServiceUnavailable("Stream removed")
+
+
+class LineClient(FakeClient):
+    """연결 하나. error 가 있으면 그 오류로 실패."""
+    def __init__(self, error=None):
+        super().__init__()
+        self.error = error
+
+    def recognize(self, request, timeout=None):
+        res = super().recognize(request, timeout)
+        if self.error:
+            raise self.error
+        return res
+
+
+def line_engine(*lines):
+    eng = engine()
+    eng.hedge, eng.lines, eng.client = len(lines), list(lines), lines[0]
+    made = []
+    eng._connect = lambda: made.append(LineClient()) or made[-1]
+    return eng, made
+
+
+def ask(eng, k=0):
+    try:
+        eng._recognize("req", k)
+    except Exception as ex:
+        return ex
+
+
+def test_hedged_copies_use_separate_lines():
+    """같은 요청 2번은 서로 다른 연결로: 하나가 막혀도 다른 연결의 답을 쓴다."""
+    bad, good = LineClient(stuck()), LineClient()
+    eng, _ = line_engine(bad, good)
+    assert eng.transcribe(np.zeros(16000, dtype="float32")) == ""
+    eng._pool.shutdown(wait=True)
+    assert len(bad.calls) == len(good.calls) == 1
+
+
+@pytest.mark.parametrize("code", [503, 504])
+def test_stuck_line_is_replaced(code):
+    """한 연결에서 두 번 연달아 응답이 없거나 끊기면 그 연결만 새로 잇는다."""
+    bad, good = LineClient(stuck(code)), LineClient()
+    eng, made = line_engine(bad, good)
+    ask(eng)
+    assert eng.lines == [bad, good] and not made      # 한 번은 그대로
+    ask(eng)
+    assert eng.lines == [made[0], good] and eng.client is made[0]
+    assert ask(eng) is None
+
+
+def test_line_failures_must_be_in_a_row():
+    line = LineClient(stuck())
+    eng, made = line_engine(line, LineClient())
+    ask(eng)
+    line.error = None
+    ask(eng)                                          # 성공하면 다시 센다
+    line.error = stuck()
+    ask(eng)
+    assert not made
+
+
+def test_other_errors_and_old_lines_do_not_reconnect():
+    """429 · 설정 오류는 연결 문제가 아님. 이미 바꾼 연결로 보냈던 요청이 늦게 실패해도 새 연결은 그대로."""
+    from google.api_core.exceptions import InvalidArgument, ResourceExhausted
+    old = LineClient(ResourceExhausted("Quota exceeded"))
+    eng, made = line_engine(old, LineClient())
+    for error in (ResourceExhausted("Quota exceeded"), InvalidArgument("400")):
+        old.error = error
+        for _ in range(3):
+            ask(eng)
+    assert not made
+    old.error = stuck()
+    ask(eng), ask(eng)
+    assert len(made) == 1
+    for _ in range(3):
+        eng._line_failed(0, old)
+    assert eng.lines[0] is made[0] and len(made) == 1
+
+
+def test_setup_makes_separate_connections(monkeypatch):
+    """채널마다 TCP 연결을 따로 쓰는 설정으로 hedge 개를 만든다 (연결은 첫 요청 때 생겨서 인터넷을 쓰지 않음)."""
+    import google.auth
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud.speech_v2.services.speech.transports import SpeechGrpcTransport
+
+    monkeypatch.setattr(google.auth, "default", lambda **kw: (AnonymousCredentials(), "p"))
+    real, options = SpeechGrpcTransport.create_channel, []
+    monkeypatch.setattr(SpeechGrpcTransport, "create_channel",
+                        classmethod(lambda cls, host, **kw: options.append((host, dict(kw["options"]))) or real(host, **kw)))
+    monkeypatch.setenv("GOOGLE_STT_HEDGE", "2")
+    monkeypatch.setenv("GOOGLE_STT_LOCATION", "us")
+    eng = GoogleEngine()
+    eng.cred, eng.project = None, "p"
+    eng.setup()
+    assert len(eng.lines) == 2 and eng.lines[0] is not eng.lines[1] and eng.client is eng.lines[0]
+    assert [h.split(":")[0] for h, _ in options] == ["us-speech.googleapis.com"] * 2
+    assert all(o["grpc.use_local_subchannel_pool"] == 1 and o["grpc.max_reconnect_backoff_ms"] <= 2000 for _, o in options)
