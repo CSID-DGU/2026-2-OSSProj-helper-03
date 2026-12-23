@@ -524,3 +524,42 @@ def test_operator_jump_to_untracked_line_goes_to_the_line_before(sample_cues):
         assert pipe.jump_to(c.id) and msgs[-1]["cue_id"] == before == pipe.aligner.current.id
     assert sample_cues[0].id != first and {c.type for c in sample_cues} >= {"sound", "notice"}
     assert not pipe.jump_to(99999)
+
+
+def test_tracking_goes_on_when_session_log_cannot_be_written(sample_cues, silence, tmp_path, caplog):
+    """디스크가 꽉 차서 회차 기록을 못 써도 추적은 이어진다 (예전에는 인식 스레드가 말없이 죽어 화면 줄이 멈췄음).
+    경고는 한 번만. 다시 쓸 수 있으면 이어서 남긴다."""
+    from engine.session_log import SessionLog
+
+    record = SessionLog(tmp_path / "s.jsonl")
+    real, full = record._f, [False]
+
+    class Disk:
+        closed = property(lambda self: real.closed)
+
+        def write(self, line):
+            if full[0]:
+                raise OSError(28, "No space left on device")
+            real.write(line)
+
+        def flush(self):
+            real.flush()
+
+        def close(self):
+            real.close()
+            if full[0]:
+                raise OSError(28, "No space left on device")
+
+    record._f = Disk()
+    record("start")
+    full[0] = True
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    msgs, _ = run(sample_cues, silence, [c.text for c in lines[:5]], record=record)
+    assert [m["cue_id"] for m in of(msgs, "position.update")] == [c.id for c in lines[:5]]
+    assert sum("회차 기록" in r.message for r in caplog.records) == 1 and real.closed
+
+    again = SessionLog(tmp_path / "s.jsonl")
+    again._failed = True
+    again("end")
+    again.close()
+    assert not again._failed and len((tmp_path / "s.jsonl").read_text(encoding="utf-8").splitlines()) == 2

@@ -15,11 +15,14 @@
 모든 줄에 wall (기록 시각, epoch ms). 대본 · 인식 글자가 들어 있으므로 저장소에 올리지 않는다 (logs/ 는 .gitignore)
 """
 import json
+import logging
 import re
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
+
+log = logging.getLogger("helper.session_log")
 
 
 class SessionLog:
@@ -28,6 +31,7 @@ class SessionLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._f = open(self.path, "a", encoding="utf-8")
         self._lock = threading.Lock()   # 인식 스레드 · 서버 스레드에서 같이 부름
+        self._failed = False            # 바로 앞 줄을 못 썼나 (같은 경고를 되풀이하지 않게)
 
     @classmethod
     def open_in(cls, folder: Path, show_id: str = "") -> "SessionLog":
@@ -39,10 +43,23 @@ class SessionLog:
     def __call__(self, kind: str, **fields):
         line = json.dumps({"kind": kind, "wall": int(time.time() * 1000), **fields}, ensure_ascii=False)
         with self._lock:
-            if not self._f.closed:
+            if self._f.closed:
+                return
+            try:
                 self._f.write(line + "\n")
                 self._f.flush()     # 서버가 갑자기 꺼져도 그때까지는 남게
+                self._failed = False
+            except OSError as ex:   # 디스크가 꽉 참 등. 기록 때문에 추적이 멈추면 안 됨
+                self._warn(ex)
 
     def close(self):
         with self._lock:
-            self._f.close()
+            try:
+                self._f.close()
+            except OSError as ex:
+                self._warn(ex)
+
+    def _warn(self, ex: OSError):
+        if not self._failed:
+            log.warning("회차 기록을 쓰지 못함 (추적은 계속함): %s", ex)
+        self._failed = True
