@@ -253,3 +253,15 @@ def test_script_deletion_written_and_caught(sample_cues):
     assert first["written"] == 1.0
     assert first["caught"] == 1.0          # 1 ~ 7초에 받은 조각 (3.5초, 6초) 에 두 줄이 다 있음
     assert not second["found"] and second["written"] < 0.3 and second["caught"] is None
+
+
+def test_replay_leads_the_screen_line_like_the_pipeline(sample_cues):
+    """lead_pace 를 켜고 저장 기록을 다시 돌리면 결과 사이 1초마다 화면 줄을 앞당긴 것도 타임라인에 들어간다."""
+    from eval.run_eval import replay
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    recs = [{"chunk_start": 0.0, "chunk_end": 3.0, "text": lines[0].text, "proc_sec": 0.5},
+            {"chunk_start": 9.0, "chunk_end": 12.0, "text": lines[1].text, "proc_sec": 0.5}]
+    assert replay(sample_cues, recs, {})[-1] == (12.5, lines[1].id)
+    conf = []
+    t, cue = replay(sample_cues, recs, {"lead_pace": 1}, conf=conf)[-1]
+    assert 3.5 < t < 12 and cue == lines[1].id and dict(conf)[t] < 0.6 <= conf[-1][1]

@@ -158,6 +158,17 @@
   ±1큐 95.2 → 92.8%), 장면 · 음향 제한 없이 (1시간 기록에서 극 끝 뒤 소리가 큰 동안 이어 붙인 다음 극 첫 줄로), 베낀 글자의 첫 줄을 근거로
   (늘 지금 줄이라 정보가 없음). 실제 공연에서는 화면 줄만 옮기고 힌트는 그대로라, 힌트를 짐작한 줄로 옮겨 베끼기 고리를
   끊는 방법은 실제 인식으로만 잴 수 있음
+15차 (결과가 드문 whisper 에서 화면 줄 한 줄 앞당기기, 12/23, 기본은 끔):
+- whisper 는 3초마다 결과가 와서 화면이 배우보다 중앙 4초쯤 늦다
+- lead_pace: 위치를 확인할 때마다 지금 줄의 남은 음절을 lead_pace(음절/초)로 말할 시간을 적어 두고, 지나면 화면 줄(shown)만 한 줄
+  앞으로 (파이프라인 심박이 1초마다 봄). 추적 위치 · Step · 힌트 · 이탈 알림은 끈 것과 같고, 앞당긴 줄은 불확실로 보낸다.
+  장면 전환 · 음향 · 암전 · 안내 큐는 안 넘고, 지금 줄이 불확실하거나 알림이 떠 있거나 음성인식을 멈춘 동안에는 새로 안 앞당긴다
+- 값(1)을 고를 때 안 쓴 저장 기록 51벌 (lead_pace=1, 묶음 평균 ±1큐): 1차 62.9 → 76.4%, 받아쓰기 녹음 89.3 → 92.7%, 2차 70.9 → 79.1% (1벌),
+  대본 삭제 실시간 76.5 → 85.6%, 애드리브 끼움 64.8 → 76.3%. 나빠진 기록 0벌, 화면에 뜨기까지 중앙 4.0 ~ 4.6 → 2.2 ~ 2.7초.
+  녹음은 같은 세 개라 새 공연에서도 같은지는 모름. chirp(1초마다 결과)에서는 재지 않음
+- 나빠지는 것: 배우가 한 줄 끝에서 멈추면 다음 줄이 먼저 떠 있음 (이탈 중 앞서 있는 시간 6 → 60%, 두 줄 넘게는 5.4% 그대로)
+- 해 봤지만 뺀 것: 불확실한 줄에서도 앞당기기 (±1큐는 많게는 3점 더 오르지만 그 줄이 자동 송출에서 빠져 나간 줄이 많게는 1.9점 줄어듦),
+  두 줄까지 (이탈 중 두 줄 넘게 앞서는 시간 5.4 → 14.2%), 안 맞는 말 · 알림에서 추적 위치로 되돌리기 (화면이 뒤로 가는 일이 10분에 1 → 6번)
 """
 import inspect
 from bisect import bisect_right
@@ -182,6 +193,8 @@ UNSURE_SCORE = 80.0
 UNSURE_CONF = 0.5   # 불확실할 때 보내는 값 (화면은 0.6 미만이면 '불확실', ui/src/settings.ts DEFAULT_ALERT_THRESHOLD)
 # 힌트 베끼기 조각(echo_pace): 근처 줄 원문이 두 줄 넘게 통째로 들어 있고, 그 밖의 글자가 이만큼(자모) 이하
 ECHO_REST = 6
+# 한 음절의 자모 수 (남은 글자를 말하는 데 드는 시간 계산용, lead_pace)
+SYL_JAMO = 2.4
 
 # 개선 전(엔진 서버 첫 버전) 설정. 평가(eval/run_eval.py --baseline)에서 비교용으로 쓴다.
 BASELINE = dict(min_jamo=6, accept=65.0, back=3, ahead=15, small_step=2, confirm=2, lost_after=3,
@@ -221,7 +234,8 @@ class Aligner:
                  pending_sec=9.0, pace=8.0, far=4, far_jamo=40, far_lines=2, quiet_sec=30.0, quiet_part=0.5,
                  hint_back=2, dropout_guard=1, end_check=1, repeat_confirm=1, echo_filter=1, short_skip=14, prefix_jamo=4, filler_syl=3, short_pace=5.0,
                  pending_results=6, reheard=12, reheard_gap=1.0, reheard_max_gap=1.2, copy_skip=1, copy_jamo=12,
-                 extra_check=1, echo_pace=0.0, echo_after=3, echo_max=4, echo_loud=1):
+                 extra_check=1, echo_pace=0.0, echo_after=3, echo_max=4, echo_loud=1,
+                 lead_pace=0.0):
         kept = [k for k, c in enumerate(cues) if c.type in track_types and c.jamo]
         self.items = [cues[k] for k in kept]
         if not self.items:
@@ -281,6 +295,10 @@ class Aligner:
         self._dt = 0.0                            # 이번 결과와 앞 결과의 소리 끝 시각 차이
         self.guess: int | None = None             # 베끼기 동안 화면에 보일 줄 (None = 추적 위치)
         self._last_t = ""                         # 이번 인식 자모 (echo_filter 뒤)
+        # 결과가 드문 whisper 에서 화면 줄만 한 줄 앞으로 (lead_pace 음절/초, 0 = 끔). 추적 위치 · Step · 힌트는 그대로
+        self.lead_pace = lead_pace
+        self.led = False                          # 지금 화면 줄이 추적 위치보다 한 줄 앞인가
+        self.lead_at: float | None = None         # 지금 줄을 다 말했을 것으로 보는 소리 시각 (None = 앞당기지 않음)
         self.reheard = int(reheard)       # 앞 줄 글자를 이만큼(자모) 넘게 '다시' 들으면 반복 (0 = 안 봄)
         self.reheard_gap = reheard_gap    # 다시 들은 글자는 이 조각 시작보다 이만큼(초) 넘게 먼저 끝난 조각에서 들었어야 함
         self.reheard_max_gap = reheard_max_gap   # 결과 간격 중앙값이 이보다 길면(whisper) 안 봄 (0 = 늘 봄)
@@ -309,15 +327,16 @@ class Aligner:
 
     @property
     def shown(self) -> Cue:
-        """화면에 보일 줄: 보통은 추적 위치(current). 힌트 베끼기가 이어지는 동안(echo_pace)은 말 빠르기로 짐작한 줄."""
-        return self.items[self.pos if self.guess is None else self.guess]
+        """화면에 보일 줄: 보통은 추적 위치(current). 힌트 베끼기가 이어지는 동안(echo_pace)은 말 빠르기로 짐작한 줄,
+        지금 줄을 다 말했을 시각이 지났으면(lead_pace) 다음 줄."""
+        return self.items[self.pos + self.led if self.guess is None else self.guess]
 
     @property
     def confidence(self) -> float:
         """화면 줄(현재 위치)을 믿을 만한 정도 0~1: 마지막으로 위치를 확인한 점수. 약하게 맞아서 옮겼거나(UNSURE_SCORE 미만),
-        지금 줄이 힌트를 베낀 것으로 의심되거나, 큰 이동 후보가 기다리는 중이거나, 화면 줄이 짐작한 줄(echo_pace)이면
+        지금 줄이 힌트를 베낀 것으로 의심되거나, 큰 이동 후보가 기다리는 중이거나, 화면 줄이 짐작한 줄(echo_pace · lead_pace)이면
         UNSURE_CONF 이하 (화면 '불확실', 자동 송출 멈춤)."""
-        if self.last_score < UNSURE_SCORE or self.pos in self.suspect or self.pending or self.guess is not None:
+        if self.last_score < UNSURE_SCORE or self.pos in self.suspect or self.pending or self.guess is not None or self.led:
             return min(UNSURE_CONF, self.last_score / 100)
         return self.last_score / 100
 
@@ -336,6 +355,7 @@ class Aligner:
         self.check_end, self.back_cands = None, []
         self.suspect.clear()          # 오퍼레이터가 맞춘 위치부터 새로 판단
         self.echo_run, self.guess = 0, None
+        self.led, self.lead_at = False, None      # 맞춘 줄을 실제로 들은 뒤부터 다시 앞당김
         self._forget_from(self.starts[idx])   # 맞춘 줄부터 다시 말하는 것은 반복이 아님
         return True
 
@@ -432,6 +452,24 @@ class Aligner:
                and self.syl[k + 1] - self.syl[self.pos] <= budget):
             k += 1
         self.guess = k if k > self.pos else None
+
+    def _plan_lead(self, moved: bool, span: tuple[int, int] | None):
+        """위치를 확인할 때마다: 지금 줄의 남은 글자를 lead_pace 로 다 말할 소리 시각을 적어 둔다. 노래 · 대사를 가리지 않고,
+        장면이 바뀌거나 음향 · 암전 · 안내 큐가 있는 곳은 안 넘는다. 같은 줄을 또 확인한 것이면 앞당긴 화면 줄을 되돌리지 않는다."""
+        if moved:
+            self.led = False
+        self.lead_at = None
+        if self.chunked and self.pos + 1 < len(self.items) and self.pos not in self.breaks:
+            left = self.starts[self.pos + 1] - (span[1] if span else self.starts[self.pos])
+            self.lead_at = self.clock + max(0, left) / (SYL_JAMO * self.lead_pace)
+
+    def lead(self, now: float) -> bool:
+        """소리 시각 now 까지 지금 줄을 다 말했을 것 같으면 화면 줄(shown)만 다음 줄로 (파이프라인이 1초마다 부름). 옮겼으면 True.
+        지금 줄이 불확실하면 안 옮긴다: 자동 송출은 그 줄이 확실해질 때 보내는데, 먼저 옮기면 그 줄이 관객에게 안 나간다."""
+        if self.led or self.lead_at is None or now < self.lead_at or self.confidence <= UNSURE_CONF:
+            return False
+        self.led = True
+        return True
 
     def _is_echo(self, t: str) -> bool:
         """근처 줄(지나간 줄 ~ 다음 줄) 원문이 두 줄 넘게 통째로 들어 있고 그 밖의 글자가 ECHO_REST 자모 이하 (힌트 베끼기)."""
@@ -626,6 +664,8 @@ class Aligner:
         new_line = idx > prev and idx not in self.heard
         self.pos, self.pending, self.stale, self.at = idx, [], 0, self.clock
         self.last_score = score
+        if self.lead_pace:
+            self._plan_lead(idx != prev, span)
         if idx - prev > self.far:     # 따라잡았으면 그 끊김은 다 썼음
             self.gaps.clear()
         skipped = []

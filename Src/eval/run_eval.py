@@ -62,14 +62,20 @@ def replay(cues, records, kw, passed: list | None = None, conf: list | None = No
     passed 에 목록을 주면 지나간 줄로 송출 칸에 보일 줄을 [(시각초, [큐번호])] 로,
     conf 에 목록을 주면 위치 갱신마다 화면에 보낸 신뢰도를 [(시각초, 신뢰도)] 로 채운다."""
     al = Aligner(cues, **kw)
-    timeline, prev_raw = [], ""
+    timeline, prev_raw, beat = [], "", 1.0
     for r in processing_order(records):   # 파이프라인과 같은 순서 (늦어서 버린 결과는 빼고)
         raw = r.get("text") or ""
         text = "" if implausible(raw, prev_raw, r["chunk_end"] - r["chunk_start"]) else raw
         prev_raw = raw
-        before = al.shown.id                     # 화면 줄 (보통은 추적 위치, echo_pace 면 짐작한 줄)
-        step = al.update(text, r["chunk_end"], r["chunk_start"], r.get("loud"), raw=raw)
         t = r["chunk_end"] + r.get("proc_sec", 0.0)
+        while al.lead_pace and beat < t:         # 파이프라인처럼 1초마다 화면 줄 앞당기기 (이탈 알림 중인지는 여기서 안 봄)
+            if al.lead(beat):
+                timeline.append((beat, al.shown.id))
+                if conf is not None:
+                    conf.append((beat, al.confidence))
+            beat += 1.0
+        before = al.shown.id                     # 화면 줄 (보통은 추적 위치, echo_pace · lead_pace 면 짐작한 줄)
+        step = al.update(text, r["chunk_end"], r["chunk_start"], r.get("loud"), raw=raw)
         if al.shown.id != before:
             timeline.append((t, al.shown.id))
         if passed is not None and step.passed:

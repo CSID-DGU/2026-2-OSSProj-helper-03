@@ -473,6 +473,49 @@ def test_paused_listening_sends_no_chunks(sample_cues, silence):
     assert len(pipe.records) >= 7 and pipe.stats["paused"] == 0
 
 
+def test_lead_pace_sends_the_next_line_as_unsure(sample_cues, monkeypatch):
+    """lead_pace: 심박마다 지금 줄을 다 말했을 것 같으면 다음 줄을 불확실로 보낸다 (자동 송출은 안 따라감). 지연 표시는 마지막 값 그대로.
+    알림이 떠 있거나 음성인식을 멈춘 동안, 다시 켠 뒤 아직 못 들었을 때는 안 보낸다."""
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    msgs, rows = [], []
+    pipe = Pipeline(sample_cues, np.zeros(16000, dtype="float32"), FakeSTT([]), msgs.append, aligner_kw={"lead_pace": 1},
+                    record=lambda kind, **f: rows.append((kind, f)))
+    now = [5.0]
+    monkeypatch.setattr(pipe.source, "now_audio", lambda: now[0])
+    pipe.jump_to(lines[4].id)
+    pipe._handle(lines[4].text, 3.0, lines[4].text, 0.0)
+    now[0] = 20.0
+    pipe.detector.early_since = 1                                   # 먼저 보낸 약한 알림이 떠 있음
+    pipe._lead()
+    pipe.detector.early_since = None
+    assert of(msgs, "position.update")[-1]["cue_id"] == lines[4].id
+    pipe._lead()
+    pipe._lead()
+    heard, lead = of(msgs, "position.update")[-2:]
+    assert (heard["cue_id"], lead["cue_id"]) == (lines[4].id, lines[5].id)
+    assert heard["confidence"] >= 0.6 > lead["confidence"]
+    assert lead["latency_ms"] == heard["latency_ms"] == 2000 and lead["transcript"] == ""
+    assert [f for k, f in rows if k == "lead"] == [{"t": 20.0, "cue": lines[4].id, "shown": lines[5].id}]
+    pipe._handle(lines[5].text, 22.0, lines[5].text, 19.0)          # 실제로 들으면 확실한 줄로 다시 보냄
+    assert of(msgs, "position.update")[-1]["cue_id"] == lines[5].id and of(msgs, "position.update")[-1]["confidence"] >= 0.6
+    n = len(of(msgs, "position.update"))
+    pipe.set_listening(False)
+    now[0] = 90.0
+    pipe._lead()
+    pipe.set_listening(True)
+    pipe._lead()
+    assert len(of(msgs, "position.update")) == n
+
+
+def test_lead_pace_works_from_the_heartbeat(sample_cues):
+    """회차를 실제로 돌려도 심박이 앞당긴다. 켜지 않으면 들은 줄만 간다."""
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    audio = np.full(16000 * 75, 0.3, dtype="float32")               # 30배속으로 2.5초
+    for kw, want in (({}, [lines[0].id]), ({"lead_pace": 1}, [lines[0].id, lines[1].id])):
+        msgs, _ = run(sample_cues, audio, [lines[0].text], aligner_kw=kw)
+        assert [m["cue_id"] for m in of(msgs, "position.update")] == want
+
+
 def test_echo_pace_sends_guessed_line_as_unsure(sample_cues):
     """힌트 베끼기가 이어지면(echo_pace) 짐작한 화면 줄을 불확실로, 인식 글자 없이 보낸다 (자동 송출 안 함, 베낀 글자는 안 띄움)."""
     from engine.audio_input import SR
