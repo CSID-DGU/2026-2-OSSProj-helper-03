@@ -84,7 +84,7 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
 
    빌드용 계정을 따로 두는 이유: 처음 올릴 때 기본 빌드 계정(Compute Engine 기본 계정)으로는 편집자 권한이 있는데도 "default service account is missing required IAM permissions" 오류로 빌드가 계속 막혔습니다. 빌드용 계정을 따로 지정하니 바로 됐습니다.
 
-3. `Src` 폴더에서 배포합니다. 처음에는 Cloud Run, Cloud Build, Artifact Registry API를 켤지 물어보는데 `y`로 답합니다. 이미지를 만드는 데 몇 분 걸립니다.
+3. `Src` 폴더에서 배포합니다. 이미 올린 서비스를 다시 올릴 때는 이 명령이 아니라 아래 '다시 올리기'를 씁니다. 처음에는 Cloud Run, Cloud Build, Artifact Registry API를 켤지 물어보는데 `y`로 답합니다. 이미지를 만드는 데 몇 분 걸립니다.
 
    ```
    gcloud run deploy helper-engine --source . --region asia-northeast3 --build-service-account "projects/$P/serviceAccounts/helper-build@$P.iam.gserviceaccount.com" --service-account "helper-engine@$P.iam.gserviceaccount.com" --allow-unauthenticated --timeout 3600 --max-instances 1 --concurrency 250 --memory 1Gi --set-env-vars "GOOGLE_CLOUD_PROJECT=$P,HELPER_ACCESS_CODE=$CODE"
@@ -104,7 +104,32 @@ Dockerfile에 기본값이 들어 있어서 보통은 접속 코드와 프로젝
    gcloud run services update helper-engine --region asia-northeast3 --concurrency 250 --memory 1Gi
    ```
 
-4. 끝나면 나오는 `Service URL` 뒤에 `/health`를 붙여 열어 봅니다. `{"ok":true,"stt":"google","inputs":["browser","text"],"code":"ok"}`가 보이면 됩니다. `code`는 접속 코드의 상태입니다. `none`이면 코드가 빠진 것이라 회차가 열리지 않고, `short`면 12글자보다 짧은 것입니다. 둘 다 `$CODE`를 다시 넣고 3번을 다시 합니다. 화면에 넣을 엔진 주소는 `https`를 `wss`로 바꾸고 `/ws`를 붙인 것입니다 (예: `wss://helper-engine-353331924752.asia-northeast3.run.app/ws`).
+4. 끝나면 나오는 `Service URL` 뒤에 `/health`를 붙여 열어 봅니다. `{"ok":true,"stt":"google","inputs":["browser","text"],"code":"ok"}`가 보이면 됩니다. `code`는 접속 코드의 상태입니다. `none`이면 코드가 빠진 것이라 회차가 열리지 않고, `short`면 12글자보다 짧은 것입니다. 둘 다 아래 '다시 올리기'의 접속 코드 바꾸기 명령으로 고칩니다. 화면에 넣을 엔진 주소는 `https`를 `wss`로 바꾸고 `/ws`를 붙인 것입니다 (예: `wss://helper-engine-353331924752.asia-northeast3.run.app/ws`).
+
+### 다시 올리기
+
+3번 명령을 그대로 다시 쓰지 않습니다. `--set-env-vars`는 서비스에 있던 환경 변수를 모두 지운 뒤 적은 것만 넣습니다 (`gcloud run deploy --help`에 적힌 동작). 나중에 `--update-env-vars`로 넣은 하루 제한 같은 값이 사라지고, 새 터미널이라 `$CODE`가 비어 있으면 접속 코드도 빈 값이 됩니다.
+
+1. 지금 서비스에 어떤 환경 변수가 있는지 이름만 봅니다. `--format`을 빼거나 `yaml`로 보면 접속 코드 값까지 화면에 찍힙니다.
+
+   ```
+   gcloud run services describe helper-engine --region asia-northeast3 --format="value(spec.template.spec.containers[0].env[].name)"
+   ```
+
+   `GOOGLE_CLOUD_PROJECT;HELPER_ACCESS_CODE`처럼 나옵니다. 적어 두었다가 올린 뒤 한 번 더 쳐서 빠진 것이 없는지 봅니다. (이름만 나오는지는 만든 자료로 확인했고, 올린 서비스에는 아직 쳐 보지 않았습니다.)
+
+2. `Src` 폴더에서 `--update-env-vars`로 올립니다. 적은 값만 바뀌고, 적지 않은 접속 코드와 다른 값은 그대로 남습니다. 남는다는 것은 도움말에 따로 적혀 있지 않으니, 올린 뒤 1번 명령으로 꼭 확인합니다.
+
+   ```
+   $P = "프로젝트ID"
+   gcloud run deploy helper-engine --source . --region asia-northeast3 --build-service-account "projects/$P/serviceAccounts/helper-build@$P.iam.gserviceaccount.com" --service-account "helper-engine@$P.iam.gserviceaccount.com" --allow-unauthenticated --timeout 3600 --max-instances 1 --concurrency 250 --memory 1Gi --update-env-vars "GOOGLE_CLOUD_PROJECT=$P"
+   ```
+
+접속 코드만 바꿀 때는 '엔진 올리기 1. Google Cloud Run' 1번의 명령으로 `$CODE`를 새로 만든 뒤 아래 한 줄을 실행합니다. 다시 빌드하지 않습니다. 돌고 있던 회차가 끊기니 회차가 없을 때 합니다.
+
+```
+gcloud run services update helper-engine --region asia-northeast3 --update-env-vars "HELPER_ACCESS_CODE=$CODE"
+```
 
 ## 엔진 올리기 2. Render
 
