@@ -26,6 +26,10 @@ def test_position_update_fields():
     assert "passed_ids" not in msg                                   # 지나간 줄이 없으면 안 보냄
     with_passed = position_update(847, 0.9, 1200, "", [846])
     assert same_fields(with_passed, "PositionUpdate") and with_passed["passed_ids"] == [846]
+    assert not {"lead", "heard_id", "heard_confidence"} & set(with_passed)   # 앞당긴 줄이 아니면 안 보냄
+    led = position_update(848, 0.5, 1200, "", None, (847, 0.934))
+    assert same_fields(led, "PositionUpdate")
+    assert (led["cue_id"], led["confidence"], led["lead"], led["heard_id"], led["heard_confidence"]) == (848, 0.5, True, 847, 0.93)
 
 
 def test_deviation_alert_fields():

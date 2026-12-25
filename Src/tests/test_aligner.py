@@ -653,3 +653,50 @@ def test_echo_pace_needs_loud_sound_and_stops_at_stage_events(sample_cues):
     at = next(i for i, c in enumerate(lines) if c.id == 108)
     last = _echo_run(sample_cues, lines, at, 30, echo_pace=20)[1][-1]
     assert last == 109
+
+def test_lead_pace_shows_the_next_line_when_this_line_should_be_over(sample_cues):
+    """lead_pace: 지금 줄을 다 말했을 시각이 지나면 화면 줄만 한 줄 앞으로, 불확실로. 추적 위치 · 힌트는 그대로. 기본은 끔."""
+    from engine.aligner import UNSURE_CONF
+    lines = dialogue(sample_cues)
+    off, al = Aligner(sample_cues, start_id=lines[4].id), Aligner(sample_cues, start_id=lines[4].id, lead_pace=1)
+    assert not al.lead(100.0)                                       # 아직 들은 말이 없음
+    for a in (off, al):
+        assert a.update(lines[4].text, 3.0, 0.5).matched
+    assert not off.lead(100.0) and off.shown is off.current
+    assert not al.lead(2.0) and al.lead(4.0)
+    assert al.shown.id == lines[5].id and al.current.id == lines[4].id and al.confidence <= UNSURE_CONF
+    assert not al.lead(100.0)                                       # 한 줄까지만
+    assert [c.id for c in al.hint_cues()] == [c.id for c in off.hint_cues()]
+    al.update(lines[4].text, 6.0, 3.5)                              # 같은 줄을 또 들어도 되돌리지 않음
+    assert al.shown.id == lines[5].id
+    assert al.update(lines[5].text, 9.0, 6.5).status == "move"      # 실제로 들으면 확실한 줄
+    assert al.shown is al.current and al.current.id == lines[5].id and al.confidence > UNSURE_CONF
+
+
+def test_lead_pace_waits_for_the_rest_of_the_line(sample_cues):
+    """남은 글자가 많을수록 늦게 앞당긴다 (남은 음절 / lead_pace 초)."""
+    al = Aligner(sample_cues)
+    line = max((c for i, c in enumerate(al.items[:-1]) if i not in al.breaks and c.type == "dialogue"), key=lambda c: len(c.jamo))
+    at = {}
+    for pace in (1, 2):
+        al = Aligner(sample_cues, start_id=line.id, lead_pace=pace)
+        assert al.update(line.text[:len(line.text) // 2], 3.0, 0.5).matched
+        at[pace] = al.lead_at - 3.0
+    assert at[1] > 2 and abs(at[1] - 2 * at[2]) < 1e-6
+
+
+def test_lead_pace_stops_at_stage_events_unsure_lines_and_jumps(sample_cues):
+    """음향 · 암전 · 장면 전환 앞, 불확실한 줄, 위치를 맞춘 직후(아직 못 들음), 조각 시각이 없는 입력에서는 안 앞당긴다."""
+    lines = dialogue(sample_cues)
+    text = {c.id: c.text for c in lines}
+    stage = Aligner(sample_cues, start_id=109, lead_pace=1)         # 109 다음은 음향 큐(110)
+    assert stage.update(text[109], 3.0, 0.5).matched and not stage.lead(100.0)
+    al = Aligner(sample_cues, start_id=lines[4].id, lead_pace=1)
+    al.update(lines[4].text, 3.0, 0.5)
+    score, al.last_score = al.last_score, 70.0
+    assert not al.lead(100.0)
+    al.last_score = score
+    assert al.lead(100.0) and al.jump_to(lines[4].id)
+    assert al.shown is al.current and not al.lead(200.0)
+    typed = Aligner(sample_cues, start_id=lines[4].id, lead_pace=1)
+    assert typed.update(lines[4].text).matched and not typed.lead(100.0)

@@ -98,6 +98,8 @@ class Pipeline:
         self.fail_streak = 0            # 연달아 실패한 음성인식 요청 수
         self.threads: list[threading.Thread] = []
         self.prev_text = ""
+        # 마지막 결과의 지연과 마지막 이동의 지나간 줄: 앞당긴 줄(_lead)을 보낼 때 화면의 '지연' · 지나간 줄 칸이 비지 않게 같이 보냄
+        self.latency_ms, self.passed = 0.0, []
 
     # ── 시작 · 종료 ──────────────────────────────────────────
     def start(self):
@@ -134,6 +136,7 @@ class Pipeline:
             since = det.since if det.deviating else det.early_since
             # 멈출 때와 다시 켤 때 모두 이탈 판단을 지금 위치에서 다시 시작 (멈춘 동안 흐른 시간을 이탈 · 줄 길이 초과로 세지 않게)
             det.reset(self.aligner.pos)
+            self.aligner.lead_at = None        # 멈춘 동안 흐른 시간으로 앞당기지 않게 (다시 들은 뒤부터)
             cue = self.aligner.current
         if not on and since is not None:
             self.emit(deviation_alert(START_TYPE, since, cue.id, True))
@@ -210,19 +213,22 @@ class Pipeline:
                 loud: bool | None = None):
         """인식 글자 하나를 정렬기 · 이탈 감지에 넣고 화면 메시지를 보낸다. audio_end = 그 소리의 끝 시각."""
         with self.lock:
-            before = self.aligner.shown
+            before, at = self.aligner.shown, self.aligner.current
             # 걸러낸 글자(text 가 빈 것)도 원래 글자를 같이 넘긴다: 힌트 베끼기가 이어지면 화면 줄만 짐작해 옮김 (echo_pace)
             step = self.aligner.update(text, audio_end, start, loud, raw=transcript)
             shown = self.aligner.shown         # 화면 줄 (보통은 추적 위치 step.cue)
             conf = self.aligner.confidence     # 화면 줄을 믿을 만한 정도 (이번 글자의 맞춤 점수가 아님)
+            lead = self._heard_line()
             song = self._segment() == "song"
             alert = self.detector.update(step, self.aligner.pos, int(time.time() * 1000), hold=song,
                                          audio_ms=int(audio_end * 1000))
         if step.heard or shown is not before:
-            latency_ms = (self.source.now_audio() - audio_end) * 1000 / self.speed
+            self.latency_ms = latency_ms = (self.source.now_audio() - audio_end) * 1000 / self.speed
             passed = [c.id for c in step.passed]
+            if step.cue is not at:
+                self.passed = passed
             # 짐작해 옮긴 화면 줄(echo_pace)은 인식 글자 없이 보낸다 (베낀 힌트 글자가 화면 인식 기록에 안 뜨게)
-            self.emit(position_update(shown.id, conf, latency_ms, transcript or text if step.heard else "", passed))
+            self.emit(position_update(shown.id, conf, latency_ms, transcript or text if step.heard else "", passed, lead))
             self.record("step", t=round(audio_end, 3), status=step.status, cue=step.cue.id,
                         cand=step.cand.id if step.cand else None, score=round(step.score, 1), conf=round(conf, 2),
                         text=transcript or text, **({"passed": passed} if passed else {}),
@@ -234,6 +240,22 @@ class Pipeline:
             self.emit(deviation_alert(alert.deviation_type, alert.since, alert.return_cue_id, alert.soft))
             self.record("alert", t=round(audio_end, 3), deviation_type=alert.deviation_type, since=alert.since,
                         return_cue_id=alert.return_cue_id, **({"soft": True} if alert.soft else {}))
+
+    def _heard_line(self) -> tuple[int, float] | None:
+        """화면 줄이 앞당긴 줄이면 (실제로 들은 줄, 그 줄의 신뢰도), 아니면 None. self.lock 을 쥔 채 부른다."""
+        al = self.aligner
+        return (al.current.id, al.heard_confidence) if al.leading else None
+
+    def _lead(self):
+        """결과가 드문 엔진(whisper)에서 화면 줄만 한 줄 앞으로 (Aligner.lead_pace, 기본 끔). 불확실로 보내서 자동 송출은 안 따라감.
+        알림이 떠 있거나 음성인식을 멈춘 동안에는 새로 앞당기지 않는다. self.lock 을 쥔 채 부른다: 그사이 처리된 새 결과 ·
+        위치 맞추기보다 늦게 도착해 화면을 되돌리지 않게."""
+        det, now = self.detector, self.source.now_audio()
+        if det.deviating or det.early_since is not None or not self.listening.is_set() or not self.aligner.lead(now):
+            return
+        cue = self.aligner.shown
+        self.emit(position_update(cue.id, self.aligner.confidence, self.latency_ms, "", self.passed, self._heard_line()))
+        self.record("lead", t=round(now, 3), cue=self.aligner.current.id, shown=cue.id)
 
     def _finish(self, **stats):
         """인식 스레드 끝: 회차 기록에 마지막 줄을 쓰고 닫는다."""
@@ -253,6 +275,8 @@ class Pipeline:
             with self.lock:
                 seg = "dialogue" if ended else self._segment()
                 self.detector.tick(int(time.time() * 1000), level)   # 오래 조용하면 '입력 없음' (알림 안 보냄)
+                if not ended:
+                    self._lead()
             self.emit(input_status(level, seg, audio_sec))
             self.stopped.wait(1.0)
 

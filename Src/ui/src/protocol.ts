@@ -167,6 +167,15 @@ export interface PositionUpdate {
    * (관객 화면에는 보내지 않음).
    */
   passed_ids?: number[]
+  /**
+   * (추가) cue_id 가 한 줄 앞당긴 줄이면 true (whisper 에서 HELPER_ALIGN=lead_pace 를 켰을 때만, 없으면 실제로 들은 줄).
+   * 배우가 곧 말할 것으로 보고 화면 줄만 먼저 옮긴 것이라 confidence 는 늘 0.5 이하다. 진짜 불확실한지는 heard_confidence 로 본다.
+   */
+  lead?: boolean
+  /** (추가) lead 일 때만: 실제로 들은 줄 (cue_id 의 앞 줄). 자동 송출은 이 줄을 따라간다 */
+  heard_id?: number
+  /** (추가) lead 일 때만: heard_id 의 신뢰도 0~1. 뜻은 confidence 와 같다 */
+  heard_confidence?: number
 }
 
 /** 이탈 판정 시. 대본으로 돌아오면 return_cue_id가 채워져 다시 온다. */

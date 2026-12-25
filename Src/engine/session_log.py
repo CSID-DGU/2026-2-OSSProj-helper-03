@@ -7,6 +7,7 @@
 - start : 회차 정보 (큐 파일 · 소리 원천 · 음성인식 · 설정)
 - stt   : 인식 요청 하나 (chunk_start · chunk_end · text · proc_sec · hints, late · error)
 - step  : 추적기 판단 (status · cue · cand · score · text)
+- lead  : 화면 줄만 한 줄 앞당김 (cue = 추적 줄 · shown = 화면 줄, lead_pace 를 켰을 때만)
 - alert : 이탈 알림 (deviation_type · since · return_cue_id, 약한 알림이면 soft)
 - send : 대본 큐 송출 (cue · auto) / subtitle : 임시 자막 송출 / clear : 관객 화면 비우기 / signal : 오롯플래닛 신호
 - jump : 오퍼레이터 위치 맞추기 / dismiss : 오퍼레이터가 이탈 알림을 잘못된 알림으로 닫음 (since · active)
