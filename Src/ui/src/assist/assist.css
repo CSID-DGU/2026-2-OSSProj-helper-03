@@ -266,6 +266,11 @@ button:disabled {
   border-color: var(--warn);
 }
 
+/* 앞당겨 띄운 줄: 아직 안 들렸지만 이상한 것은 아님 (불확실의 주황과 다르게) */
+.cue-ahead {
+  border-style: dashed;
+}
+
 .cue-paused {
   opacity: 0.6;
 }
@@ -1223,6 +1228,15 @@ button.mode-toggle.mode-auto {
   font-size: 12px;
   color: #e6e2ff;
   background: #3d3584;
+  border-radius: 4px;
+}
+
+/* 추천 큐가 앞당겨 띄운 줄 */
+.send-ahead {
+  padding: 0 7px;
+  font-size: 12px;
+  color: #c9c3ff;
+  border: 1px dashed var(--accent);
   border-radius: 4px;
 }
 

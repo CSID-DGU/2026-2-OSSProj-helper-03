@@ -121,6 +121,14 @@ export interface RecognitionEntry {
   transcript: string
 }
 
+/** 실제로 들은 줄과 그 신뢰도. 엔진이 화면 줄을 한 줄 앞당겨 보내면(lead: whisper 의 lead_pace) 화면 줄은 배우가 아직 말하지 않은 줄이고,
+ *  들은 줄은 그 앞 줄이다. 아니면 둘이 같다. 화면에 띄우는 줄은 cue_id(손으로는 들은 줄을 보낸 뒤에 보냄), 자동 넘기기 · 불확실 판단 · 이어 열기 · 기록은 이 줄로 한다 */
+export function heardLine(p: PositionUpdate): { cueId: number; confidence: number; ahead: boolean } {
+  return p.lead && p.heard_id !== undefined && p.heard_confidence !== undefined
+    ? { cueId: p.heard_id, confidence: p.heard_confidence, ahead: true }
+    : { cueId: p.cue_id, confidence: p.confidence, ahead: false }
+}
+
 /** 화면에 남겨 둘 인식 결과 수 (오래된 것부터 버림) */
 const RECOGNITION_LOG_MAX = 300
 
@@ -226,7 +234,7 @@ function reducer(state: EngineState, action: Action): EngineState {
         const deviationLog = state.deviationLog.map((e) => (e.since === since ? { ...e, returnedAt: action.at } : e))
         return { ...next, deviation: null, deviationAt: null, deviationLog }
       }
-      const closed: DeviationAlert = { ...state.deviation, return_cue_id: state.position.cue_id, soft: true }
+      const closed: DeviationAlert = { ...state.deviation, return_cue_id: heardLine(state.position).cueId, soft: true }
       return { ...next, deviation: closed, deviationAt: action.at, deviationLog: logDeviation(state.deviationLog, closed, action.at) }
     }
     case 'message': {
@@ -247,7 +255,8 @@ function reducer(state: EngineState, action: Action): EngineState {
           // 같은 줄에 머무는 갱신에는 지나간 줄이 없으므로, 위치가 바뀔 때만 그 이동의 지나간 줄로 바꾼다
           const moved = msg.cue_id !== state.position?.cue_id
           const passedIds = moved ? (msg.passed_ids ?? []) : state.passedIds
-          const sureCueId = msg.confidence >= DEFAULT_ALERT_THRESHOLD ? msg.cue_id : state.sureCueId
+          const heard = heardLine(msg)
+          const sureCueId = heard.confidence >= DEFAULT_ALERT_THRESHOLD ? heard.cueId : state.sureCueId
           return { ...next, position: msg, sureCueId, passedIds, recognitionLog: logRecognition(state.recognitionLog, msg, at) }
         }
         case 'deviation.alert':
@@ -273,13 +282,14 @@ function unanswered(sends: EngineState['sends']): EngineState['sends'] {
 function logRecognition(log: RecognitionEntry[], msg: PositionUpdate, at: number): RecognitionEntry[] {
   const transcript = msg.transcript?.trim()
   if (!transcript) return log
+  const { cueId, confidence } = heardLine(msg)
   const last = log[log.length - 1]
-  if (last && last.cueId === msg.cue_id && last.transcript === transcript) return log
+  if (last && last.cueId === cueId && last.transcript === transcript) return log
   const entry: RecognitionEntry = {
     at,
     heardAt: at - msg.latency_ms,
-    cueId: msg.cue_id,
-    confidence: msg.confidence,
+    cueId,
+    confidence,
     transcript,
   }
   return [...log, entry].slice(-RECOGNITION_LOG_MAX)

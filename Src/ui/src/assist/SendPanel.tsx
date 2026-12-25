@@ -29,6 +29,8 @@ export interface AutoHold {
 interface Props {
   /** 송출할 추천 큐 */
   cue: Cue | undefined
+  /** 추천 큐가 엔진이 앞당겨 띄운 줄인지 (배우가 아직 말하지 않은 줄). 손으로는 먼저 보낼 수 있고, 자동은 들린 뒤에 보낸다 */
+  ahead?: boolean
   /** 곧 나올 짧은 줄 (추천 큐 바로 뒤의 짧은 대사) */
   followers: Cue[]
   /** 지나간 줄 (추적이 화면에 안 띄우고 지나간 줄). 참고로만 보여 줌 */
@@ -63,7 +65,7 @@ function BlockTag({ size }: { size: number }) {
 const KEY_TARGET = { Space: 'cue', ArrowDown: 'next', ArrowUp: 'prev' } as const
 
 export function SendPanel(props: Props) {
-  const { cue, followers, passed, desc, delivery, deviating, next, after, prev, mode, autoHold, onSend } = props
+  const { cue, ahead, followers, passed, desc, delivery, deviating, next, after, prev, mode, autoHold, onSend } = props
   const blockSize = props.blockSize ?? (() => 1)
   // 단축키 처리는 최신 값으로 (매번 리스너를 다시 달지 않게)
   const latest = useRef({ cue, next, prev, onSend })
@@ -102,6 +104,7 @@ export function SendPanel(props: Props) {
               {autoHold ? `자동 멈춤 · ${autoHold}` : '자동 송출 중'}
             </span>
           )}
+          {ahead && <span className="send-ahead">아직 안 들림</span>}
           {sent && <span className={`send-done send-done-${sent}`}>{DELIVERY_TAG[sent]}</span>}
         </span>
       </div>

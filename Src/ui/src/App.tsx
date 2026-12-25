@@ -12,7 +12,7 @@ import type { CueSend, ScreenClear, SubtitleSend, SubtitleSource } from './proto
 import { DEFAULT_ALERT_THRESHOLD } from './settings'
 import { teamShortcuts } from './shortcuts'
 import { StartPanel, type StartRequest } from './StartPanel'
-import { CLIENT_ID, REJOIN_EVERY_MS, engineUrl, notOurs, useEngine } from './useEngine'
+import { CLIENT_ID, REJOIN_EVERY_MS, engineUrl, heardLine, notOurs, useEngine } from './useEngine'
 
 interface Show {
   name: string
@@ -274,9 +274,11 @@ export default function App() {
   // 회차 중에 연결이 다시 열리면 같은 회차를 마지막 위치에서 이어서 연다. 배포본(Cloud Run --timeout 3600)은 WebSocket 을
   // 1시간에 끊고 서버는 끊길 때 회차를 닫아서, 예전에는 1시간 뒤 '엔진 응답이 늦어요'만 뜨고 추적이 멈췄음.
   // 화면 상태(인식 · 이탈 기록, 보낸 자막, 자동 넘기기)는 그대로 두고, 음성인식을 멈춰 뒀으면 다시 멈춘다
-  const latest = useRef({ show, cueId: state.position?.cue_id ?? null, refused: notOurs(state) })
+  // 마지막 위치는 실제로 들은 줄: 앞당긴 줄로 이어 열면 엔진이 그 줄을 확실한 위치로 답해서, 배우가 아직 안 한 줄이 자동으로 나간다
+  const heardId = state.position ? heardLine(state.position).cueId : null
+  const latest = useRef({ show, cueId: heardId, refused: notOurs(state) })
   useEffect(() => {
-    latest.current = { show, cueId: state.position?.cue_id ?? null, refused: notOurs(state) }
+    latest.current = { show, cueId: heardId, refused: notOurs(state) }
   })
   const resume = useCallback(() => {
     const { show: s, cueId } = latest.current
