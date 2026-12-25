@@ -1,4 +1,5 @@
 """배포 이미지 설정 (Src/Dockerfile). CI 는 Docker 빌드를 하지 않아서, 빌드가 깨지는 실수를 여기서 잡는다."""
+import re
 from pathlib import Path
 
 DOCKERFILE = Path(__file__).resolve().parent.parent / "Dockerfile"
@@ -30,3 +31,18 @@ def test_deployed_settings():
     assert env["HELPER_CHUNK_SEC"] == "2.5" and env["HELPER_HOP_SEC"] == "1" and env["HELPER_MAX_SESSIONS"] == "1"
     assert env["HELPER_MAX_SESSION_SEC"] == "10800"                    # 회차 1번 3시간 (배포본 12/8)
     assert env["HELPER_STT"] == "google" and env["HELPER_INPUTS"] == "browser,text"
+
+
+def test_message_size_limit_is_the_same_everywhere():
+    """웹소켓 메시지 크기 제한: 실행 명령마다 같은 값이고, 화면이 보내도 되는 가장 큰 큐 파일(한글 한 글자 3바이트)은 그 안에 들어옴."""
+    from server.main import CUE_CSV_MAX, CUE_LINE_MAX
+
+    src = DOCKERFILE.parent
+    commands = [line for name in ("Dockerfile", "README.md", "DEPLOY.md", "OFFLINE.md", "server/main.py")
+                for line in (src / name).read_text(encoding="utf-8").splitlines() if "uvicorn server.main:app" in line]
+    limits = {m.group(1) if (m := re.search(r"--ws-max-size (\d+)", line)) else None for line in commands}
+    assert len(commands) == 5 and len(limits) == 1 and None not in limits
+    assert CUE_CSV_MAX * 3 + 10_000 < int(limits.pop())
+    cues_ts = (src / "ui/src/cues.ts").read_text(encoding="utf-8")
+    for name, limit in (("CUE_FILE_MAX", CUE_CSV_MAX), ("CUE_LINE_MAX", CUE_LINE_MAX)):
+        assert int(re.search(rf"{name} = ([\d_]+)", cues_ts).group(1)) == limit

@@ -130,9 +130,22 @@ export function decodeCueFile(bytes: Uint8Array): string {
   throw new Error("글자를 읽을 수 없는 파일입니다. 엑셀이면 'CSV UTF-8(쉼표로 분리)'로 저장한 뒤 다시 골라 주세요")
 }
 
+/** 큐 파일의 최대 글자 수. 엔진(server/main.py CUE_CSV_MAX)과 같게. 넘는 것을 보내면 엔진이 연결을 끊으므로 고를 때 알려 준다 */
+export const CUE_FILE_MAX = 600_000
+
+/** 대본 한 줄(화자와 합쳐)의 최대 글자 수. 엔진(server/main.py CUE_LINE_MAX)과 같게. 보내는 줄은 관객 휴대폰 모두에 가고, 이보다 길면
+ *  대개 CSV 의 따옴표가 빠져 여러 줄이 한 칸에 들어간 것이다. 지금까지 쓴 대본에서 가장 긴 줄은 58글자 */
+export const CUE_LINE_MAX = 1000
+
 /** 큐 파일 내용 → Cue 목록. "{"로 시작하면 오롯플래닛 자막 파일(JSON), 아니면 CSV. */
 export function parseCueFile(source: string): Cue[] {
-  return /^[﻿\s]*\{/.test(source) ? parseSubtitleJson(source) : parseCueCsv(source)
+  if (source.length > CUE_FILE_MAX) throw new Error(`파일이 너무 큽니다 (${CUE_FILE_MAX / 10_000}만 글자까지). 대본 파일이 맞는지 확인해 주세요`)
+  const cues = /^[﻿\s]*\{/.test(source) ? parseSubtitleJson(source) : parseCueCsv(source)
+  const long = cues.find((c) => c.speaker.length + c.text.length > CUE_LINE_MAX)
+  if (long) {
+    throw new Error(`#${long.id} 줄이 너무 깁니다 (${CUE_LINE_MAX.toLocaleString('ko')}글자까지). 그 줄이나 앞줄에 따옴표(")가 빠지지 않았는지 확인해 주세요`)
+  }
+  return cues
 }
 
 /** 자막 파일 한 줄 (오롯플래닛 형식). type, speaker는 우리가 더해 쓰는 칸 (가사 줄에 type을 적으면 노래 구간에서 이탈 알림을 끔) */

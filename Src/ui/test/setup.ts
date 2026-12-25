@@ -6,6 +6,7 @@ import { FakeSocket } from './fakeSocket'
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   FakeSocket.all = []
   vi.stubGlobal('WebSocket', FakeSocket)
 })

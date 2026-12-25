@@ -849,3 +849,45 @@ def test_malformed_message_does_not_kill_the_session(raw, monkeypatch, clean_sea
             ws.send_json(start_text("a"))
         ws.send_json({"type": "screen.clear", "n": 9})
         assert ack_of(ws, 9) == {"sent": True}
+
+
+# ── 로그 · 관객에게 가는 글자의 크기 ──
+
+def test_messages_cannot_forge_or_flood_the_log(monkeypatch, clean_seats, caplog):
+    """화면이 보낸 값에 줄바꿈이 있어도 로그에 새 줄이 생기지 않고, 긴 값은 앞부분만 적힌다."""
+    fake = "\n12:00:00 helper.server 가짜 줄 " + "x" * 5000
+    with caplog.at_level("INFO", "helper.server"), TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text("a" + fake, resume=True, resume_cue_id=fake))
+        wait_for(ws, "input.status")
+        for i, msg in enumerate(({"type": "subtitle.send", "text": "a" + fake, "source": fake}, {"type": "cue.send", "cue_id": fake},
+                                 {"type": "position.set", "cue_id": fake}, {"type": "deviation.dismiss", "since": fake},
+                                 {"type": "settings.update", "x": fake}, {"type": fake}, [fake], {"type": "session.start", "input": fake},
+                                 {"type": "session.end", "show_id": fake}, {"type": "screen.clear", "n": 1})):
+            ws.send_json(msg)
+        ack_of(ws, 1)
+    lines = [r.getMessage() for r in caplog.records]
+    assert sum("가짜 줄" in line for line in lines) >= 9                     # 적히긴 하되
+    assert all("\n" not in line and len(line) < 700 for line in lines)
+
+
+def test_long_typed_line_is_cut(sample_cues, monkeypatch, clean_seats):
+    """대사 입력은 한 번에 1,000글자까지만 본다. 예전에는 긴 글을 붙여 넣으면 맞춰 보는 동안 관객 화면까지 멈췄음 (12/24)."""
+    line = next(c for c in sample_cues if c.type == "dialogue").text
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(start_text())
+        wait_for(ws, "input.status")
+        ws.send_json({"type": "test.say", "text": (line + " ") * 5000})
+        assert len(wait_for(ws, "position.update")["transcript"]) <= srv.TYPED_MAX
+
+
+def test_long_subtitle_and_show_name_are_cut(monkeypatch, clean_seats):
+    """임시 자막은 1,000글자까지만 관객에게 간다 (예전에는 30만 글자도 그대로 감). 공연 이름이 글자가 아니어도 멈추지 않음."""
+    with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone, client.websocket_connect("/ws") as ws:
+        for show_id, want in (("공연" * 5000, 200), (["공연"], None)):
+            ws.send_json(start_text(show_id))
+            wait_for(ws, "input.status")
+            ws.send_json({"type": "subtitle.send", "text": "가" * 300_000, "source": "manual", "n": 1})
+            assert ack_of(ws, 1) == {"sent": True}
+            while (msg := phone.receive_json())["kind"] != "line":
+                pass
+            assert msg["text"] == "가" * srv.SUBTITLE_MAX and (msg["show_id"] and len(msg["show_id"])) == want

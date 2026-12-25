@@ -1,10 +1,12 @@
 """관객 휴대폰 자막 화면: 오퍼레이터가 송출한 줄이 /audience 로 붙은 휴대폰에 바로 간다."""
+import asyncio
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 import server.main as srv
-from server.audience import cue_message, hub, song_block, subtitle_text
+from server.audience import AudienceHub, cue_message, hub, message, song_block, subtitle_text
 from engine.cue_loader import Cue
 
 
@@ -96,3 +98,78 @@ def test_audience_limit(monkeypatch):
     monkeypatch.setenv("HELPER_AUDIENCE_MAX", "0")
     with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone:
         assert phone.receive()["type"] == "websocket.close"
+
+
+@pytest.mark.parametrize("send", [lambda ws: ws.send_text('{"type": "session.end"}'), lambda ws: ws.send_bytes(b"x" * 100)])
+def test_audience_that_sends_anything_is_closed(send):
+    """관객 화면은 보내는 것이 없다. 무엇이든 보내면 닫아서 엔진 자원을 잡고 있지 못하게 하고, 다른 휴대폰은 그대로 둔다."""
+    with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone, client.websocket_connect("/audience") as other:
+        phone.receive_json(), other.receive_json()
+        send(other)
+        assert other.receive() == {"type": "websocket.close", "code": 1008, "reason": "read only"}
+        assert len(hub.clients) == 1
+
+
+HALF = "\\ud83d"   # JSON 에 적힌 반쪽 이모지. UTF-8 로 바꿀 수 없는 글자
+
+
+def test_half_emoji_does_not_stop_the_phones(monkeypatch, tmp_path):
+    """반쪽 이모지가 든 자막이나 공연 이름이 와도 그 글자만 빠지고 계속 나간다. 예전에는 보내다 난 오류를 끊긴 휴대폰으로 보고
+    전부 명단에서 빼서, 연결은 살아 있는데 그 뒤 자막이 하나도 안 갔음 (12/24). 회차 기록을 켜 두면 회차까지 끝났음."""
+    monkeypatch.setenv("HELPER_LOG_DIR", str(tmp_path))
+
+    def until(ws, kind):
+        while (msg := ws.receive_json())["type"] != kind:
+            assert msg["type"] != "engine.error", msg
+        time.sleep(0.1)
+        assert len(hub.clients) == 1                               # 휴대폰이 명단에서 빠졌으면 더 기다려도 안 온다
+        return msg
+
+    with TestClient(srv.app) as client, client.websocket_connect("/audience") as phone, client.websocket_connect("/ws") as ws:
+        phone.receive_json()
+        ws.send_text('{"type": "session.start", "show_id": "공연%s", "cue_file": "sample_cues.csv", "input": "text"}' % HALF)
+        until(ws, "input.status")
+        assert next_kind(phone, "none")["show_id"] == "공연"
+        for n, (sent, shown) in enumerate((("안녕" + HALF, "안녕"), (HALF, ""), ("\\ud83d\\ude00 온전한 것", "😀 온전한 것"), ("다음 자막", "다음 자막"))):
+            ws.send_text('{"type": "subtitle.send", "text": "%s", "n": %d}' % (sent, n))
+            assert until(ws, "send.ack")["sent"] is bool(shown)    # 남는 글자가 없으면 빈 자막이라 안 나감
+            if shown:
+                assert next_kind(phone, "line")["text"] == shown
+    assert "안녕" in next(tmp_path.glob("*.jsonl")).read_text(encoding="utf-8")
+
+
+class Phone:
+    """보내기가 되거나(ok), 오류가 나거나(broken), 끝나지 않는(stuck) 휴대폰."""
+
+    def __init__(self, how: str):
+        self.how, self.got, self.closed = how, [], None
+
+    async def send_text(self, text):
+        if self.how == "broken":
+            raise RuntimeError("보내기 실패")
+        if self.how == "stuck":
+            await asyncio.sleep(60)
+        self.got.append(text)
+
+    async def close(self, code=1000, reason=None):
+        self.closed = code
+
+
+def test_phone_that_missed_a_line_is_closed_so_it_comes_back(monkeypatch, caplog):
+    """보내기에 실패한 휴대폰은 연결을 닫는다. 휴대폰 화면은 닫히면 다시 붙어 지금 자막을 받는다. 예전에는 명단에서만 빼서
+    연결된 채로 자막이 멈췄음. 나머지 휴대폰은 그대로 받는다."""
+    monkeypatch.setattr("server.audience.SEND_TIMEOUT_SEC", 0.05)
+    phones = [Phone(how) for how in ("ok", "broken", "stuck", "ok")]
+    room = AudienceHub()
+    room.clients = set(phones)
+
+    async def send():
+        with caplog.at_level("WARNING", "helper.audience"):
+            room.publish(message("line", "t", "자막"))
+            await asyncio.sleep(0.3)
+
+    asyncio.run(send())
+    assert [len(p.got) for p in phones] == [1, 0, 0, 1]
+    assert [p.closed for p in phones] == [None, 1011, 1011, None]
+    assert room.clients == {phones[0], phones[3]}
+    assert len(caplog.records) == 1 and "2대" in caplog.records[0].getMessage()

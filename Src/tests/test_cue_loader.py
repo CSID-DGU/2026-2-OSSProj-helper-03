@@ -61,6 +61,13 @@ def test_subtitle_json_line_without_korean_is_not_tracked():
     assert [(c.id, c.type) for c in cues] == [(1, "dialogue"), (2, "notice"), (3, "notice")]
 
 
+def test_subtitle_json_half_emoji_is_removed():
+    """자막 파일에 반쪽 이모지가 적혀 있으면 그 글자만 뺀다 (UTF-8 로 못 바꿔서 관객에게 보낼 수 없음). 온전한 이모지는 그대로."""
+    [half, whole] = parse_cues(subtitle_json([line(1, "안녕 half"), line(2, "안녕 whole")])
+                               .replace("half", "\\ud83d").replace("whole", "\\ud83d\\ude00"))
+    assert (half.text, whole.text) == ("안녕", "안녕 😀")
+
+
 def test_subtitle_json_optional_type_and_speaker():
     cues = parse_cues(subtitle_json([line(7, "바람이 부네", type="가사", speaker="민수"), line(8, type="blackout")]))
     assert [(c.id, c.type, c.speaker) for c in cues] == [(7, "lyric", "민수"), (8, "blackout", "")]

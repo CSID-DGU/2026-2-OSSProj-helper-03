@@ -7,6 +7,10 @@ on:
   push:
     branches: [main]
 
+# 저장소를 읽기만 한다. 시험에 쓰는 바깥 도구가 저장소를 바꾸지 못하게
+permissions:
+  contents: read
+
 jobs:
   engine:
     name: 엔진 (pytest)

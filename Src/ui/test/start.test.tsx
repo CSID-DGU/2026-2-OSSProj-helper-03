@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import App from '../src/App'
+import { CUE_FILE_MAX, CUE_LINE_MAX } from '../src/cues'
 import { FakeSocket } from './fakeSocket'
 import { rememberShow } from './fixtures'
 
@@ -39,6 +40,8 @@ describe('틀린 대본 파일', () => {
     ['열이 다른 CSV', 'number,line\n1,안녕', '필요한 열이 없습니다'],
     ['빈 파일', '', '빈 파일입니다'],
     ['깨진 JSON', '{"contents": [', '읽을 수 없습니다'],
+    ['따옴표가 빠져 뒤가 한 칸에 들어간 CSV', `${HEAD}7,1,대사,하나,"안녕\n${'8,2,대사,두리,반가워\n'.repeat(CUE_LINE_MAX / 10)}`, '#7 줄이 너무 깁니다 (1,000글자까지)'],
+    ['너무 큰 파일', `${HEAD}1,1,대사,하나,${'가'.repeat(CUE_FILE_MAX)}`, '파일이 너무 큽니다 (60만 글자까지)'],
   ])('%s: 까닭을 보여 주고, 앞에 고른 대본으로 시작되지 않는다', async (_, content, why) => {
     expect(go().disabled).toBe(false)
     await pick('wrong.csv', content)

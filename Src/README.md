@@ -38,8 +38,8 @@ cd Src
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env        # 데이터 폴더 · 음성인식 엔진 · 키 경로를 채운다
-uvicorn server.main:app --port 8000
+if (-not (Test-Path .env)) { copy .env.example .env }   # 이미 있으면 그대로 둠. 데이터 폴더 · 음성인식 엔진 · 키 경로를 채운다
+uvicorn server.main:app --port 8000 --ws-max-size 2000000
 ```
 
 `.env`에서 정하는 것:
@@ -61,7 +61,7 @@ uvicorn server.main:app --port 8000
 | `HELPER_ALIGN` | 위치 추적기 설정 덮어쓰기 (보통은 비워 둠). 쉼표로 여러 개, 예: `ahead=10,lost_window=20`. 이름은 `engine/aligner.py`의 `Aligner` 참고, 틀린 이름이면 회차가 시작되지 않고 서버 로그에 "회차 시작 실패" |
 | `HELPER_DETECT` | 이탈 감지 설정 덮어쓰기 (보통은 비워 둠). 쉼표로 여러 개, 참 · 거짓은 1 / 0. 예: `early_after_sec=0,slow_gap_sec=0` 이면 먼저 약한 알림을 끔 (12/2 전과 같음). 이름은 `engine/deviation.py`의 `DeviationDetector` 참고, 틀린 이름이면 회차가 시작되지 않음. 배포본에서 문제가 보일 때 다시 빌드하지 않고 설정만 바꾸는 용도 |
 | `DEVIATE_AFTER_SEC` | 말소리가 이 시간 동안 대본과 안 맞으면 이탈 알림 (기본 2초. 11/30 대본 삭제 시험으로 3 → 2초, 잘못된 알림은 늘지 않고 알림이 약 1초 빨라짐) |
-| `HELPER_INPUTS` / `HELPER_ACCESS_CODE` / `HELPER_MAX_SESSION_SEC` / `HELPER_MAX_SESSIONS` | 인터넷 서버용. 받을 소리 입력, 접속 코드, 회차 1번 최대 시간(초), 동시에 열 수 있는 회차 수. 비우면 제한 없음 ([DEPLOY.md](DEPLOY.md)) |
+| `HELPER_INPUTS` / `HELPER_ACCESS_CODE` / `HELPER_MAX_SESSION_SEC` / `HELPER_MAX_SESSIONS` | 인터넷 서버용. 받을 소리 입력, 접속 코드, 회차 1번 최대 시간(초), 동시에 열 수 있는 회차 수. 비우면 제한 없음. 접속 코드를 비운 엔진은 이 컴퓨터에서 연 화면만 받음 (엔진을 켠 채 연 다른 웹사이트가 붙지 못하게, `server/guard.py`) ([DEPLOY.md](DEPLOY.md)) |
 | `HELPER_OUTPUT` | 송출 신호 채널 (`engine/output.py`). 비우면 `log`: 서버 로그와 회차 기록(`signal`)에만 남김. `off`면 신호를 안 만듦. 실제 오롯플래닛 채널은 전달 방식이 정해지면 추가 |
 | `HELPER_LOG_DIR` | 회차 기록 폴더. 비우면 `Src/logs`, `off`면 안 남김. 회차마다 `날짜_시각_공연ID.jsonl` 한 파일에 인식 글자 · 추적 위치 · 이탈 알림이 쌓인다 (형식은 `engine/session_log.py`). `eval/run_eval.py --results`에 그대로 넣어 다시 돌려 볼 수 있다 |
 
@@ -107,6 +107,7 @@ whisper 안에도 같은 Silero VAD가 있다(`WHISPER_VAD`). 기본 설정으�
 | 전달만 멈춘 연결 (12/23) | 화면이 연결을 열고 `link.hello`를 보내면 `link.ping {t}`를 1초마다 보냄 (회차가 없거나 여는 중이어도. `t`는 엔진이 켜진 뒤 흐른 ms). 화면은 이것이 끊기면 새로 붙음. `link.hello`를 안 보내는 예전 화면 · 평가 도구에는 안 보냄 | — |
 | 송출 답 (12/23) | `cue.send` · `subtitle.send` · `screen.clear` · `session.end`에 번호 `n`이 있으면 관객에게 내보낸 뒤 `send.ack {n, sent, why?}`로 답함. `seen`(화면이 마지막으로 받은 `link.ping`의 `t`)이 4초보다 오래됐으면 늦게 닿은 것이라 버리고 `why: "late"` (`session.end`는 늦어도 함). 이미 내보낸 것을 그 답을 못 본 화면이 다시 보내면(`seen`이 내보낸 때보다 앞) 신호를 또 보내지 않고 `sent: true`로 답만 함. 이 화면이 연 회차가 없으면 `"no-session"`, 모르는 큐 `"no-cue"`, 송출 채널 실패 `"channel"`. 안 내보낸 것은 회차 기록에 `unsent`. `n`이 없으면 예전과 같음 | — |
 | 끊긴 동안 누른 회차 종료 (12/23) | `session.end`에 `client_id`가 있으면 새 연결로 와도 그 화면의 회차를 끝내고 관객 화면을 '끝'으로. 그사이 다른 사람이 회차를 열었으면 그대로 둠 | — |
+| 한도 (12/23) | 큐 파일은 60만 글자까지, 대본 한 줄은 화자와 합쳐 1,000글자까지 (넘으면 고를 때 알려 주고 회차를 안 엶). 임시 자막과 대사 입력은 한 번에 1,000글자까지 (뒤는 자름). 음성인식 회차는 앞 회차를 연 지 2초 뒤부터: 같은 연결에서 그 전에 누르면 '방금 회차를 열었습니다. 잠시 뒤 다시 시작하세요'로 거절하고, 새로 붙은 연결은 기다렸다 엶. 대사 입력 회차는 안 기다림 | — |
 | 소리 입력 선택 | `session.start`의 `input`(file / mic / text / browser)을 읽음. 없으면 `.env`의 `HELPER_INPUT` | — |
 | 브라우저 소리 | `input: "browser"` 회차에서 화면이 보내는 바이너리 메시지를 16kHz 모노 PCM16 소리로 받아 마이크처럼 추적함. 화면은 테스터의 마이크나 고른 녹음 파일을 0.1초 조각으로 보냄 (`ui/src/browserAudio.ts`). 서버는 소리를 저장하지 않음 | — |
 | 대본 큐 송출 | `cue.send {cue_id, auto}`를 받아 오롯플래닛 신호 `index {subtitle_idx: cue_id}`로 바꿔 `HELPER_OUTPUT` 채널로 보냄. 유형이 암전인 큐는 `blackout`(화면 끄기). `auto`는 화면의 자막 넘기기 자동이 보낸 것으로 회차 기록에 같이 남김. `screen.clear`(관객 화면 비우기)도 `blackout`. `deviation.dismiss {since}`(오퍼레이터가 잘못된 이탈 알림을 닫음)는 이탈 판단을 다시 시작하고 회차 기록에 `dismiss`로 남김. 관객 화면은 신호 하나에 한 줄만 띄워서 송출 한 번에 한 줄. 노래 가사만 화면이 3 ~ 4줄 묶음의 첫 줄 번호를 보내고, 관객 휴대폰 화면에는 묶음 전체를 띄움 (`server/audience.py` `song_block`) | 실제 채널(전달 방식, 인증) (#46) |
