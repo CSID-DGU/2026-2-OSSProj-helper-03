@@ -6,12 +6,13 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Cue } from '../cues'
+import { canRetry, deliveryOf, isOut, whyText } from '../delivery'
 import { songBlock } from '../subtitleText'
 import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
-import { AUTO_SEND_MAX_STEP, NEXT_LINES_SHOWN, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
+import { AUTO_SEND_MAX_STEP, AUTO_SEND_TRIES, NEXT_LINES_SHOWN, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import { shortcutEvent } from '../shortcuts'
-import type { EngineState } from '../useEngine'
+import { startedAt as deviationStart, type EngineState } from '../useEngine'
 import { useBrightness } from '../useBrightness'
 import { useNow } from '../useNow'
 import { shortFollowers } from '../shortLines'
@@ -22,6 +23,7 @@ import { BrightnessSlider, DimLayer } from './Brightness'
 import { AudienceQrButton } from '../AudienceQr'
 import { EndButton } from '../EndButton'
 import { DeviationCard, type HoldReason } from './DeviationCard'
+import { isOffline } from './labels'
 import { DeviationTimeline } from './DeviationTimeline'
 import { EdgeFlash } from './EdgeFlash'
 import { PhonePreview } from './PhonePreview'
@@ -48,14 +50,16 @@ interface Props {
   onEnd: () => void
   /** 대사 입력 모드에서 입력한 대사를 보냄 */
   onSay: (text: string) => void
-  /** 애드리브 임시 자막 송출 */
-  onSendSubtitle: (text: string, source: SubtitleSource) => void
+  /** 애드리브 임시 자막 송출. 아래 송출 셋은 송출 번호를 돌려주고, 연결이 끊겨 못 보냈으면 null (보낸 것으로 표시하지 않고 알림) */
+  onSendSubtitle: (text: string, source: SubtitleSource) => number | null
+  /** 안 나갔을 수 있는 임시 자막을 다시 보내기 */
+  onResend: (n: number) => void
   /** 위치 맞추기: 추정 위치를 이 큐로 */
   onJump: (cueId: number) => void
   /** 대본 큐 송출 (오퍼레이터가 확인하고 누름). 관객 화면은 신호 하나에 한 줄이라 한 번에 한 줄 */
-  onSendCue: (cueId: number, auto: boolean) => void
+  onSendCue: (cueId: number, auto: boolean) => number | null
   /** 관객 화면 비우기 (blackout 신호) */
-  onClearScreen: () => void
+  onClearScreen: () => number | null
   /** 이탈 알림을 잘못된 알림으로 닫음 (since = 그 알림의 since) */
   onDismissDeviation: (since: number) => void
   /** 오퍼레이터 팝업 화면으로 돌아가기 (이 화면은 팀 시험 · 발표용) */
@@ -87,16 +91,20 @@ export function AssistScreen(props: Props) {
   const { mode, onMode, sent, listening, onListen, adlibConsumedAt, active } = props
   const now = useNow()
   const brightness = useBrightness()
-  /** 마지막으로 송출한 대본 큐 */
-  const [sentCue, setSentCue] = useState<{ id: number; at: number } | null>(null)
-  /** 이번 회차에 송출한 대본 큐 전부 */
-  const [sentIds, setSentIds] = useState<number[]>([])
-  /** 관객 화면을 비운 시각. 그 뒤에 송출하면 다시 보인다 */
-  const [clearedAt, setClearedAt] = useState<number | null>(null)
+  /** 이번 회차에 송출한 대본 큐 전부 (오래된 것부터). n = 송출 번호, id = 보낸 큐 (가사면 묶음 첫 줄), ids = 함께 나간 줄 */
+  const [cueSends, setCueSends] = useState<{ n: number; id: number; ids: number[] }[]>([])
+  /** 관객 화면을 비운 송출 번호들 */
+  const [clears, setClears] = useState<number[]>([])
   /** 닫은 엔진 오류 (받은 시각). 같은 오류는 다시 띄우지 않는다 */
   const [dismissedErrorAt, setDismissedErrorAt] = useState<number | null>(null)
+  /** 마지막으로 누른 송출 (n = null 이면 연결이 끊겨 보내지 못함). 안 나갔으면 위에 알린다. 끊긴 동안 누른 것은 나중에 몰아서 보내지 않는다 */
+  const [tried, setTried] = useState<{ n: number | null; what: string; again: Cue | 'clear' | 'subtitle' } | null>(null)
   const cueById = useMemo(() => new Map(cues.map((c) => [c.id, c])), [cues])
-  const { position, passedIds, deviationAt, deviationLog, recognitionLog, input, connection, lastMessageAt, error } = engine
+  const { position, passedIds, deviationAt, deviationLog, recognitionLog, input, connection, lastMessageAt, error, sends, airing } = engine
+  /** 큐마다 가장 최근 송출이 나갔는지 */
+  const delivery = useMemo(() => new Map(cueSends.flatMap((s) => s.ids.map((id) => [id, deliveryOf({ sends }, s.n)] as const))), [cueSends, sends])
+  /** 마지막으로 송출한 대본 큐 (안 나갔거나 나갔는지 모르는 것은 빼서, ↓ 가 그 줄부터 다시 보내게) */
+  const sentCueId = cueSends.findLast((s) => isOut(deliveryOf({ sends }, s.n)))?.id ?? null
   // 오퍼레이터가 잘못된 알림으로 닫은 이탈 (since). 닫은 알림은 카드 · 깜빡임 · 자동 송출 멈춤에서 빼고, 복귀 알림도 숨긴다
   const [dismissed, setDismissed] = useState<number[]>([])
   const deviation = engine.deviation && dismissed.includes(engine.deviation.since) ? null : engine.deviation
@@ -112,11 +120,17 @@ export function AssistScreen(props: Props) {
   const song = input?.segment === 'song'
 
   const hold: HoldReason =
-    connection !== 'open' ? 'disconnected' : stale ? 'stale' : noInput ? 'no-input' : song ? 'song' : null
+    connection === 'rejoining' || connection === 'taken' ? connection : connection !== 'open' ? 'disconnected' : stale ? 'stale' : noInput ? 'no-input' : song ? 'song' : null
 
+  const deviationEntry = deviation && deviationLog.find((e) => e.since === deviation.since)
   const deviating = deviation !== null && deviation.return_cue_id === null
 
-  const sendSubtitle = (text: string, source: SubtitleSource) => onSendSubtitle(text, source)   // 보낸 기록은 App 이 모음
+  // 보낸 기록은 App 이 모음
+  const sendSubtitle = (text: string, source: SubtitleSource) => {
+    const n = onSendSubtitle(text, source)
+    setTried({ n, what: '애드리브 임시 자막', again: 'subtitle' })
+    return n !== null
+  }
 
   // 곧 나올 짧은 줄: 지금 줄 바로 뒤의 짧은 대사들 (대본 목록에 '곧 나옴' 표시)
   const followers = useMemo(() => shortFollowers(cues, position?.cue_id ?? null), [cues, position?.cue_id])
@@ -138,28 +152,34 @@ export function AssistScreen(props: Props) {
     () =>
       suggestId !== null && suggestId === position?.cue_id
         ? passedIds
-            .filter((id) => !sentIds.includes(id))
+            .filter((id) => !isOut(delivery.get(id)))
             .slice(-PASSED_MAX_SHOWN)
             .flatMap((id) => cueById.get(id) ?? [])
         : [],
-    [suggestId, position?.cue_id, passedIds, sentIds, cueById],
+    [suggestId, position?.cue_id, passedIds, delivery, cueById],
   )
   // 송출: 추천 큐, 곧 나올 짧은 줄, 다음 상황 자막 모두 누른 줄 하나만 보낸다.
-  // 노래 가사는 3 ~ 4줄 묶음으로: 묶음 첫 줄 번호를 보내고 관객 화면에 묶음 전체를 띄운다. 묶음 줄은 모두 송출한 것으로
+  // 노래 가사는 3 ~ 4줄 묶음으로: 묶음 첫 줄 번호를 보내고 관객 화면에 묶음 전체를 띄운다. 묶음 줄은 모두 송출한 것으로.
+  // 못 보냈으면 '송출됨' · 미리보기 · ↓ 다음 줄을 그대로 둔다 (예전에는 끊긴 동안 ↓ 를 누르면 안 나간 줄이 송출됨으로 넘어갔음).
+  // 보냈으면 엔진의 답이 올 때까지 '보내는 중'이고, 답이 없거나 안 나갔다고 하면 ↓ 다음 줄도 그 줄로 되돌아온다
   const sendCue = (cue: Cue, auto = false) => {
     const block = songBlock(cues, cue.id)
     const first = block[0] ?? cue
-    onSendCue(first.id, auto)
-    setSentCue({ id: first.id, at: Date.now() })
-    setSentIds((ids) => [...ids, ...(block.length > 0 ? block : [cue]).map((c) => c.id)])
+    const n = onSendCue(first.id, auto)
+    setTried({ n, what: `#${first.id} ${first.text}`, again: cue })
+    if (n === null) return
+    const ids = (block.length > 0 ? block : [cue]).map((c) => c.id)
+    setCueSends((list) => [...list, { n, id: first.id, ids }])
   }
 
   // ↓ ↑ 손 송출: 마지막으로 송출한 대본 큐의 다음 줄 / 앞 줄 (대본 목록 순서, 상황 설명 줄 포함).
   // 가사 묶음을 보냈으면 묶음 끝 다음 줄 / 묶음 앞 줄 (노래는 ↓ 한 번에 다음 묶음). 자동 넘기기도 묶음 안에서는 다시 안 보냄
   const indexById = useMemo(() => new Map(cues.map((c, i) => [c.id, i])), [cues])
-  const sentBlock = useMemo(() => (sentCue ? songBlock(cues, sentCue.id) : []), [cues, sentCue])
+  const sentBlock = useMemo(() => (sentCueId !== null ? songBlock(cues, sentCueId) : []), [cues, sentCueId])
   const firstIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[0].id) ?? -1) : -1
   const lastIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[sentBlock.length - 1].id) ?? -1) : -1
+  /** 나갔든 못 나갔든 마지막으로 보낸 줄. 자동 넘기기의 '큰 이동'만 여기서부터 잰다: 나간 줄부터 재면 못 나간 줄만큼 일찍 멈췄음 (QA 12/24) */
+  const triedIndex = indexById.get(cueSends.at(-1)?.ids.at(-1) ?? NaN) ?? -1
   const nextLine = cues[lastIndex + 1]
   const prevLine = firstIndex > 0 ? cues[firstIndex - 1] : undefined
   // 그다음 줄들: 다음 줄(↓) 뒤로 몇 줄을 미리 보여 준다 (손 송출할 때 앞으로 올 줄을 보며 준비)
@@ -172,8 +192,9 @@ export function AssistScreen(props: Props) {
   }, [deviating, position, indexById, cues])
 
   const clearScreen = () => {
-    onClearScreen()
-    setClearedAt(Date.now())
+    const n = onClearScreen()
+    setTried({ n, what: '관객 화면 비우기', again: 'clear' })
+    if (n !== null) setClears((list) => [...list, n])
   }
 
   // X = 이탈 알림 닫기, A = 자동 켜기/끄기 (단축키 처리는 최신 값으로)
@@ -203,17 +224,23 @@ export function AssistScreen(props: Props) {
   // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 추적이 앞으로 가면 자동은 추정 위치를 따라간다
   // (복귀하면 엔진 위치도 복귀 큐로 오므로 복귀 큐는 그대로 보내진다)
   const uncertain = position !== null && position.confidence < threshold
-  const auto = useMemo((): { cue?: Cue; hold: string | null; jump?: Cue } => {
+  // 전달이 멈춰 못 나간 줄은 같은 연결이 풀린 뒤에도 배우가 그 줄이면 다시 보낸다 (안 그러면 다음 줄까지 관객이 앞줄을 봄, QA 12/24).
+  // 새로 붙었으면 다시 보내지 않는다: 그사이 배우가 앞으로 갔으면 지난 자막이 뜬다. 오퍼레이터가 누르거나 다음 줄로 가면 이어진다
+  const auto = useMemo((): { cue?: Cue; hold: string | null; jump?: Cue; unsure?: boolean } => {
     if (mode !== 'auto') return { hold: null }
-    if (hold === 'disconnected' || hold === 'stale') return { hold: '엔진 연결 확인' }
+    if (isOffline(hold)) return { hold: '엔진 연결 확인' }
     if (deviating) return { hold: deviation?.soft ? '확인 필요' : '이탈 중' }
     const target = position?.cue_id ?? null
     const at = target === null ? undefined : indexById.get(target)
-    if (target === null || at === undefined || at <= lastIndex || sentIds.includes(target)) return { hold: null }
+    if (target === null || at === undefined || at <= lastIndex || isOut(delivery.get(target))) return { hold: null }
+    const last = delivery.get(target)
+    const tries = cueSends.filter((s) => s.ids.includes(target)).length
+    if (last && !uncertain && tries < AUTO_SEND_TRIES && canRetry(last, lastMessageAt)) return { cue: cueById.get(target), hold: null }
+    if (last) return { hold: '안 나갔을 수 있음', jump: cueById.get(target), unsure: true }
     if (uncertain) return { hold: '위치 불확실' }
-    if (at - lastIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
+    if (at - triedIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
     return { cue: cueById.get(target), hold: null }
-  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, sentIds, uncertain, cueById])
+  }, [mode, hold, deviating, deviation?.soft, position?.cue_id, indexById, lastIndex, triedIndex, delivery, uncertain, cueById, cueSends, lastMessageAt])
   const latestSend = useRef(sendCue)
   useEffect(() => {
     latestSend.current = sendCue
@@ -223,8 +250,8 @@ export function AssistScreen(props: Props) {
   }, [auto.cue])
   const { onAutoHold } = props
   useEffect(() => {
-    const { hold: why, jump } = auto
-    onAutoHold?.(why === null ? null : { why, resume: jump && (() => latestSend.current(jump)) })
+    const { hold: why, jump, unsure } = auto
+    onAutoHold?.(why === null ? null : { why, unsure, resume: jump && (() => latestSend.current(jump)) })
   }, [auto, onAutoHold])
 
   // 다음 상황 자막: 추천 큐 바로 뒤의 상황 설명 줄(음향 · 암전 · 안내) 중 아직 송출하지 않은 첫 줄. 다음 대사 · 가사가 나오면 멈춘다
@@ -233,16 +260,25 @@ export function AssistScreen(props: Props) {
     if (at < 0) return undefined
     for (const cue of cues.slice(at + 1)) {
       if (cue.type === 'dialogue' || cue.type === 'lyric') return undefined
-      if (!sentIds.includes(cue.id)) return cue
+      if (!isOut(delivery.get(cue.id))) return cue
     }
     return undefined
-  }, [cues, suggestId, sentIds])
+  }, [cues, suggestId, delivery])
 
-  // 휴대폰 미리보기: 가장 마지막에 송출한 것 (대본 큐 또는 애드리브 임시 자막)
-  const lastTemp = sent[sent.length - 1]
-  const showTemp = lastTemp && (!sentCue || lastTemp.at > sentCue.at)
-  const lastSentAt = Math.max(sentCue?.at ?? 0, lastTemp?.at ?? 0)
-  const cleared = clearedAt !== null && clearedAt >= lastSentAt
+  // 휴대폰 미리보기: 가장 마지막에 나간 것이 확인된 것 (대본 큐, 애드리브 임시 자막, 화면 비우기)
+  const shownTemp = sent.find((s) => s.n === airing)
+  const shownCue = cueSends.find((s) => s.n === airing)
+  const shownBlock = useMemo(() => (shownCue ? songBlock(cues, shownCue.id) : []), [cues, shownCue])
+  const cleared = clears.some((n) => n === airing)
+
+  const resend = () => {
+    if (!tried) return
+    if (tried.again === 'subtitle') {
+      if (tried.n !== null) props.onResend(tried.n)
+    } else if (tried.again === 'clear') clearScreen()
+    else sendCue(tried.again)
+  }
+  const missed = tried && (tried.n === null ? 'offline' : deliveryOf(engine, tried.n))
 
   return (
     <div className={`assist${mode === 'auto' ? ' auto-on' : ''}`}>
@@ -258,7 +294,11 @@ export function AssistScreen(props: Props) {
         </div>
         <div className="status">
           {inputMode === 'file' && active && <AudioPlayer session={startedAt} engineSec={input?.audio_sec ?? null} />}
-          {listening ? <InputBadge hold={hold} level={input?.audio_level ?? null} /> : <span className="badge badge-warn">음성인식 멈춤</span>}
+          {listening ? (
+            <InputBadge hold={hold} level={input?.audio_level ?? null}  />
+          ) : (
+            <span className="badge badge-warn">음성인식 멈춤</span>
+          )}
           <button
             className="ghost small"
             aria-pressed={!listening}
@@ -304,6 +344,35 @@ export function AssistScreen(props: Props) {
           )}
           <EndButton className="ghost small" onEnd={onEnd} />
         </div>
+        {connection === 'taken' && (
+          <div className="engine-error" role="alert">
+            <span>다른 창에서 이 회차를 이어 받았습니다 · 이 창은 더 따라가지 않습니다</span>
+            <button className="small" onClick={onEnd}>
+              시작 화면으로
+            </button>
+          </div>
+        )}
+        {missed && (missed === 'offline' || !isOut(missed)) && (
+          <div className="engine-error" role="alert">
+            <span>
+              {missed === 'offline'
+                ? '연결이 끊겨 송출되지 않았습니다'
+                : missed.status === 'unsure'
+                  ? '엔진의 답이 없어 안 나갔을 수 있습니다'
+                  : `송출되지 않았습니다${whyText(missed) ? ` (${whyText(missed)})` : ''}`}{' '}
+              · {tried.what}
+            </span>
+            {/* 끊겨서 못 보낸 임시 자막은 쓴 글이 애드리브 칸에 그대로 있어서 거기서 보낸다 */}
+            {(missed !== 'offline' || tried.again !== 'subtitle') && (
+              <button className="small" disabled={connection !== 'open'} onClick={resend}>
+                다시 보내기
+              </button>
+            )}
+            <button className="ghost small" onClick={() => setTried(null)}>
+              닫기
+            </button>
+          </div>
+        )}
         {shownError && (
           <div className="engine-error" role="alert">
             <span>
@@ -331,7 +400,7 @@ export function AssistScreen(props: Props) {
           returnId={returnId}
           paused={noInput}
           followerIds={followers.map((f) => f.id)}
-          sentIds={sentIds}
+          delivery={delivery}
           onJump={onJump}
           visible={active}
         />
@@ -341,6 +410,7 @@ export function AssistScreen(props: Props) {
           <DeviationCard
             deviation={deviation}
             deviationAt={deviationAt}
+            startedAt={deviationEntry ? deviationStart(deviationEntry) : (deviation?.since ?? 0)}
             hold={hold}
             cueById={cueById}
             now={now}
@@ -352,7 +422,7 @@ export function AssistScreen(props: Props) {
             followers={suggestFollowers}
             passed={suggestPassed}
             desc={nextDesc}
-            sentIds={sentIds}
+            delivery={delivery}
             deviating={deviating}
             next={nextLine}
             after={afterLines}
@@ -367,13 +437,15 @@ export function AssistScreen(props: Props) {
             deviationLog={deviationLog}
             recognitionLog={recognitionLog}
             sent={sent}
+            deliveryOf={(n) => deliveryOf(engine, n)}
+            onResend={connection === 'open' ? props.onResend : undefined}
             now={now}
             consumedFloor={adlibConsumedAt}
             onSend={sendSubtitle}
           />
           <PhonePreview
-            cues={!showTemp ? sentBlock : []}
-            temp={showTemp ? lastTemp.text : undefined}
+            cues={shownBlock}
+            temp={shownTemp?.text}
             cleared={cleared}
             onClear={clearScreen}
           />
@@ -391,6 +463,9 @@ export function AssistScreen(props: Props) {
 }
 
 function InputBadge({ hold, level }: { hold: HoldReason; level: number | null }) {
+  // 다시 잇는 중: 엔진에는 붙었는데 이어 열기가 '동시 회차'로 거절돼 다시 시도하는 동안
+  if (hold === 'rejoining') return <span className="badge badge-error">회차를 다시 잇는 중</span>
+  if (hold === 'taken') return <span className="badge badge-error">다른 창이 이어 받음</span>
   if (hold === 'disconnected') return <span className="badge badge-error">엔진 연결 끊김</span>
   if (hold === 'stale') return <span className="badge badge-error">엔진 응답 없음</span>
   if (level === null) return <span className="badge">입력 대기</span>

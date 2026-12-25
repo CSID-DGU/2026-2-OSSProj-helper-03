@@ -38,12 +38,31 @@ export interface SessionStart {
    */
   resume?: boolean
   resume_cue_id?: number | null
+  /**
+   * (추가) 이 화면을 가리키는 무작위 값. 페이지를 열 때마다 새로 만들고 메모리에만 둔다 (탭을 복제해도 같은 값이 되지 않게).
+   * 와이파이가 순간 끊기면 화면은 새 연결로 다시 붙는데 엔진은 예전 연결이 끊긴 줄 30초쯤 모른다. 엔진은 같은 client_id 의
+   * 회차가 다른 연결에 살아 있으면 그 회차를 넘겨받고 예전 연결을 4409 로 닫는다 (안 그러면 동시 회차 제한에 자기 자신이 걸림).
+   * 회차 시간 제한의 마감도 이 값으로 기억해서, 이어 열어도 처음 시작부터 센다. 없으면 엔진은 예전처럼 동작한다
+   */
+  client_id?: string
+}
+
+/**
+ * (추가) 송출에 붙이는 것. link.ping 을 보내는 엔진에만 붙인다 (12/23 이전 엔진에 보내는 메시지는 전과 같음)
+ * n = 화면이 매긴 번호. 엔진이 관객에게 내보낸 뒤 같은 번호로 send.ack 를 보낸다
+ * seen = 마지막으로 받은 link.ping 의 t 그대로. 엔진은 이것으로 늦게 닿은 송출을 가려 버린다 (화면 컴퓨터의 시계는 쓰지 않음)
+ */
+export interface Numbered {
+  n?: number
+  seen?: number
 }
 
 /** 회차 종료 */
-export interface SessionEnd {
+export interface SessionEnd extends Numbered {
   type: 'session.end'
   show_id: string
+  /** (추가) 어느 화면의 회차인지. 끊긴 동안 누른 종료를 다시 붙은 뒤 새 연결로 보내도 엔진이 그 회차를 끝낼 수 있게 */
+  client_id?: string
 }
 
 /** 설정 변경 */
@@ -70,7 +89,7 @@ export type SubtitleSource = 'recognized' | 'manual'
  * 수행계획서에서는 '애드리브 임시 자막'이 이번 학기 범위 밖(Won't)이고 보조 화면에 송출 기능이 없었으므로(R3),
  * 팀 합의가 필요하다. 실서버는 받아서 회차 기록 · 로그에만 남긴다 (실제 송출은 2단계 송출 프로그램 연동).
  */
-export interface SubtitleSend {
+export interface SubtitleSend extends Numbered {
   type: 'subtitle.send'
   text: string
   source: SubtitleSource
@@ -91,14 +110,14 @@ export interface PositionSet {
  * 오롯플래닛 관객 화면은 신호 하나에 한 줄만 띄워서 한 번에 한 줄씩 보낸다. 실서버는 index 신호(암전 줄은 blackout)로
  * 바꿔 송출 채널로 보낸다 (engine/output.py).
  */
-export interface CueSend {
+export interface CueSend extends Numbered {
   type: 'cue.send'
   cue_id: number
   auto?: boolean
 }
 
 /** (추가) 관객 화면 비우기. 잘못 보낸 줄을 바로 내리거나 비상일 때. 실서버는 blackout(화면 끄기) 신호로 보낸다. */
-export interface ScreenClear {
+export interface ScreenClear extends Numbered {
   type: 'screen.clear'
 }
 
@@ -134,7 +153,16 @@ export interface ListenSet {
   on: boolean
 }
 
+/**
+ * (추가) 연결이 열리면 화면이 한 번 보낸다. 이것을 아는 엔진은 link.ping 을 1초마다 보낸다. 모르는 엔진(12/23 이전 배포)은
+ * 무시하므로 아무것도 안 오고, 화면은 예전 방식으로 동작한다. 예전 화면 · 평가 도구는 안 보내므로 엔진도 더 보내는 것이 없다
+ */
+export interface LinkHello {
+  type: 'link.hello'
+}
+
 export type ClientMessage =
+  | LinkHello
   | ListenSet
   | SessionStart
   | SessionEnd
@@ -182,8 +210,10 @@ export interface PositionUpdate {
 export interface DeviationAlert {
   type: 'deviation.alert'
   deviation_type: DeviationType
-  /** 이탈 시작 시각 (epoch ms) */
+  /** 이탈 시작 시각 (epoch ms, 엔진 시계). 화면 컴퓨터의 시계와 다를 수 있어 어느 이탈인지 가리는 데만 쓴다 */
   since: number
+  /** (추가) 이탈이 시작되고 이 알림을 보낼 때까지 지난 시간 (ms, 엔진 시계끼리 뺀 값). 없으면 since 를 시작 시각으로 본다 */
+  elapsed_ms?: number
   /** 복귀한 큐. 아직 이탈 중이면 null */
   return_cue_id: number | null
   /** (추가) 약한 알림: 지금 대사를 말할 시간보다 한참 오래 말이 이어져서 애드리브로 의심만 함. 화면은 '확인 필요'로 보여 줌 */
@@ -223,9 +253,34 @@ export interface EngineError {
    * / limit: 인터넷 서버의 1회 사용 시간이 다 되어 회차를 멈춤
    */
   during: 'session.start' | 'recognize' | 'limit'
+  /**
+   * (추가) 동시 회차 수가 차서 회차를 못 엶 (그럴 때만 true). 이어 열기(resume)가 이 오류로 거절되면 화면은 바로 끝내지 않고
+   * 잠깐 다시 시도한다 (엔진이 예전 연결의 회차를 아직 닫지 않았을 수 있음)
+   */
+  busy?: boolean
 }
 
-export type ServerMessage = PositionUpdate | DeviationAlert | InputStatus | CueOnAir | EngineError
+/**
+ * (추가) 연결이 살아 있다는 신호. link.hello 를 보낸 화면에 회차가 없을 때도 1초마다 온다. 와이파이에서 패킷만 사라지면 연결은
+ * 열린 채 아무것도 안 오므로, 화면은 이것이 끊긴 것으로 멈춤을 알아챈다. t = 엔진이 켜진 뒤 흐른 시간(ms). 시각이 아니다
+ */
+export interface LinkPing {
+  type: 'link.ping'
+  t: number
+}
+
+/**
+ * (추가) 송출 답. sent = 관객에게 내보냈는지. 아니면 why: late(늦게 닿아 버림), no-session(이 화면이 연 회차가 없음),
+ * no-cue(모르는 큐), empty(빈 글자), channel(송출 프로그램에 신호를 못 보냄. 관객 휴대폰 화면에는 나갔을 수 있음)
+ */
+export interface SendAck {
+  type: 'send.ack'
+  n: number
+  sent: boolean
+  why?: 'late' | 'no-session' | 'no-cue' | 'empty' | 'channel'
+}
+
+export type ServerMessage = PositionUpdate | DeviationAlert | InputStatus | CueOnAir | EngineError | LinkPing | SendAck
 
 const SERVER_TYPES = new Set<ServerMessage['type']>([
   'position.update',
@@ -233,6 +288,8 @@ const SERVER_TYPES = new Set<ServerMessage['type']>([
   'input.status',
   'cue.onair',
   'engine.error',
+  'link.ping',
+  'send.ack',
 ])
 
 /** 받은 문자열을 ServerMessage로 해석. 모르는 형식이면 null */

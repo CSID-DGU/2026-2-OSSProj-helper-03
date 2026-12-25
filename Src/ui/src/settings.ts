@@ -9,6 +9,9 @@ export const RETURN_HIGHLIGHT_MS = 10_000
 /** 애드리브 임시 자막 칸: 대본으로 돌아온 뒤에도 이 시간 동안은 열어 둔다 (짧은 애드리브는 알림이 뜨자마자 복귀함). */
 export const ADLIB_LINGER_MS = 15_000
 
+/** 자동 넘기기가 같은 줄을 보내는 횟수 (처음 것까지). 이만큼 보내도 안 나가면 오퍼레이터가 '다시 보내기'를 누르게 둔다 */
+export const AUTO_SEND_TRIES = 4
+
 /** 연결은 살아 있는데 이 시간 동안 메시지가 없으면 '엔진 응답 없음'으로 표시한다. */
 export const STALE_MS = 5_000
 

@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
+import { CLIENT_ID } from '../src/useEngine'
 import { FakeSocket } from './fakeSocket'
 import { alert, position, rememberShow } from './fixtures'
 
@@ -134,6 +135,18 @@ describe('회차 종료', () => {
     expect(document.activeElement).toBe(document.body)
   })
 
+  it('네 번, 다섯 번 연달아 눌러도 안 끝난다. 멈췄다가 한 번 더 눌러야 끝난다', () => {
+    click('회차 종료')
+    for (let i = 2; i <= 8; i++) {
+      wait(200)
+      click('정말 종료?', i)
+    }
+    expect(ended()).toBe(0)
+    wait(500)
+    click('정말 종료?')
+    expect(ended()).toBe(1)
+  })
+
   it('4초 안에 다시 안 누르면 처음으로 돌아간다', () => {
     click('회차 종료')
     wait(4000)
@@ -207,7 +220,7 @@ describe('끊겼다 다시 붙기', () => {
 
   it('회차를 끝낸 뒤에는 다시 붙어도 열지 않는다', () => {
     endShow()
-    expect(engine().sentOf('session.end')).toEqual([{ type: 'session.end', show_id: '시험 공연' }])
+    expect(engine().sentOf('session.end')).toEqual([{ type: 'session.end', show_id: '시험 공연', client_id: CLIENT_ID }])
     reconnect()
     expect(engine().sent).toEqual([])
   })
@@ -239,5 +252,39 @@ describe('두 화면이 같이 쓰는 것', () => {
       { show: '시험 공연', at: T0, adlib: '[두리] 잠깐만요', memo: '관객이 웃음' },
     ])
     expect(engine().sent.map((m) => (m as { type: string }).type)).toEqual(['session.start', 'subtitle.send'])
+  })
+})
+
+
+describe('애드리브에 붙는 원래 대사', () => {
+  const ADLIB = '산 지 일주일밖에 안 됐는데 어떡하지'
+  const sent = () => {
+    press(/^송출/)
+    return engine().sentOf('subtitle.send').map((m) => m.text)
+  }
+
+  it('지금 줄이 불확실하면 그 앞의 확실했던 줄을 붙인다 (배우가 아직 안 한 대사가 먼저 나가지 않게)', () => {
+    engine().emit(position(4), position(5, { confidence: 0.5, transcript: ADLIB }), alert('adlib', T0 - 1))
+    expect(sent()).toEqual([`[하나] 아니 조금만 더 열어 두자\n${ADLIB}`])
+  })
+
+  it('확실했던 줄의 신뢰도가 나중에 떨어져도 그 줄을 붙이고, 직접 쓰기도 같다', () => {
+    engine().emit(position(4), position(4, { confidence: 0.5 }))
+    press('직접 쓰기')
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '잠깐만요' } })
+    expect(sent()).toEqual(['[하나] 아니 조금만 더 열어 두자\n잠깐만요'])
+  })
+
+  it('확실했던 줄이 한 번도 없으면 애드리브만 보낸다', () => {
+    engine().emit(position(5, { confidence: 0.5, transcript: ADLIB }), alert('adlib', T0 - 1))
+    expect(sent()).toEqual([ADLIB])
+  })
+
+  it('새 회차에서는 지난 회차의 줄을 쓰지 않는다', () => {
+    engine().emit(position(4))
+    endShow()
+    press('시작')
+    engine().emit(position(5, { confidence: 0.5, transcript: ADLIB }), alert('adlib', T0 - 1))
+    expect(sent()).toEqual([ADLIB])
   })
 })

@@ -72,3 +72,6 @@ def test_engine_error_fields():
     if "export interface EngineError" not in src:
         pytest.skip("화면 protocol.ts 에 EngineError 가 아직 없음")
     assert same_fields(engine_error("키 파일이 없음", "session.start"), "EngineError")
+    assert "busy" not in engine_error("키 파일이 없음", "session.start")      # 동시 회차 수가 찼을 때만 붙임
+    busy = engine_error("지금 다른 사람이 쓰고 있습니다", "session.start", busy=True)
+    assert same_fields(busy, "EngineError") and busy["busy"] is True

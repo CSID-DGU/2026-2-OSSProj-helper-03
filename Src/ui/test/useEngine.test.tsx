@@ -1,7 +1,7 @@
 // 엔진 연결과 화면 상태 모으기 (src/useEngine.ts)
 
 import { act, render, renderHook, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DeviationTimeline } from '../src/assist/DeviationTimeline'
 import { AUDIENCE_URL, engineUrl, useEngine, type EngineState } from '../src/useEngine'
 import { FakeSocket } from './fakeSocket'
@@ -105,6 +105,7 @@ describe('이어서 연 회차 (resumed)', () => {
     FakeSocket.last.emit(position(4))
     let before = state()
     act(() => engine().resumed(T0 + 1))
+    before = { ...before, resuming: true } // 이어서 연 회차라는 표시만 남는다
     expect(state()).toEqual(before)
 
     FakeSocket.last.emit(alert('skip', T0, 6))
@@ -241,5 +242,120 @@ describe('연결', () => {
 
   it('관객 화면 주소는 엔진 주소의 /ws 를 /audience 로 바꾼 것이다', () => {
     expect(AUDIENCE_URL).toBe('ws://engine.test/audience')
+  })
+})
+
+
+describe('전달만 멈춘 연결 (패킷만 사라지는 와이파이 끊김)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  /** 1초마다 link.ping 을 보내는 엔진으로 sec 초 */
+  const pinged = (sec: number) => {
+    for (let i = 0; i < sec; i++) {
+      wait(1000)
+      FakeSocket.last.emit({ type: 'link.ping', t: Date.now() })
+    }
+  }
+
+  it('link.ping 이 6초 넘게 안 오면 그 연결을 버리고 바로 새로 붙는다', () => {
+    const { state } = connected()
+    const old = FakeSocket.last
+    pinged(3)
+    wait(6900)
+    expect(state().connection).toBe('open')
+    wait(200)
+    expect(FakeSocket.all).toHaveLength(2)
+    expect(old.readyState).toBe(FakeSocket.CLOSED)
+    expect(state().connection).toBe('connecting')
+    FakeSocket.last.open()
+    expect(state()).toMatchObject({ connection: 'open', opens: 2 })
+    expect(FakeSocket.all.map((s) => s.hellos)).toEqual([1, 1]) // 연결마다 한 번 인사해야 신호가 온다
+  })
+
+  it('버린 연결이 뒤늦게 보내거나 닫혀도(4409) 새 연결은 그대로다', () => {
+    const { state } = connected()
+    const old = FakeSocket.last
+    old.close = () => {} // 전달이 멈춰 닫기도 바로 안 끝남
+    pinged(1)
+    wait(7100)
+    FakeSocket.last.open()
+    old.emit(position(9))
+    old.drop(4409)
+    expect(state()).toMatchObject({ connection: 'open', position: null })
+    wait(5000)
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('조용한 공연: 다른 메시지 없이 link.ping 만 와도 끊지 않는다. 몇 초 늦게 몰려와도 마찬가지다', () => {
+    const { state } = connected()
+    pinged(1800)
+    for (let i = 0; i < 20; i++) {
+      wait(5000)
+      FakeSocket.last.emit(...[1, 2, 3, 4, 5].map((t) => ({ type: 'link.ping' as const, t })))
+    }
+    expect(FakeSocket.all).toHaveLength(1)
+    expect(state().lastMessageAt).toBeNull() // '엔진 응답이 늦어요'는 회차 메시지로만 본다
+  })
+
+  it('link.ping 을 모르는 엔진이면 예전처럼 조용해도 끊지 않는다', () => {
+    connected()
+    FakeSocket.last.emit({ type: 'input.status', audio_level: 0.2, segment: 'dialogue' })
+    wait(120_000)
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it('화면이 멈춰 있던 것(대화상자 · 잠자기)은 연결 탓으로 보지 않는다', () => {
+    connected()
+    pinged(1)
+    const real = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => real() + 30_000) // 30초 멈췄다 깨어나 시계부터 돎
+    wait(1000)
+    FakeSocket.last.emit({ type: 'link.ping', t: Date.now() }) // 쌓여 있던 메시지가 이어서 옴
+    pinged(10)
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it('다시 붙는 연결이 8초 안에 안 열리면 버리고 다시 시도한다. 처음 붙을 때와 예전 엔진은 기다린다', () => {
+    const { state } = connected()
+    pinged(1)
+    wait(7100)
+    expect(FakeSocket.all).toHaveLength(2)
+    wait(8000)
+    expect(state().connection).toBe('closed')
+    wait(1000)
+    expect(FakeSocket.all).toHaveLength(3)
+    FakeSocket.last.open()
+    expect(state().connection).toBe('open')
+  })
+
+  it('공연 중에 link.ping 을 모르는 엔진으로 바뀌면 두 번만 다시 붙고 그 뒤로는 끊지 않는다', () => {
+    connected()
+    pinged(1)
+    FakeSocket.last.drop()
+    wait(1000)
+    FakeSocket.last.open()
+    wait(8000) // 7 ~ 8초에 버림
+    FakeSocket.last.open()
+    wait(8000)
+    FakeSocket.last.open()
+    const n = FakeSocket.all.length
+    wait(120_000)
+    expect(FakeSocket.all).toHaveLength(n)
+  })
+
+  it('다시 붙자마자 신호가 한 번도 안 와도 알아챈다', () => {
+    connected()
+    pinged(1)
+    FakeSocket.last.drop()
+    wait(1000)
+    FakeSocket.last.open()
+    wait(8000)
+    expect(FakeSocket.all).toHaveLength(3)
+  })
+
+  it('처음 붙는 연결은 오래 걸려도 기다린다 (꺼져 있던 배포본이 켜지는 데 10초 넘게 걸림)', () => {
+    renderHook(() => useEngine())
+    wait(60_000)
+    expect(FakeSocket.all).toHaveLength(1)
   })
 })

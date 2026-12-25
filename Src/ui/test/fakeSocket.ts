@@ -21,6 +21,8 @@ export class FakeSocket {
   binaryType = 'blob'
   /** 화면이 보낸 것 (글자 메시지는 풀어서, 소리 조각은 그대로) */
   sent: (ClientMessage | ArrayBuffer)[] = []
+  /** 연결이 열리자마자 하는 인사(link.hello)를 한 횟수. 회차와 상관없어서 sent 에는 넣지 않는다 */
+  hellos = 0
   onopen: (() => void) | null = null
   onmessage: ((e: { data: unknown }) => void) | null = null
   onclose: ((e: { code: number }) => void) | null = null
@@ -32,7 +34,9 @@ export class FakeSocket {
 
   send(data: string | ArrayBuffer) {
     if (this.readyState !== FakeSocket.OPEN) throw new Error('열리지 않은 연결로 보냄')
-    this.sent.push(typeof data === 'string' ? (JSON.parse(data) as ClientMessage) : data)
+    const msg = typeof data === 'string' ? (JSON.parse(data) as ClientMessage) : data
+    if (!(msg instanceof ArrayBuffer) && msg.type === 'link.hello') this.hellos++
+    else this.sent.push(msg)
   }
 
   /** 화면이 닫음 */

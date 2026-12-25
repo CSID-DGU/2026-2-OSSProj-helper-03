@@ -373,6 +373,7 @@ audienceWss.on('connection', (ws) => {
 wss.on('connection', (ws) => {
   console.log('[mock] 화면 연결됨')
   let session: MockSession | null = null
+  let ping: ReturnType<typeof setInterval> | undefined
   let showId: string | null = null
   let showCues: Cue[] = cues   // 관객 화면 글자용 (화면이 보낸 큐 파일, 없으면 샘플)
 
@@ -387,7 +388,13 @@ wss.on('connection', (ws) => {
     }
     console.log('[mock] 받음:', msg)
 
+    // 번호가 붙은 송출에는 답한다 (모의 서버는 늦게 닿은 것을 가리지 않음)
+    if ('n' in msg && msg.n !== undefined) ws.send(JSON.stringify({ type: 'send.ack', n: msg.n, sent: true }))
     switch (msg.type) {
+      case 'link.hello':
+        clearInterval(ping)
+        ping = setInterval(() => ws.readyState === ws.OPEN && ws.send(JSON.stringify({ type: 'link.ping', t: Math.round(performance.now()) })), 1000)
+        break
       case 'session.start': {
         session?.stop()
         showId = msg.show_id
@@ -458,6 +465,7 @@ wss.on('connection', (ws) => {
   })
 
   ws.on('close', () => {
+    clearInterval(ping)
     session?.stop()
     console.log('[mock] 화면 연결 끊김')
   })

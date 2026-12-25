@@ -7,10 +7,11 @@
 // 강조는 높이를 바꾸지 않는다 (아래 애드리브 후보를 누르는 중에 자리가 밀리지 않게).
 // 밝고 단순하게: 깜빡임 · 지연 숫자 · 기록 목록 같은 개발용 정보는 빼고 '팀 화면'에만 둔다.
 
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AutoHold } from '../assist/SendPanel'
 import { AudienceQrButton } from '../AudienceQr'
 import type { Cue } from '../cues'
+import { deliveryOf, isOut, whyText } from '../delivery'
 import { EndButton } from '../EndButton'
 import type { InputChoice } from '../inputs'
 import type { DeviationType, SubtitleSource } from '../protocol'
@@ -34,8 +35,10 @@ interface Props {
   /** 음성인식 중인지 (멈춤 버튼) */
   listening: boolean
   onListen: (on: boolean) => void
-  /** upTo = 인식된 말을 이 받은 시각의 인식까지만 보냈음 (애드리브 후보 하나만 보낸 때) */
-  onSendSubtitle: (text: string, source: SubtitleSource, upTo?: number) => void
+  /** upTo = 인식된 말을 이 받은 시각의 인식까지만 보냈음 (애드리브 후보 하나만 보낸 때). 송출 번호를 돌려주고, 연결이 끊겨 못 보냈으면 null */
+  onSendSubtitle: (text: string, source: SubtitleSource, upTo?: number) => number | null
+  /** 안 나갔을 수 있는 자막을 다시 보내기 (송출 번호) */
+  onResend?: (n: number) => void
   onSay: (text: string) => void
   onEnd: () => void
   /** 팀용 전체 화면(예전 보조 화면)으로 */
@@ -61,6 +64,8 @@ interface Props {
 }
 
 interface SentAdlib {
+  /** 송출 번호 (나갔는지는 delivery.ts 로 봄) */
+  n: number
   at: number
   adlib: string
   /** 함께 보낸 원래 대사 (없으면 애드리브만) */
@@ -108,22 +113,38 @@ export function PopupScreen(props: Props) {
   }, [cues, current])
 
   const send = (subtitle: string, source: SubtitleSource, adlib: string, anchorId: number | null, upTo?: number) => {
-    onSendSubtitle(subtitle, source, upTo)
-    const entry = { at: Date.now(), adlib, anchorId, memo: '' }
-    setSent((list) => [...list, entry])
-    if (!practice) saveAdlibLog(showName, entry.at, adlib, anchorId !== null ? cueById.get(anchorId)?.text : undefined, '')
+    // 못 보냈으면 '방금 보낸 자막' · 기록에 넣지 않는다 (애드리브 카드가 쓴 글을 그대로 두고 알림)
+    const n = onSendSubtitle(subtitle, source, upTo)
+    if (n === null) return false
+    setSent((list) => [...list, { n, at: Date.now(), adlib, anchorId, memo: '' }])
+    return true
   }
+  const save = (s: SentAdlib) => {
+    if (!practice) saveAdlibLog(showName, s.at, s.adlib, s.anchorId !== null ? cueById.get(s.anchorId)?.text : undefined, s.memo)
+  }
+  // 이 브라우저의 기록에는 관객에게 나간 것이 확인된 애드리브만 남긴다 (메모를 썼으면 그때 남김)
+  const saved = useRef(new Set<number>())
+  useEffect(() => {
+    for (const s of sent) {
+      if (saved.current.has(s.at) || deliveryOf(engine, s.n).status !== 'sent') continue
+      saved.current.add(s.at)
+      save(s)
+    }
+  })
   const setMemo = (at: number, memo: string) => {
     const item = sent.find((s) => s.at === at)
     if (!item) return
     setSent((list) => list.map((s) => (s.at === at ? { ...s, memo } : s)))
-    if (!practice) saveAdlibLog(showName, at, item.adlib, item.anchorId !== null ? cueById.get(item.anchorId)?.text : undefined, memo)
+    save({ ...item, memo })
   }
   const lastSent = sent[sent.length - 1]
+  const lastDelivery = lastSent && deliveryOf(engine, lastSent.n)
   // 지금 대사 아래에 그 대사 뒤에 보낸 애드리브를 파란색으로 함께 보여 준다 (원래 대본에 함께 띄우기)
-  const adlibsHere = current ? sent.filter((s) => s.anchorId === current.id).slice(-2) : []
+  const adlibsHere = current ? sent.filter((s) => s.anchorId === current.id && isOut(deliveryOf(engine, s.n))).slice(-2) : []
 
-  const stale = connection === 'open' && lastMessageAt !== null && now - lastMessageAt > STALE_MS
+  // 회차를 못 열었거나 시간 제한으로 멈췄으면 엔진이 조용한 것이 당연하다
+  const stopped = error !== null && error.during !== 'recognize'
+  const stale = connection === 'open' && !stopped && lastMessageAt !== null && now - lastMessageAt > STALE_MS
   const shownError = error && error.at !== dismissedErrorAt ? error : null
 
   const head = (
@@ -171,9 +192,13 @@ export function PopupScreen(props: Props) {
             <button
               className="pp-resume"
               onClick={autoHold.resume}
-              title="마지막으로 보낸 줄에서 멀어서 멈췄어요. 위치가 맞으면 누르세요. 지금 줄을 보내고 자동으로 이어 갑니다"
+              title={
+                autoHold.unsure
+                  ? '지금 줄을 보냈는데 엔진의 답이 없어요. 관객 화면에 안 떴으면 누르세요. 다음 줄부터는 자동으로 이어 갑니다'
+                  : '마지막으로 보낸 줄에서 멀어서 멈췄어요. 위치가 맞으면 누르세요. 지금 줄을 보내고 자동으로 이어 갑니다'
+              }
             >
-              지금 줄부터 이어가기
+              {autoHold.unsure ? '안 나갔을 수 있어요 · 다시 보내기' : '지금 줄부터 이어가기'}
             </button>
           ) : (
             <span className={`pp-mode-note${autoHold ? ' hold' : ''}`}>
@@ -184,12 +209,29 @@ export function PopupScreen(props: Props) {
       {popoutBlocked && !poppedOut && (
         <p className="pp-banner warn">팝업이 막혀 있어요. 주소창 오른쪽에서 팝업을 허용한 뒤 다시 눌러 주세요</p>
       )}
-      {connection !== 'open' && (
+      {connection === 'taken' ? (
+        <p className="pp-banner error">
+          다른 창에서 이 회차를 이어 받았어요. 이 창은 더 따라가지 않아요
+          <button className="pp-link" onClick={onEnd}>
+            처음으로
+          </button>
+        </p>
+      ) : connection === 'rejoining' ? (
+        // 엔진에는 다시 붙었는데 엔진이 끊기기 전 연결의 회차를 아직 닫지 않았을 때 (App 이 3초마다 다시 시도)
+        <p className="pp-banner warn">회차를 다시 잇는 중이에요 (길면 1분쯤). 그동안 자막 송출은 멈춰 있어요</p>
+      ) : (
+        connection !== 'open' && (
+          <p className="pp-banner warn">
+            엔진과 연결이 끊겼어요. 자막 송출도 멈췄어요. 와이파이를 확인해 주세요. 다시 연결되면 마지막 줄부터 이어서 따라가요
+          </p>
+        )
+      )}
+      {stale && listening && (
         <p className="pp-banner warn">
-          엔진과 연결이 끊겼어요. 와이파이를 확인해 주세요. 다시 연결되면 마지막 줄부터 이어서 따라가요
+          엔진 응답이 늦어요. 와이파이가 느릴 수 있어요
+          {lastDelivery && !isOut(lastDelivery) && '. 이 안내가 사라지면 다시 보내기를 눌러 주세요'}
         </p>
       )}
-      {connection === 'open' && stale && listening && <p className="pp-banner warn">엔진 응답이 늦어요</p>}
       {shownError && (
         <p className="pp-banner error">
           {shownError.message}
@@ -227,7 +269,7 @@ export function PopupScreen(props: Props) {
         deviationLog={deviationLog}
         recognitionLog={listening ? recognitionLog : []}
         now={now}
-        currentId={position?.cue_id ?? null}
+        anchorCueId={engine.sureCueId === undefined ? (position?.cue_id ?? null) : engine.sureCueId}
         cueById={cueById}
         onSend={send}
         consumedFloor={adlibConsumedAt}
@@ -236,7 +278,22 @@ export function PopupScreen(props: Props) {
 
       {lastSent && (
         <section className="pp-card pp-last" aria-label="마지막으로 보낸 애드리브">
-          <span className="pp-preview-label">방금 보낸 자막</span>
+          {isOut(lastDelivery) ? (
+            <span className={`pp-preview-label${lastDelivery.status === 'sending' ? ' pp-late' : ''}`}>
+              {lastDelivery.status === 'sending' ? '보내는 중이에요' : '방금 보낸 자막'}
+            </span>
+          ) : (
+            <p className="pp-unsent pp-unsure" role="alert">
+              <span>
+                {lastDelivery.status === 'unsure'
+                  ? '엔진의 답이 없어 안 나갔을 수 있어요'
+                  : `송출되지 않았어요${whyText(lastDelivery) ? ` (${whyText(lastDelivery)})` : ''}`}
+              </span>
+              <button className="pp-ghost" disabled={connection !== 'open'} onClick={() => props.onResend?.(lastSent.n)}>
+                다시 보내기
+              </button>
+            </p>
+          )}
           <p>
             <AdlibLines anchor={lastSent.anchorId !== null ? cueById.get(lastSent.anchorId) : undefined} adlib={lastSent.adlib} />
           </p>

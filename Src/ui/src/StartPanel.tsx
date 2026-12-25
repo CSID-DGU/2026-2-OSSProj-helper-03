@@ -19,6 +19,8 @@ const CONNECTION_LABEL: Record<Connection, string> = {
   open: '엔진 연결됨',
   closed: '엔진 연결 끊김 (다시 연결하는 중)',
   denied: '접속 코드가 맞지 않음',
+  taken: '다른 창에서 회차를 이어 받음',
+  rejoining: '회차를 다시 잇는 중',
 }
 
 /** 작은 창 크기 (오롯플래닛 송출 화면 옆에 둠) */

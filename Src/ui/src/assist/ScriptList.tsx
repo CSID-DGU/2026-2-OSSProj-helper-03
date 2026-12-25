@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CUE_TYPE_LABEL, type Cue } from '../cues'
+import { DELIVERY_TAG, type Delivery } from '../delivery'
 import { FOLLOW_AT, FOLLOW_BAND, MANUAL_SCROLL_PAUSE_MS } from '../settings'
 import { shortcutEvent } from '../shortcuts'
 
@@ -21,15 +22,15 @@ interface Props {
   paused: boolean
   /** 곧 나올 짧은 줄 (지금 줄 바로 뒤의 짧은 대사. 송출 칸에서 따로 송출) */
   followerIds: number[]
-  /** 이번 회차에 송출한 대본 큐 */
-  sentIds: number[]
+  /** 이번 회차에 송출한 대본 큐마다 관객에게 나갔는지 */
+  delivery: Map<number, Delivery>
   /** 위치 맞추기: 이 큐로 추정 위치를 옮긴다 */
   onJump: (cueId: number) => void
   /** 화면에 보이는지. 팝업을 보는 동안 숨어 있으면 목록 높이가 0이라 따라가지 못해서, 다시 보일 때 지금 줄로 옮긴다 */
   visible?: boolean
 }
 
-export function ScriptList({ cues, currentId, confidence, threshold, returnId, paused, followerIds, sentIds, onJump, visible = true }: Props) {
+export function ScriptList({ cues, currentId, confidence, threshold, returnId, paused, followerIds, delivery, onJump, visible = true }: Props) {
   const listRef = useRef<HTMLOListElement>(null)
   const rowRefs = useRef(new Map<number, HTMLLIElement>())
   const [manualUntil, setManualUntil] = useState(0)
@@ -149,7 +150,7 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
           const isCurrent = cue.id === currentId
           const isReturn = cue.id === returnId
           const isFollower = followerIds.includes(cue.id)
-          const isSent = sentIds.includes(cue.id)
+          const sent = delivery.get(cue.id)?.status
           const classes = [
             'cue',
             `cue-${cue.type}`,
@@ -190,7 +191,7 @@ export function ScriptList({ cues, currentId, confidence, threshold, returnId, p
               </span>
               <span className="cue-tags">
                 {isReturn && <span className="cue-tag tag-return">복귀</span>}
-                {isSent && <span className="cue-tag tag-sent">송출됨</span>}
+                {sent && <span className={`cue-tag tag-sent tag-sent-${sent}`}>{DELIVERY_TAG[sent]}</span>}
                 {isFollower && <span className="cue-tag">곧 나옴</span>}
                 {isCurrent && confidence !== null && (
                   <span className="cue-tag">

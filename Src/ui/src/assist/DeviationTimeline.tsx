@@ -1,6 +1,6 @@
 // 이번 회차 이탈 기록. 알림 카드가 사라진 뒤에도 방금 무슨 일이 있었는지 확인할 수 있게 최신순으로 남긴다.
 
-import type { DeviationLogEntry } from '../useEngine'
+import { startedAt, type DeviationLogEntry } from '../useEngine'
 import { DEVIATION_LABEL } from './labels'
 
 interface Props {
@@ -34,7 +34,7 @@ export function DeviationTimeline({ log, now, dismissed = [] }: Props) {
             const during = entry.returnedAt === null && !closed
             return (
               <li key={entry.since} className={during ? 'timeline-during' : undefined}>
-                <time>{clock(entry.since)}</time>
+                <time>{clock(startedAt(entry))}</time>
                 <span className="timeline-type">
                   {DEVIATION_LABEL[entry.deviationType]}
                   {entry.soft ? ' (확인)' : ''}
@@ -43,8 +43,8 @@ export function DeviationTimeline({ log, now, dismissed = [] }: Props) {
                   {closed
                     ? '닫음'
                     : during
-                      ? `진행 중 ${seconds(now - entry.since)}`
-                      : duration((entry.returnedAt ?? now) - entry.since)}
+                      ? `진행 중 ${seconds(now - startedAt(entry))}`
+                      : duration((entry.returnedAt ?? now) - startedAt(entry))}
                 </span>
                 <span className="timeline-return">{during || closed || entry.returnCueId === null ? '' : `→ #${entry.returnCueId}`}</span>
               </li>

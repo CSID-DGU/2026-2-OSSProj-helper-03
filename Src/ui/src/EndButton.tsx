@@ -5,10 +5,11 @@ import { useEffect, useState, type MouseEvent } from 'react'
 
 /** 이 시간 안에 다시 안 누르면 처음으로 돌아간다 */
 const ARMED_MS = 4000
-/** 실수로 두 번 연달아 누른 것은 확인으로 보지 않는다 */
+/** 실수로 연달아 누른 것은 확인으로 보지 않는다. 마지막으로 누른 때부터 센다 (처음부터 세면 네다섯 번 연달아 누를 때 끝났음, QA 12/23) */
 const DOUBLE_CLICK_MS = 500
 
 export function EndButton({ className, onEnd }: { className: string; onEnd: () => void }) {
+  /** 마지막으로 누른 시각 */
   const [armedAt, setArmedAt] = useState<number | null>(null)
   /** 처음 눌렀을 때의 버튼 폭 */
   const [width, setWidth] = useState(0)
@@ -23,10 +24,12 @@ export function EndButton({ className, onEnd }: { className: string; onEnd: () =
     // 마우스로 눌렀으면 초점을 뺀다: 실수로 누른 뒤 친 Enter · Space 가 종료를 누르지 않게
     if (e.detail > 0) e.currentTarget.blur()
     const since = armedAt === null ? Infinity : Date.now() - armedAt // 가려진 창은 타이머가 늦게 돌아서 시각으로도 봄
-    if (since > ARMED_MS) {
-      if (armedAt === null) setWidth(e.currentTarget.getBoundingClientRect().width)
-      setArmedAt(Date.now())
-    } else if (since >= DOUBLE_CLICK_MS) onEnd()
+    if (since >= DOUBLE_CLICK_MS && since <= ARMED_MS) {
+      onEnd()
+      return
+    }
+    if (armedAt === null) setWidth(e.currentTarget.getBoundingClientRect().width)
+    setArmedAt(Date.now())
   }
 
   return (
