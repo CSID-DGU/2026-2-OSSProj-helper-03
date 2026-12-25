@@ -91,8 +91,8 @@ export function AssistScreen(props: Props) {
   const { mode, onMode, sent, listening, onListen, adlibConsumedAt, active } = props
   const now = useNow()
   const brightness = useBrightness()
-  /** 이번 회차에 송출한 대본 큐 전부 (오래된 것부터). n = 송출 번호, id = 보낸 큐 (가사면 묶음 첫 줄), ids = 함께 나간 줄 */
-  const [cueSends, setCueSends] = useState<{ n: number; id: number; ids: number[] }[]>([])
+  /** 이번 회차에 송출한 대본 큐 전부 (오래된 것부터). n = 송출 번호, id = 보낸 큐 (가사면 묶음 첫 줄), ids = 함께 나간 줄, at = 누른 시각 */
+  const [cueSends, setCueSends] = useState<{ n: number; id: number; ids: number[]; at: number }[]>([])
   /** 관객 화면을 비운 송출 번호들 */
   const [clears, setClears] = useState<number[]>([])
   /** 닫은 엔진 오류 (받은 시각). 같은 오류는 다시 띄우지 않는다 */
@@ -139,12 +139,29 @@ export function AssistScreen(props: Props) {
   // 곧 나올 짧은 줄: 지금 줄 바로 뒤의 짧은 대사들 (대본 목록에 '곧 나옴' 표시)
   const followers = useMemo(() => shortFollowers(cues, position?.cue_id ?? null), [cues, position?.cue_id])
 
-  // 복귀 큐를 추천 칸에 잠깐 고정. 약한 알림('확인 필요')의 복귀는 고정하지 않음: 짧은 애드리브 · 잘못된 약한 알림 뒤
+  // 방금 돌아온 줄. 10초 동안 대본 목록에 '복귀'로 표시한다. 약한 알림('확인 필요')의 복귀는 뺌: 짧은 애드리브 · 잘못된 약한 알림 뒤
   // 엔진 위치가 이미 앞 줄로 가 있는데 복귀 큐에 10초 머물러 수동 송출이 지난 줄을 보낼 수 있었음
   const returnId =
     deviation?.return_cue_id != null && !deviation.soft && deviationAt !== null && now - deviationAt < RETURN_HIGHLIGHT_MS
       ? deviation.return_cue_id
       : null
+  // 추천 칸에는 그 줄이 나갈 때까지만 고정한다. 나간 뒤에도 10초를 채우면 Space 가 같은 줄만 거듭 보내고 그사이 말한 줄은 빠졌음 (QA 12/24).
+  // 애드리브 전에 나간 줄로 돌아왔으면 배우가 그 줄을 말하는 동안만 고정한다: 앞당긴 줄이 먼저 칸을 차지해 아직 안 한 줄이 나가지 않게
+  const returnOut =
+    returnId !== null &&
+    (heardId === returnId
+      ? cueSends.some((s) => s.at >= (deviationAt ?? 0) && s.ids.includes(returnId) && isOut(deliveryOf({ sends }, s.n)))
+      : isOut(delivery.get(returnId)))
+  // 오퍼레이터가 대본 목록에서 다른 줄로 옮겼으면 (엔진이 틀린 줄로 돌아온 때) 이 복귀의 고정은 푼다. 안 그러면 옮긴 뒤에도 Space 가 틀린 줄을 보냈음.
+  // 엔진이 옮긴 위치를 답하기 전까지는 누른 줄을 권한다: 답이 늦어도 틀린 줄이 나가지 않게
+  const [moved, setMoved] = useState<{ since: number; to: number; before: typeof position } | null>(null)
+  const movedOff = moved !== null && moved.since === deviation?.since && moved.to !== returnId ? moved : null
+  const pinnedId = returnId === null || returnOut ? null : !movedOff ? returnId : movedOff.before === position ? movedOff.to : null
+  const jump = (cueId: number) => {
+    // 끊긴 동안 누른 것은 엔진에 가지 않으므로 옮긴 것으로 치지 않는다
+    if (deviation && returnId !== null && connection === 'open') setMoved({ since: deviation.since, to: cueId, before: position })
+    onJump(cueId)
+  }
 
   // 마지막으로 송출한 줄의 자리 (가사면 묶음 첫 줄 ~ 끝 줄)
   const indexById = useMemo(() => new Map(cues.map((c, i) => [c.id, i])), [cues])
@@ -152,12 +169,12 @@ export function AssistScreen(props: Props) {
   const firstIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[0].id) ?? -1) : -1
   const lastIndex = sentBlock.length > 0 ? (indexById.get(sentBlock[sentBlock.length - 1].id) ?? -1) : -1
 
-  // 송출 칸: 추천 큐 (복귀 직후면 복귀 큐). 송출은 오퍼레이터가 확인하고 누른다.
+  // 송출 칸: 추천 큐 (복귀 직후면 복귀 큐가 나갈 때까지 복귀 큐). 송출은 오퍼레이터가 확인하고 누른다.
   // 엔진이 다음 줄을 앞당겼어도 들은 줄을 보낼 때까지는 들은 줄을 둔다: 들은 줄이 뜨고 1초도 안 돼 앞당긴 줄이 칸을 차지해서, Space 가 들은
   // 줄을 건너뛰었음 (QA 12/24, 8줄 가운데 2줄). 마지막으로 나간 줄이 들은 줄 ~ 앞당긴 줄이면 보낸 것으로 본다. 들은 줄이 넘어가면 새 줄로 바뀐다
   const waiting =
     position !== null && heard?.ahead && !(lastIndex >= (indexById.get(heard.cueId) ?? -1) && firstIndex <= (indexById.get(position.cue_id) ?? -1))
-  const suggestId = returnId ?? (waiting ? heardId : position?.cue_id) ?? null
+  const suggestId = pinnedId ?? (waiting ? heardId : position?.cue_id) ?? null
   // 곧 나올 짧은 줄: 1초도 안 되는 짧은 대사는 추적이 건너뛰기 쉬워서 송출 칸에 미리 보여 주고 줄마다 따로 송출한다
   const suggestFollowers = useMemo(() => shortFollowers(cues, suggestId), [cues, suggestId])
   // 지나간 줄: 추적이 지금 줄로 오면서 화면에 안 띄운 줄 (엔진이 말한 것으로 본 줄). 송출 칸에 참고로만 보여 준다
@@ -183,7 +200,7 @@ export function AssistScreen(props: Props) {
     setTried({ n, what: `#${first.id} ${first.text}`, again: cue })
     if (n === null) return
     const ids = (block.length > 0 ? block : [cue]).map((c) => c.id)
-    setCueSends((list) => [...list, { n, id: first.id, ids }])
+    setCueSends((list) => [...list, { n, id: first.id, ids, at: Date.now() }])
   }
 
   // ↓ ↑ 손 송출: 마지막으로 송출한 대본 큐의 다음 줄 / 앞 줄 (대본 목록 순서, 상황 설명 줄 포함).
@@ -231,7 +248,7 @@ export function AssistScreen(props: Props) {
   }, [])
 
   // 자동: 추정 위치가 마지막 송출 줄보다 앞(AUTO_SEND_MAX_STEP 줄 안)으로 오면 보낸다. 못 보내면 까닭을 송출 칸에 보여 준다.
-  // 송출 칸은 복귀 직후 10초 동안 복귀 큐를 크게 보여 주지만, 그사이 추적이 앞으로 가면 자동은 추정 위치를 따라간다
+  // 송출 칸은 복귀 큐가 나갈 때까지 (길면 10초) 복귀 큐를 크게 보여 주지만, 그사이 추적이 앞으로 가면 자동은 추정 위치를 따라간다
   // (복귀하면 엔진 위치도 복귀 큐로 오므로 복귀 큐는 그대로 보내진다)
   // 엔진이 앞당겨 띄운 줄은 배우가 아직 말하지 않은 줄이라 자동으로 보내지 않는다. 들은 줄로 판단하므로 앞당기지 않을 때와 같은 줄이 같은 때 나간다
   const uncertain = heard !== null && heard.confidence < threshold
@@ -416,7 +433,7 @@ export function AssistScreen(props: Props) {
           paused={noInput}
           followerIds={followers.map((f) => f.id)}
           delivery={delivery}
-          onJump={onJump}
+          onJump={jump}
           visible={active}
         />
 
