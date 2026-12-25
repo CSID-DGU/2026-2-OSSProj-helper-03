@@ -61,7 +61,7 @@
 | 음성인식 | Google Speech-to-Text V2 chirp_3와 대본 힌트 (로컬 예비: faster-whisper) |
 | 대본 정렬 | rapidfuzz 문자열 유사도, 한글 자모 분해(jamo), 이탈 감지 상태 기계 |
 | 서버와 화면 | FastAPI, WebSocket, React 19, TypeScript, Vite |
-| 배포와 테스트 | Docker, Google Cloud Run(엔진), Vercel(화면), GitHub Actions(pytest, lint, build) |
+| 배포와 테스트 | Docker, Google Cloud Run(엔진), Vercel(화면), GitHub Actions(pytest, lint, build, 화면 시험) |
 
 ## 목표
 

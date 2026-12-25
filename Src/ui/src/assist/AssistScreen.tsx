@@ -12,7 +12,7 @@ import { INPUT_LABEL, type InputChoice } from '../inputs'
 import type { SubtitleSource } from '../protocol'
 import { AUTO_SEND_MAX_STEP, AUTO_SEND_TRIES, NEXT_LINES_SHOWN, PASSED_MAX_SHOWN, RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
 import { shortcutEvent } from '../shortcuts'
-import { startedAt as deviationStart, type EngineState } from '../useEngine'
+import { isStopped, startedAt as deviationStart, type EngineState } from '../useEngine'
 import { useBrightness } from '../useBrightness'
 import { useNow } from '../useNow'
 import { shortFollowers } from '../shortLines'
@@ -115,12 +115,13 @@ export function AssistScreen(props: Props) {
   }
   const shownError = error && error.at !== dismissedErrorAt ? error : null
 
+  const stopped = isStopped(engine)
   const stale = connection === 'open' && lastMessageAt !== null && now - lastMessageAt > STALE_MS
   const noInput = input !== null && input.audio_level === 0
   const song = input?.segment === 'song'
 
   const hold: HoldReason =
-    connection === 'rejoining' || connection === 'taken' ? connection : connection !== 'open' ? 'disconnected' : stale ? 'stale' : noInput ? 'no-input' : song ? 'song' : null
+    connection === 'rejoining' || connection === 'taken' ? connection : connection !== 'open' ? 'disconnected' : stopped ? 'stopped' : stale ? 'stale' : noInput ? 'no-input' : song ? 'song' : null
 
   const deviationEntry = deviation && deviationLog.find((e) => e.since === deviation.since)
   const deviating = deviation !== null && deviation.return_cue_id === null
@@ -232,11 +233,13 @@ export function AssistScreen(props: Props) {
     if (deviating) return { hold: deviation?.soft ? '확인 필요' : '이탈 중' }
     const target = position?.cue_id ?? null
     const at = target === null ? undefined : indexById.get(target)
-    if (target === null || at === undefined || at <= lastIndex || isOut(delivery.get(target))) return { hold: null }
+    if (target === null || at === undefined || at <= lastIndex || isOut(delivery.get(target))) return { hold: hold === 'stopped' ? '음성인식 멈춤' : null }
     const last = delivery.get(target)
     const tries = cueSends.filter((s) => s.ids.includes(target)).length
     if (last && !uncertain && tries < AUTO_SEND_TRIES && canRetry(last, lastMessageAt)) return { cue: cueById.get(target), hold: null }
     if (last) return { hold: '안 나갔을 수 있음', jump: cueById.get(target), unsure: true }
+    // 멈춘 뒤 위치가 바뀌는 것은 오퍼레이터가 줄을 옮길 때뿐이다. 옮기는 것은 송출이 아니므로 저절로 보내지 않고 버튼으로만
+    if (hold === 'stopped') return { hold: '음성인식 멈춤', jump: cueById.get(target) }
     if (uncertain) return { hold: '위치 불확실' }
     if (at - triedIndex > AUTO_SEND_MAX_STEP) return { hold: '큰 이동, 직접 송출', jump: cueById.get(target) }
     return { cue: cueById.get(target), hold: null }
@@ -294,16 +297,17 @@ export function AssistScreen(props: Props) {
         </div>
         <div className="status">
           {inputMode === 'file' && active && <AudioPlayer session={startedAt} engineSec={input?.audio_sec ?? null} />}
-          {listening ? (
+          {listening && hold !== 'stopped' ? (
             <InputBadge hold={hold} level={input?.audio_level ?? null}  />
           ) : (
             <span className="badge badge-warn">음성인식 멈춤</span>
           )}
           <button
             className="ghost small"
-            aria-pressed={!listening}
+            aria-pressed={!listening || stopped}
+            disabled={stopped}
             onClick={() => onListen(!listening)}
-            title={listening ? '음성인식을 멈춥니다 (팝업 화면의 버튼과 같음, 요금이 나가지 않음)' : '음성인식을 다시 켭니다'}
+            title={stopped ? '이 회차에서는 다시 켤 수 없습니다. 아래 안내를 보세요' : listening ? '음성인식을 멈춥니다 (팝업 화면의 버튼과 같음, 요금이 나가지 않음)' : '음성인식을 다시 켭니다'}
           >
             {listening ? '음성인식 멈추기' : '음성인식 다시 켜기'}
           </button>

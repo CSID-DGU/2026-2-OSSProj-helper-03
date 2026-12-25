@@ -3,7 +3,8 @@
 실행 (Src 폴더에서):  uvicorn server.main:app --port 8000 --ws-max-size 2000000
 
 화면 → 엔진
-- link.hello                        : 연결이 열리면 한 번. 이 화면에는 link.ping 을 1초마다 보낸다 (안 보낸 예전 화면 · 평가 도구에는 안 감)
+- link.hello {client_id?}           : 연결이 열리면 한 번. 이 화면에는 link.ping 을 1초마다 보낸다 (안 보낸 예전 화면 · 평가 도구에는 안 감).
+      시간 제한으로 멈춘 회차를 연 화면이면 새 연결로도 손으로 계속 보낼 수 있다 (음성인식은 다시 안 켬)
 - session.start {show_id, cue_file, cue_csv?, input?} : 큐를 읽고 시작.
       input = file(녹음 파일 재생) / mic(마이크) / text(대사 입력 테스트) / browser(브라우저가 보낸 소리).
       없으면 .env 의 HELPER_INPUT. 큐는 cue_csv(화면이 보낸 큐 파일 내용, CSV 또는 자막 JSON)가 있으면 그것을, 없으면
@@ -35,7 +36,7 @@
       (브라우저 소리는 화면이 보내기를 멈춤). 열려 있던 이탈 알림은 약한 복귀로 닫고, 다시 켤 때 이탈 판단을 새로 시작. 회차 기록에 listen
 관객 휴대폰 자막 화면 (server/audience.py): /audience 로 붙은 휴대폰에 송출한 줄 글자를 바로 보낸다 (접속 코드 없음, 보기만)
       송출 신호는 HELPER_OUTPUT 채널로 보낸다 (engine/output.py). 기본 log 는 서버 로그와 회차 기록에만 남김
-- position.set {cue_id}             : 오퍼레이터 위치 맞추기 (추적 위치를 이 큐로, 이탈 판단도 여기서 다시)
+- position.set {cue_id}             : 오퍼레이터 위치 맞추기 (추적 위치를 이 큐로, 이탈 판단도 여기서 다시. 시간 제한으로 멈춘 뒤에는 그 위치만 돌려줌)
 GET /session/audio : 진행 중인 녹음 재생 회차의 녹음 파일 (화면이 같은 녹음을 틀어 들으면서 볼 때)
 - settings.update {alert_threshold} : 지금은 기록만
 엔진 → 화면: position.update / deviation.alert / input.status / engine.error (회차를 못 엶 · 음성인식이 계속 실패 · 시간 제한)
@@ -67,19 +68,20 @@ import logging
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path, PureWindowsPath
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
-from engine.aligner import parse_settings
+from engine.aligner import Aligner, parse_settings
 from engine.deviation import DeviationDetector
 from engine.audio_input import MicSource, PushSource, TextSource, load_wav
 from engine.config import SRC, env, env_float, env_path
-from engine.cue_loader import load_cues, parse_cues, read_json
+from engine.cue_loader import Cue, load_cues, parse_cues, read_json
 from engine.output import OffChannel, Signal, clear_signal, cue_signal, make_channel, text_signal
 from engine.pipeline import Pipeline, TypedInput
-from engine.protocol import engine_error
+from engine.protocol import engine_error, position_update
 from engine.session_log import SessionLog
 from engine.stt import STTEngine, make_engine
 from engine.vad import VADGate
@@ -97,9 +99,11 @@ _starting = 0                     # 여는 중인 회차 수. 엔진을 준비�
 _seats: dict[str, Callable[[], None]] = {}   # client_id → 그 화면의 회차를 맡은 연결이 자리를 내주는 함수 (넘겨받기)
 _order = itertools.count(1)       # 화면 연결마다 붙은 순서
 _connected: set[int] = set()      # 지금 붙어 있는 화면 연결의 순서
-_newest: dict[str, int] = {}      # client_id → 그 화면으로 회차를 열거나 끝낸 연결 가운데 가장 나중에 붙은 것의 순서
+_newest: dict[str, int] = {}      # client_id → 그 화면이 이름을 댄(link.hello · session.start · session.end) 연결 가운데 가장 나중에 붙은 것의 순서
 _deadlines: dict[str, float] = {}            # client_id → 회차 마감 시각 (time.monotonic). 이어 열어도 그대로 둔다
 _on_air: object = None            # 관객 화면을 맡은 쪽: 마지막으로 회차를 연 화면의 client_id (없으면 그 연결). 회차를 끝내면 None
+# 그 회차의 공연 이름 · 대본 · show_of(이어 열기가 같은 공연인지). 시간 제한으로 멈춘 뒤에도 그 화면이 대본 줄을 손으로 보낼 수 있게
+_aired: tuple[str | None, dict[int, Cue], int | None] = (None, {}, None)
 _wrong_codes = guard.WrongCodes()
 _daily = guard.DailyUse()        # 하루에 음성인식을 쓴 시간 (HELPER_MAX_DAILY_SEC)
 _last_open = float("-inf")        # 음성인식 회차를 마지막으로 연 시각 (START_GAP_SEC)
@@ -281,12 +285,19 @@ def minutes(sec: float) -> str:
     return f"{sec / 60:g}분" if sec >= 60 else f"{sec:g}초"
 
 
-def limit_error(limit_sec: float) -> dict:
-    return engine_error(f"한 회차는 {minutes(limit_sec)}까지 쓸 수 있어 멈췄습니다. 시작 화면에서 다시 시작하세요", "limit")
+BY_HAND = "자막은 이 화면에서 계속 손으로 보낼 수 있습니다. "
 
 
-def daily_error(daily_sec: float, during: str) -> dict:
-    return engine_error(f"이 서버에서 하루에 쓸 수 있는 음성인식 시간({minutes(daily_sec)})을 다 썼습니다. 서버를 올린 사람에게 알려 주세요", during)
+def limit_error(limit_sec: float, by_hand: bool) -> dict:
+    """by_hand: 멈춘 화면이 아직 관객 화면의 주인인지 (may_air). 공연 중이면 '처음으로'를 누르기 전에 알아야 한다"""
+    return engine_error(f"한 회차는 {minutes(limit_sec)}까지 쓸 수 있어 음성인식을 멈췄습니다. {BY_HAND if by_hand else ''}"
+                        "음성인식을 다시 켜려면 시작 화면에서 새로 시작하세요", "limit")
+
+
+def daily_error(daily_sec: float, during: str, by_hand: bool) -> dict:
+    """새로 시작하려던 것이면 요금이 없어 이 제한에 안 걸리는 '대사 입력'을 알려 준다 (그 입력을 받는 서버일 때)."""
+    how = BY_HAND if by_hand else "시작 화면의 '시험용 설정'에서 '대사 입력'을 고르면 음성인식 없이 열 수 있습니다. " if "text" in allowed_inputs() else ""
+    return engine_error(f"이 서버에서 하루에 쓸 수 있는 음성인식 시간({minutes(daily_sec)})을 다 썼습니다. {how}서버를 올린 사람에게 알려 주세요", during)
 
 
 def now_ms() -> int:
@@ -304,6 +315,11 @@ def is_late(msg: dict) -> bool:
 def send_key(msg: dict) -> tuple:
     """무엇을 내보내는 메시지인지. 같은 것을 다시 보냈는지 견줄 때 쓴다."""
     return msg.get("type"), msg.get("cue_id"), msg.get("text")
+
+
+def show_of(msg: dict) -> int:
+    """session.start 가 여는 공연을 가리는 값 (공연 이름과 대본). 화면은 이어 열 때도 처음 시작과 글자까지 같은 것을 보낸다."""
+    return hash(tuple(str(msg.get(k)) for k in ("show_id", "cue_file", "cue_csv")))
 
 
 def show_id_of(msg: dict) -> str | None:
@@ -339,7 +355,7 @@ async def audience_endpoint(ws: WebSocket):
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
-    global _starting, _on_air, _last_open
+    global _starting, _on_air, _aired, _last_open
     await ws.accept()
     code = env("HELPER_ACCESS_CODE")
     if code and not hmac.compare_digest(ws.query_params.get("code", "").encode(), code.encode()):   # 글자 그대로는 한글이 있으면 오류가 남
@@ -383,6 +399,7 @@ async def ws_endpoint(ws: WebSocket):
     opened_at = float("-inf")      # 이 연결이 음성인식 회차를 마지막으로 연 시각
     taken = False                  # 같은 화면의 새 연결이 회차를 넘겨받았음. 이 연결은 닫히는 중이라 더 받지 않는다
     me: object = object()          # 관객 화면을 누가 맡았는지 견줄 때의 이 화면 (client_id 를 알면 그것)
+    script: tuple[dict | None, Aligner | None] = (None, None)   # 멈춘 회차의 대본과, 줄을 옮길 때 물어볼 추적기
     try:
         channel = make_channel()   # 송출 신호 채널 (HELPER_OUTPUT, engine/output.py)
     except ValueError as ex:
@@ -444,16 +461,17 @@ async def ws_endpoint(ws: WebSocket):
         return pipe is not None or _on_air == me
 
     def outdated(who: object) -> bool:
-        """같은 화면이 나보다 나중에 붙은 연결로 이미 회차를 열거나 끝냈는지. 그러면 이 연결은 화면이 버린 것이고, 지금 온 메시지는 전달이
-        멈춘 동안 갇혀 있던 것이다. 예전에는 갇혀 있던 session.start 가 늦게 닿으면 '새 연결로 다시 온 것'으로 보고 지금 쓰는 연결의 회차를
-        빼앗아 끝냈음 (12/24)"""
+        """같은 화면이 나보다 나중에 붙은 연결로 이미 말을 걸었는지(link.hello · session.start · session.end). 그러면 이 연결은 화면이 버린
+        것이고, 지금 온 메시지는 전달이 멈춘 동안 갇혀 있던 것이다. 예전에는 갇혀 있던 session.start 가 늦게 닿으면 '새 연결로 다시 온 것'으로
+        보고 지금 쓰는 연결의 회차를 빼앗아 끝냈음 (12/24)"""
         return _newest.get(who, order) > order
 
-    async def time_limit(p: Pipeline, wait: float, error: dict):
+    async def time_limit(p: Pipeline, wait: float, error_of: Callable[[bool], dict]):
         await asyncio.sleep(max(0.0, wait))
         if pipe is p:
-            log.info("회차를 멈춤: %s", error["message"])
             stop_pipe()
+            error = error_of(may_air())
+            log.info("회차를 멈춤: %s", error["message"])
             emit(error)
 
     order = next(_order)
@@ -478,7 +496,7 @@ async def ws_endpoint(ws: WebSocket):
                 log.warning("모양이 틀린 메시지 무시: %.200r", msg)
                 continue
             kind = msg.get("type")
-            cid = client_id_of(msg) if kind in ("session.start", "session.end") else None
+            cid = client_id_of(msg) if kind in ("link.hello", "session.start", "session.end") else None
             if outdated(cid or me):
                 log.info("화면이 이미 새 연결로 옮겨 가서, 예전 연결에 늦게 온 것을 버리고 닫음: %.50r", kind)
                 hand_over()
@@ -487,6 +505,10 @@ async def ws_endpoint(ws: WebSocket):
                 _newest[cid] = order
             if kind == "link.hello":
                 ping_task = ping_task or asyncio.create_task(pinger())
+                if cid and _on_air == cid and cid not in _seats and not closed:
+                    # 시간 제한으로 멈춘 화면이 끊겼다 다시 붙음. 멈춘 회차는 session.start 를 다시 보내지 않아서, 예전에는 모르는 화면이 돼
+                    # 손으로 쓴 자막도 안 나갔음 (12/24). 회차가 아직 돌고 있으면(_seats) 이어 열기가 넘겨받을 때까지 기다린다
+                    me, show_id = cid, _aired[0]
             elif kind == "session.start" and closed:   # 회차가 없으면 관객 화면 · 마이크 · 음성인식에 닿는 것이 없다
                 log.warning("회차를 열지 않음: %s", closed)
                 emit(engine_error(closed, "session.start"))
@@ -496,6 +518,15 @@ async def ws_endpoint(ws: WebSocket):
                 stop_pipe()
                 me = cid or me
                 resume = bool(msg.get("resume"))
+                if cid and _on_air == cid and show_of(msg) != _aired[2]:
+                    # 관객 화면의 주인이 다른 공연으로 옴: 앞 공연의 종료와 새 공연의 첫 시작이 안 닿은 채 끊겼다 다시 붙은 것이다. 이어 열기로 보면
+                    # 시간 제한으로 멈춘 앞 공연의 대본을 쥐고 있다가 그 줄을 내보냈음 (12/24). 종료가 이제 닿은 것으로 치고 처음 시작으로 본다
+                    log.info("앞 공연의 종료가 안 닿은 채 다른 공연으로 옴. 앞 공연을 끝낸 것으로 봄")
+                    audience.publish(audience_message("end", _aired[0]))
+                    _deadlines.pop(cid, None)
+                    _on_air, _aired, resume = None, (None, {}, None), False
+                if _on_air == me:   # 이어 열기가 시간 제한으로 거절돼도 관객 화면에는 같은 공연 이름으로 보내게
+                    show_id = _aired[0]
                 holder = _seats.get(cid) if cid else None
                 if holder and holder is not hand_over:
                     # 같은 화면이 새 연결로 다시 옴: 예전 연결은 화면 쪽에서 이미 끊겼는데 엔진만 모르는 것이다.
@@ -506,12 +537,12 @@ async def ws_endpoint(ws: WebSocket):
                 forget_old_deadlines(now)
                 if limit_sec > 0 and cid and resume and _deadlines.get(cid, now + 1) <= now:
                     log.info("이어 열기 거절: 회차 시간 제한(%s)이 이미 지남", minutes(limit_sec))
-                    emit(limit_error(limit_sec))
+                    emit(limit_error(limit_sec, may_air()))
                     continue
                 paid = (msg.get("input") or env("HELPER_INPUT", "file")) != "text"   # 대사 입력은 음성인식을 안 써서 세지 않음
                 if paid and daily_sec > 0 and _daily.left(daily_sec) < 1:   # 1초도 안 남음 (제한 타이머가 조금 일찍 울려도 다시 열리지 않게)
                     log.warning("회차를 열지 않음: 하루 음성인식 시간(%s)을 다 씀", minutes(daily_sec))
-                    emit(daily_error(daily_sec, "session.start"))
+                    emit(daily_error(daily_sec, "session.start", may_air()))
                     continue
                 if max_sessions and len(_live) + _starting >= max_sessions:
                     emit(engine_error(f"지금 다른 사람이 쓰고 있습니다 (동시에 {max_sessions}회차까지). "
@@ -541,8 +572,8 @@ async def ws_endpoint(ws: WebSocket):
                 if paid:
                     _last_open = opened_at = time.monotonic()
                     _daily.start(pipe)
-                _on_air = me
                 show_id = show_id_of(msg)
+                _on_air, _aired = me, (show_id, pipe.cues, show_of(msg))
                 if resume:   # 끊겼다 다시 붙은 화면: 마지막 위치에서 이어서. 관객 화면은 그대로 둔다
                     cue_id = msg.get("resume_cue_id")
                     pipe.record("resume", cue=cue_id)
@@ -551,9 +582,9 @@ async def ws_endpoint(ws: WebSocket):
                         log.warning("이어서 열 위치를 모름: #%s", cue_id)
                 else:
                     audience.publish(audience_message("none", show_id))
-                limits: list[tuple[float, dict]] = []   # (남은 시간, 다 됐을 때 보낼 오류)
+                limits: list[tuple[float, Callable[[bool], dict]]] = []   # (남은 시간, 다 됐을 때 보낼 오류)
                 if paid and daily_sec > 0:
-                    limits.append((_daily.left(daily_sec), daily_error(daily_sec, "limit")))
+                    limits.append((_daily.left(daily_sec), partial(daily_error, daily_sec, "limit")))
                 if limit_sec > 0:
                     # 처음 시작이면 새 마감, 이어 열기면 처음 정한 마감 그대로 (화면이 보낸 값은 쓰지 않고 엔진이 기억한 것만).
                     # client_id 가 없으면 기억할 곳이 없어 예전처럼 매번 새로 센다
@@ -563,7 +594,7 @@ async def ws_endpoint(ws: WebSocket):
                         deadline = now + limit_sec
                     if cid:
                         _deadlines[cid] = deadline
-                    limits.append((deadline - now, limit_error(limit_sec)))
+                    limits.append((deadline - now, partial(limit_error, limit_sec)))
                 if limits:
                     limit_task = asyncio.create_task(time_limit(pipe, *min(limits, key=lambda x: x[0])))
             elif kind == "session.end" and closed:   # 화면 번호(client_id)를 알아도 다른 사이트가 회차를 끝내지 못하게
@@ -587,7 +618,7 @@ async def ws_endpoint(ws: WebSocket):
                     answer(msg, "no-session")
                     continue
                 if _on_air == me:
-                    _on_air = None
+                    _on_air, _aired = None, (None, {}, None)
                 audience.publish(audience_message("end", show_id))
                 answer(msg)
                 log.info("회차 종료: %.200r", msg.get("show_id"))
@@ -614,7 +645,18 @@ async def ws_endpoint(ws: WebSocket):
                 except NOT_A_NUMBER:
                     log.warning("position.set: cue_id 가 숫자가 아님: %.200r", msg)
                     continue
-                if not pipe or not pipe.jump_to(cue_id):
+                if pipe:
+                    moved = pipe.jump_to(cue_id)
+                else:
+                    # 시간 제한으로 멈춘 회차: 추적기가 없으므로 그 대본으로 한 번 만들어 물어본다 (음향 줄을 눌렀을 때 가는 곳이 공연 중과 같게).
+                    # 화면은 엔진이 돌려준 위치로만 옮겨서, 예전에는 배우가 앞서 있어도 멈춘 자리부터 한 줄씩 다 보내야 했음 (QA 12/24).
+                    # 음성인식은 켜지지 않는다
+                    if may_air() and script[0] is not _aired[1]:
+                        script = _aired[1], Aligner(list(_aired[1].values()))
+                    moved = may_air() and script[1].jump_to(cue_id)
+                    if moved:
+                        emit(position_update(script[1].current.id, 1.0, 0, ""))
+                if not moved:
                     log.warning("position.set 무시: 회차가 없거나 모르는 큐 #%s", cue_id)
             elif kind == "subtitle.send":
                 # 애드리브 임시 자막 → 긴급 문구 신호 (emergence)
@@ -641,11 +683,15 @@ async def ws_endpoint(ws: WebSocket):
                     log.warning("cue.send: cue_id 가 숫자가 아님: %.200r", msg)
                     answer(msg, "no-cue")
                     continue
-                cue = pipe.cues.get(cue_id) if pipe else None
-                ok = send_signal(cue_signal(cue_id, cue.type if cue else None))
-                if cue:
-                    audience.publish(cue_message(cue, show_id, list(pipe.cues.values())))
-                answer(msg, "no-cue" if not cue else None if ok else "channel")
+                cues = pipe.cues if pipe else _aired[1]   # 회차가 없는데 여기까지 왔으면(may_air) 이 화면이 연 회차가 멈춘 것이다
+                cue = cues.get(cue_id)
+                if not cue:   # 신호도 보내지 않는다. 답은 '안 나감'인데 신호만 나가면 자막 화면과 관객 휴대폰이 달라짐
+                    log.warning("cue.send: 대본에 없는 줄 #%.50r", cue_id)
+                    answer(msg, "no-cue")
+                    continue
+                ok = send_signal(cue_signal(cue_id, cue.type))
+                audience.publish(cue_message(cue, show_id, list(cues.values())))
+                answer(msg, None if ok else "channel")
             elif kind == "screen.clear":
                 # 관객 화면 비우기: 잘못 보낸 줄을 바로 내리거나 비상일 때 → 화면 끄기 신호
                 log.info("관객 화면 비우기")

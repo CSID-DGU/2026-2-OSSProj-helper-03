@@ -18,7 +18,7 @@ from engine.config import env
 
 log = logging.getLogger("helper.guard")
 
-CODE_MIN = 12           # 이보다 짧은 접속 코드는 대입해서 맞힐 수 있다 (초당 1,000번이면 영문 소문자와 숫자 6글자가 25일)
+CODE_MIN = 12           # 이보다 짧은 접속 코드는 하나씩 넣어 보며 맞히기 쉽다
 WRONG_WARN = 20         # 1분 사이 이만큼 틀리면 누가 대입해 보는 것으로 보고 알린다
 DAY_SEC = 24 * 3600
 THIS_COMPUTER = ("localhost", "127.0.0.1", "::1")

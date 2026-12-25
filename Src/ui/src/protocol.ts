@@ -159,6 +159,9 @@ export interface ListenSet {
  */
 export interface LinkHello {
   type: 'link.hello'
+  /** (추가) session.start 의 client_id 와 같은 값. 시간 제한으로 멈춘 회차는 다시 붙어도 session.start 를 보내지 않으므로, 엔진이 이것으로
+   *  그 화면을 알아보고 손으로 보내는 자막을 계속 받는다. 모르는 예전 엔진은 무시한다 */
+  client_id?: string
 }
 
 export type ClientMessage =

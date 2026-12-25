@@ -32,7 +32,7 @@ def start(ws) -> dict:
     ("http://127.0.0.1:5173", "localhost:8000", True),
     ("http://[::1]:5173", "[::1]:8000", True),
     ("http://192.168.0.7:5173", "192.168.0.7:8000", True),            # 같은 와이파이의 다른 기기가 노트북 주소로 엶
-    ("http://jiho-laptop:5173", "JIHO-LAPTOP:8000", True),
+    ("http://my-laptop:5173", "MY-LAPTOP:8000", True),
     ("http://laptop.local:5173", "laptop.local:8000", True),
     (EVIL, "localhost:8000", False),
     (EVIL, "192.168.0.7:8000", False),
@@ -76,6 +76,29 @@ def test_other_site_cannot_end_a_show_even_with_the_client_id(monkeypatch):
         while (msg := ours.receive_json())["type"] != "send.ack":
             pass
         assert msg["sent"] and not srv._live and srv.audience.current["kind"] == "end"
+
+
+def test_other_site_does_not_get_a_stopped_show_back(monkeypatch):
+    """코드 없는 노트북 엔진: 시간 제한으로 멈춘 회차를 인사(link.hello)만으로 되찾는 것도 우리 화면만 된다."""
+    monkeypatch.setattr(srv, "_seats", {})
+    monkeypatch.setenv("HELPER_MAX_SESSION_SEC", "0.3")
+
+    def by_hand(ws, n: int) -> bool:
+        ws.send_json({"type": "subtitle.send", "text": f"안내 {n}", "source": "manual", "n": n})
+        while (msg := ws.receive_json())["type"] != "send.ack":
+            pass
+        return msg["sent"]
+
+    hello = {"type": "link.hello", "client_id": "page-1"}
+    with TestClient(srv.app) as client, client.websocket_connect("/ws") as ours:
+        ours.send_json({"type": "session.start", "show_id": "t", "cue_file": "sample_cues.csv", "input": "text", "client_id": "page-1"})
+        while ours.receive_json()["type"] != "engine.error":   # 제한으로 멈춤
+            pass
+        with client.websocket_connect("/ws", headers={"origin": EVIL}) as other:
+            other.send_json(hello)
+            assert not by_hand(other, 1) and srv.audience.current["kind"] == "none"
+        ours.send_json(hello)
+        assert by_hand(ours, 2)              # 다른 사이트가 나중에 붙어 인사했어도 우리 연결은 그대로
 
 
 @pytest.mark.parametrize("env", [{"HELPER_ACCESS_CODE": "abc"}, {"HELPER_ALLOW_NO_CODE": "1"},
@@ -187,10 +210,15 @@ def test_daily_limit_stops_and_then_refuses(engine, monkeypatch):
             assert open_session(ws)["type"] == "input.status"
             while (msg := ws.receive_json())["type"] != "engine.error":
                 pass
-            assert msg["during"] == "limit" and "하루" in msg["message"]
+            assert msg["during"] == "limit" and "하루" in msg["message"] and "손으로 보낼 수" in msg["message"] and "대사 입력" not in msg["message"]
+            ws.send_json({"type": "session.end", "show_id": "t"})
         with client.websocket_connect("/ws") as ws:
             for more in ({}, {"client_id": "다른 화면"}, {"resume": True}):
-                assert open_session(ws, **more)["during"] == "session.start"
+                msg = open_session(ws, **more)
+                assert msg["during"] == "session.start" and "'대사 입력'" in msg["message"] and "손으로" not in msg["message"]
+            monkeypatch.setenv("HELPER_INPUTS", "browser")                       # 대사 입력을 안 받는 서버에서는 권하지 않음
+            assert "대사 입력" not in open_session(ws)["message"]
+            monkeypatch.delenv("HELPER_INPUTS")
             assert open_session(ws, "text")["type"] == "input.status"
             srv._daily.since -= guard.DAY_SEC
             assert open_session(ws)["type"] == "input.status"
