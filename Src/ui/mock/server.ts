@@ -367,7 +367,11 @@ function publish(kind: AudienceSubtitle['kind'], showId: string | null, text = '
 }
 audienceWss.on('connection', (ws) => {
   console.log(`[mock] 관객 화면 연결 (${audienceWss.clients.size}대)`)
+  const beat = () => ws.send(JSON.stringify({ type: 'link.ping' }))
+  beat() // 엔진처럼 자막보다 먼저
   ws.send(JSON.stringify(audienceNow))
+  const ping = setInterval(beat, 5000)
+  ws.on('close', () => clearInterval(ping))
 })
 
 wss.on('connection', (ws) => {

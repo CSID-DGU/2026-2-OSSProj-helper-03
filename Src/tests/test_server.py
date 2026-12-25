@@ -1158,6 +1158,6 @@ def test_long_subtitle_and_show_name_are_cut(monkeypatch, clean_seats):
             wait_for(ws, "input.status")
             ws.send_json({"type": "subtitle.send", "text": "가" * 300_000, "source": "manual", "n": 1})
             assert ack_of(ws, 1) == {"sent": True}
-            while (msg := phone.receive_json())["kind"] != "line":
+            while (msg := phone.receive_json()).get("kind") != "line":
                 pass
             assert msg["text"] == "가" * srv.SUBTITLE_MAX and (msg["show_id"] and len(msg["show_id"])) == want

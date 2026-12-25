@@ -46,7 +46,7 @@ const CLOSE_DENIED = 4401
 /** 같은 화면의 새 연결이 회차를 넘겨받아 서버가 예전 연결을 닫는 코드 (server/main.py 의 CLOSE_TAKEN) */
 const CLOSE_TAKEN = 4409
 
-function newClientId(): string {
+export function newClientId(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   // http 로 연 화면(같은 와이파이의 다른 기기에서 노트북 엔진에 붙을 때)에는 randomUUID 가 없다
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
