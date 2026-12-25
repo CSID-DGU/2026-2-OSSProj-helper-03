@@ -164,7 +164,7 @@ class Pipeline:
             det.reset(self.aligner.pos)
             cue = self.aligner.current
         self.emit(position_update(cue.id, 1.0, 0, ""))
-        if since is not None:
+        if since is not None and self.listening.is_set():   # 멈춤 중이면 열린 알림이 없음 (멈출 때 닫음)
             self.emit(deviation_alert(START_TYPE, since, cue.id, soft))
         self.record("jump", t=round(self.source.now_audio(), 3), cue=cue.id, requested=cue_id)
         log.info("위치 맞추기: #%s", cue.id)
@@ -227,7 +227,8 @@ class Pipeline:
                         cand=step.cand.id if step.cand else None, score=round(step.score, 1), conf=round(conf, 2),
                         text=transcript or text, **({"passed": passed} if passed else {}),
                         **({"shown": shown.id} if shown is not step.cue else {}))
-        if alert:
+        # 멈춘 뒤 늦게 온 결과로는 알림을 안 냄. 다시 켤 때 이탈 판단을 새로 시작해서, 내면 닫을 수 없음 (카드가 남음)
+        if alert and self.listening.is_set():
             log.info("이탈 알림: %s since=%d 복귀=%s%s", alert.deviation_type, alert.since, alert.return_cue_id,
                      " (약한 알림)" if alert.soft else "")
             self.emit(deviation_alert(alert.deviation_type, alert.since, alert.return_cue_id, alert.soft))
@@ -331,7 +332,7 @@ class Pipeline:
             with self.lock:              # 작업 스레드 여러 개가 같이 센다
                 self.fail_streak += 1
                 alert = self.fail_streak == FAIL_ALERT_AFTER
-            if alert:                    # 연달아 실패하면 한 번 알린다 (성공하면 다시 셈)
+            if alert and not self.stopped.is_set():   # 연달아 실패하면 한 번 알린다 (성공하면 다시 셈). 끝난 회차는 안 알림
                 self.emit(engine_error(f"음성인식 요청이 {FAIL_ALERT_AFTER}번 연달아 실패했습니다 (인터넷 연결을 확인하세요. "
                                        f"돌아오면 다음 조각부터 다시 인식합니다): {ex}", "recognize"))
         else:
@@ -390,7 +391,8 @@ class Pipeline:
                     prev = ""
         except Exception as ex:
             log.warning("스트리밍 끊김: %s", ex)
-            self.emit(engine_error(f"음성인식 스트리밍이 끊겼습니다: {ex}", "recognize"))
+            if not self.stopped.is_set():
+                self.emit(engine_error(f"음성인식 스트리밍이 끊겼습니다: {ex}", "recognize"))
             self.record("error", error=str(ex))
         finally:
             self.source.done.set()

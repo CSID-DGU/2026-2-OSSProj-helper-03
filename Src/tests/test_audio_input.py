@@ -143,3 +143,22 @@ def test_server_session_with_mic(sample_cues, monkeypatch):
         ws.send_json({"type": "session.end", "show_id": "test"})
 
     assert [m["cue_id"] for m in got if m["type"] == "position.update"] == [c.id for c in lines[:2]]
+
+
+def test_level_is_zero_when_sound_stops_coming(monkeypatch):
+    """마이크 선이 빠지거나 브라우저가 소리를 안 보내면 음량이 0 이 된다 (예전에는 마지막 값으로 남아 '음향 입력 없음'이 안 떴음).
+    잠깐(1초쯤) 밀린 것으로는 안 바뀌고, 다시 들어오면 바로 돌아온다."""
+    import engine.audio_input as ai
+
+    now, loud = [100.0], np.full(1600, 0.3, dtype="float32")
+    monkeypatch.setattr(ai.time, "monotonic", lambda: now[0])
+    for src in (MicSource(), ai.PushSource()):
+        assert src.level == 0.0
+        src._push(loud)
+        level = src.level
+        now[0] += 1.2
+        assert src.level == level > 0
+        now[0] += 1.0
+        assert src.level == 0.0
+        src._push(loud)
+        assert src.level > 0

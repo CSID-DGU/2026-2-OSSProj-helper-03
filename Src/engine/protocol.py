@@ -1,4 +1,5 @@
 """엔진 → 화면 메시지. 기준: ui/src/protocol.ts (필드 이름·형식을 그대로 맞춘다)."""
+import time
 
 
 def position_update(cue_id: int, confidence: float, latency_ms: int, transcript: str = "",
@@ -13,10 +14,12 @@ def position_update(cue_id: int, confidence: float, latency_ms: int, transcript:
 
 
 def deviation_alert(deviation_type: str, since: int, return_cue_id: int | None, soft: bool = False) -> dict:
-    """soft = 약한 알림 (줄 길이 초과로만 의심). 화면은 빨간 알림 대신 '확인 필요'로 보여 줌. 약한 알림일 때만 soft 를 붙임."""
+    """soft = 약한 알림 (줄 길이 초과로만 의심). 화면은 빨간 알림 대신 '확인 필요'로 보여 줌. 약한 알림일 때만 soft 를 붙임.
+    elapsed_ms = 이탈이 시작되고 지금까지 지난 시간 (둘 다 엔진 시계). since 는 엔진 시계라 다른 컴퓨터의 화면 시각과 바로 견줄 수 없다."""
     assert deviation_type in ("skip", "repeat", "adlib")
     msg = {"type": "deviation.alert", "deviation_type": deviation_type, "since": int(since),
-           "return_cue_id": None if return_cue_id is None else int(return_cue_id)}
+           "return_cue_id": None if return_cue_id is None else int(return_cue_id),
+           "elapsed_ms": max(0, int(time.time() * 1000) - int(since))}
     if soft:
         msg["soft"] = True
     return msg

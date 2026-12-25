@@ -20,6 +20,7 @@ import soundfile as sf
 
 SR = 16000
 FRAME_SEC = 0.1
+LEVEL_KEEP_SEC = 2.0   # 소리가 이만큼 안 들어오면 음량을 0 으로 봄 (와이파이가 잠깐 밀린 것까지 '입력 없음'이 되지 않게 1초보다 길게)
 
 log = logging.getLogger("helper.audio")
 
@@ -185,7 +186,7 @@ class MicSource:
         self.device = device
         self.duration = float("inf")
         self.pos = 0.0
-        self.level = 0.0
+        self._level, self._heard_at = 0.0, 0.0   # 마지막 조각의 음량, 그 조각을 받은 시각
         self.rate = SR             # 실제로 연 주파수
         self.name = ""             # 실제로 연 장치 이름
         self.overflows = 0         # 소리를 놓친 횟수 (처리가 밀림)
@@ -212,7 +213,12 @@ class MicSource:
             self._buf[:len(frame) - first] = frame[first:]
             self._n = n0 + len(frame)
             self.pos = self._n / SR
-        self.level = level_of(frame)
+        self._level, self._heard_at = level_of(frame), time.monotonic()
+
+    @property
+    def level(self) -> float:
+        """지금 음량. 소리가 LEVEL_KEEP_SEC 넘게 안 들어왔으면(마이크 선이 빠짐, 브라우저가 안 보냄) 0 (화면 '음향 입력 없음')."""
+        return self._level if time.monotonic() - self._heard_at <= LEVEL_KEEP_SEC else 0.0
 
     def segment(self, start: float, end: float) -> np.ndarray:
         """소리 시각 [start, end) 초. 버퍼에서 밀려난 앞부분 · 아직 안 들어온 뒷부분은 빠진다."""
@@ -276,7 +282,7 @@ class MicSource:
                 except Exception as ex:
                     log.warning("마이크 닫기 실패: %s", ex)
             self._stream = None
-            self.level = 0.0
+            self._level = 0.0
             self.done.set()
 
     def run(self):
@@ -321,7 +327,7 @@ class PushSource(MicSource):
                 self._push(frame)
                 yield to_pcm16(frame)
         finally:
-            self.level = 0.0
+            self._level = 0.0
             self.done.set()
 
 

@@ -3,6 +3,7 @@ import threading
 import time
 
 import numpy as np
+import pytest
 from conftest import FakeSTT
 
 from engine.pipeline import Pipeline, implausible
@@ -376,6 +377,7 @@ def test_operator_jump_closes_early_soft_alert(sample_cues):
     pipe, lines, start = _early_soft(sample_cues, msgs)
     assert pipe.jump_to(lines[5].id)
     back = of(msgs, "deviation.alert")[-1]
+    assert back.pop("elapsed_ms") >= start["elapsed_ms"] >= 0
     assert back == {"type": "deviation.alert", "deviation_type": "adlib", "since": start["since"],
                     "return_cue_id": lines[5].id, "soft": True}
     assert pipe.detector.early_since is None
@@ -486,3 +488,110 @@ def test_echo_pace_sends_guessed_line_as_unsure(sample_cues):
     guessed = [m for m in ups if m["cue_id"] != lines[4].id]
     assert guessed and all(m["confidence"] < 0.6 and m["transcript"] == "" for m in guessed)
     assert all(m["transcript"] != echo for m in ups)
+
+
+def test_late_result_after_pause_opens_no_alert(sample_cues):
+    """음성인식을 멈춘 뒤 늦게 온 결과(이미 보낸 요청)는 이탈 알림을 새로 열지 않는다. 예전에는 다시 켜도 안 닫혀서 카드와
+    자동 넘기기 멈춤이 남았음. 화면 줄은 그대로 따라가고, 다시 켠 뒤의 애드리브는 알린다."""
+    from engine.audio_input import TextSource
+    from engine.pipeline import TypedInput
+
+    chat = "자 여러분 여기서 잠깐 쉬는 시간을 갖겠습니다"
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    msgs = []
+    pipe = Pipeline(sample_cues, TextSource(), TypedInput(), msgs.append)
+    pipe.say(lines[0].text)
+    pipe.set_listening(False)
+    pipe._handle(lines[1].text, 1.0, lines[1].text)
+    pipe._handle(chat, 2.0, chat)
+    assert of(msgs, "position.update")[1]["cue_id"] == lines[1].id
+    assert pipe.jump_to(lines[1].id)                            # 멈춘 동안 위치를 맞춰도 없는 알림을 닫지 않음
+    pipe.set_listening(True)
+    pipe.say(lines[2].text)
+    assert of(msgs, "deviation.alert") == []
+    pipe.say(chat)
+    assert [m["return_cue_id"] for m in of(msgs, "deviation.alert")] == [None]
+
+
+def test_operator_jump_to_untracked_line_goes_to_the_line_before(sample_cues):
+    """대본 목록에서 음향 · 안내 · 암전 줄을 눌러 위치를 맞추면 바로 앞의 추적하는 줄로 간다 (예전에는 아무 일도 안 일어남)."""
+    from engine.audio_input import TextSource
+    from engine.pipeline import TypedInput
+
+    msgs = []
+    pipe = Pipeline(sample_cues, TextSource(), TypedInput(), msgs.append)
+    before = first = next(c.id for c in sample_cues if c.type in ("dialogue", "lyric"))   # 앞에 추적하는 줄이 없으면 첫 줄
+    for c in sample_cues:
+        before = c.id if c.type in ("dialogue", "lyric") else before
+        assert pipe.jump_to(c.id) and msgs[-1]["cue_id"] == before == pipe.aligner.current.id
+    assert sample_cues[0].id != first and {c.type for c in sample_cues} >= {"sound", "notice"}
+    assert not pipe.jump_to(99999)
+
+
+def test_tracking_goes_on_when_session_log_cannot_be_written(sample_cues, silence, tmp_path, caplog):
+    """디스크가 꽉 차서 회차 기록을 못 써도 추적은 이어진다 (예전에는 인식 스레드가 말없이 죽어 화면 줄이 멈췄음).
+    경고는 한 번만. 다시 쓸 수 있으면 이어서 남긴다."""
+    from engine.session_log import SessionLog
+
+    record = SessionLog(tmp_path / "s.jsonl")
+    real, full = record._f, [False]
+
+    class Disk:
+        closed = property(lambda self: real.closed)
+
+        def write(self, line):
+            if full[0]:
+                raise OSError(28, "No space left on device")
+            real.write(line)
+
+        def flush(self):
+            real.flush()
+
+        def close(self):
+            real.close()
+            if full[0]:
+                raise OSError(28, "No space left on device")
+
+    record._f = Disk()
+    record("start")
+    full[0] = True
+    lines = [c for c in sample_cues if c.type == "dialogue"]
+    msgs, _ = run(sample_cues, silence, [c.text for c in lines[:5]], record=record)
+    assert [m["cue_id"] for m in of(msgs, "position.update")] == [c.id for c in lines[:5]]
+    assert sum("회차 기록" in r.message for r in caplog.records) == 1 and real.closed
+
+    again = SessionLog(tmp_path / "s.jsonl")
+    again._failed = True
+    again("end")
+    again.close()
+    assert not again._failed and len((tmp_path / "s.jsonl").read_text(encoding="utf-8").splitlines()) == 2
+
+
+@pytest.mark.parametrize("mode", ["chunk", "stream"])
+def test_failures_after_stop_are_not_sent(sample_cues, silence, mode):
+    """회차를 끝낸 뒤 늦게 실패한 요청은 화면에 알리지 않는다 (시작 화면이나 다음 회차에 오류가 떴음)."""
+    class Down(STTEngine):
+        key = label = "down"
+        workers = 4
+
+        def __init__(self):
+            self.mode, self.go, self.asked = mode, threading.Event(), threading.Semaphore(0)
+
+        def transcribe(self, audio, hints=None):
+            self.asked.release()
+            self.go.wait(5)
+            raise ConnectionError("network down")
+
+        def stream(self, frames, hints=None):
+            yield {"text": self.transcribe(None), "final": True}
+
+    msgs, stt = [], Down()
+    pipe = Pipeline(sample_cues, silence, stt, msgs.append, speed=30, chunk_sec=3.0, hop_sec=1.0)
+    pipe.start()
+    for _ in range(4 if mode == "chunk" else 1):
+        assert stt.asked.acquire(timeout=5)
+    pipe.stop()
+    stt.go.set()
+    pipe.join(timeout=5)
+    time.sleep(0.2)
+    assert of(msgs, "engine.error") == []
