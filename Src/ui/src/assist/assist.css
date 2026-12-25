@@ -1153,6 +1153,10 @@ button.send-desc-button {
   border-radius: var(--radius);
 }
 
+.engine-error button {
+  flex: none;
+}
+
 /* 자막 넘기기 수동 / 자동 (상단). 자동일 때만 테두리를 강조 */
 button.mode-toggle.mode-auto {
   color: #e6e2ff;

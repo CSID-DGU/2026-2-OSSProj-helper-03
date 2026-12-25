@@ -7,7 +7,7 @@
 
 import { useState } from 'react'
 import sampleCsv from '../mock/sample_cues.csv?raw'
-import { parseCueFile, type Cue } from './cues'
+import { decodeCueFile, parseCueFile, type Cue } from './cues'
 import { AudienceQrButton } from './AudienceQr'
 import { AVAILABLE_INPUTS, INPUT_LABEL, INPUT_OPTIONS, type InputChoice } from './inputs'
 import { PracticeScreen } from './popup/PracticeScreen'
@@ -48,18 +48,24 @@ interface Saved {
   input: InputChoice
 }
 
-/** 지난번 설정. 없거나 읽을 수 없으면(사생활 보호 모드 등) 샘플 */
-function loadSaved(): Saved {
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** 지난번 설정. 없거나 읽을 수 없으면(사생활 보호 모드 등) 샘플. 대본만 못 열면 error 에 까닭 (샘플로 조용히 바뀌지 않게) */
+function loadSaved(): Saved & { error?: string } {
+  let saved: Saved | null = null
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Saved | null
-    if (saved && saved.csv && saved.cueFile) {
-      parseCueFile(saved.csv)   // 형식이 깨졌으면 샘플로
-      return { ...saved, input: AVAILABLE_INPUTS.includes(saved.input) ? saved.input : DEFAULT_INPUT }
-    }
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Saved | null
   } catch {
     // 저장 안 됨 · 깨진 값: 샘플로 시작
   }
-  return SAMPLE
+  if (!saved?.csv || !saved.cueFile) return SAMPLE
+  const input = AVAILABLE_INPUTS.includes(saved.input) ? saved.input : DEFAULT_INPUT
+  try {
+    parseCueFile(saved.csv)
+    return { ...saved, input }
+  } catch (e) {
+    return { ...SAMPLE, name: saved.name, input, error: `${saved.cueFile}: ${messageOf(e)}` }
+  }
 }
 
 function save(value: Saved) {
@@ -97,7 +103,7 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
   const [cueFile, setCueFile] = useState(initial.cueFile)
   const [csv, setCsv] = useState(initial.csv)
   const [cues, setCues] = useState<Cue[]>(() => parseCueFile(initial.csv))
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(initial.error ?? null)
   const [input, setInput] = useState<InputChoice>(initial.input)
   const [audioFile, setAudioFile] = useState<File | null>(null)
   const [codeDraft, setCodeDraft] = useState(code)
@@ -115,9 +121,9 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
   const loadFile = async (file: File | undefined) => {
     if (!file) return
     try {
-      applyCsv(file.name, await file.text())
+      applyCsv(file.name, decodeCueFile(new Uint8Array(await file.arrayBuffer())))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(`${file.name}: ${messageOf(e)}`)
     }
   }
 
@@ -131,12 +137,26 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
   const options = INPUT_OPTIONS.filter((o) => AVAILABLE_INPUTS.includes(o.choice))
   const showCode = NEED_CODE || connection === 'denied'
 
+  /** 시작 버튼이 꺼진 까닭 하나 (화면 위쪽 것부터). 시작할 수 있으면 null */
+  const blocked =
+    connection === 'denied'
+      ? '접속 코드를 넣고 연결을 눌러 주세요'
+      : connection !== 'open'
+        ? '엔진에 연결되면 시작할 수 있어요'
+        : name.trim() === ''
+          ? '공연 이름을 적어 주세요'
+          : error !== null // 틀린 파일을 고른 채 앞에 고른 대본으로 시작하지 않게
+            ? '대본 파일을 다시 골라 주세요'
+            : input === 'browser-file' && audioFile === null
+              ? "아래 '시험용 설정'에서 녹음 파일을 골라 주세요"
+              : null
+
   return (
     <main className="start">
       <header className="start-head">
         <h1>Helper</h1>
         <span className={`small conn conn-${connection}`} title={ENGINE_URL}>
-          ● {CONNECTION_LABEL[connection]}
+          ● {connection === 'denied' && code === '' ? '접속 코드가 필요함' : CONNECTION_LABEL[connection]}
         </span>
       </header>
       <p className="muted">송출 프로그램 옆에 작게 띄워 두고 쓰세요.</p>
@@ -177,6 +197,11 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
           </button>
         </form>
       )}
+      {connection === 'denied' && code !== '' && (
+        <p className="error small code-wrong" role="alert">
+          접속 코드가 맞지 않아요. 다시 확인해 주세요
+        </p>
+      )}
 
       <label>
         공연 이름
@@ -185,11 +210,17 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
 
       <label>
         대본 파일
-        <input type="file" accept=".csv,text/csv,.json,application/json" onChange={(e) => loadFile(e.target.files?.[0])} />
+        <input
+          type="file"
+          accept=".csv,text/csv,.json,application/json"
+          // 비워 둬야 고쳐서 저장한 같은 파일을 다시 골랐을 때도 읽는다 (고른 대본 이름은 아래 줄에 나옴)
+          onClick={(e) => (e.currentTarget.value = '')}
+          onChange={(e) => loadFile(e.target.files?.[0])}
+        />
       </label>
       <p className={`small ${error ? 'error' : 'muted'}`}>
         {error ?? `${cueFile} · ${cues.length}줄`}
-        {!error && cueFile !== SAMPLE.cueFile && (
+        {(error || cueFile !== SAMPLE.cueFile) && (
           <button className="link small" onClick={() => applyCsv(SAMPLE.cueFile, SAMPLE.csv)}>
             샘플 대본으로
           </button>
@@ -200,16 +231,17 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
 
       <button
         className="start-go"
-        disabled={
-          connection !== 'open' ||
-          cues.length === 0 ||
-          name.trim() === '' ||
-          (input === 'browser-file' && audioFile === null)
-        }
+        disabled={blocked !== null}
+        aria-describedby={blocked ? 'start-blocked' : undefined}
         onClick={start}
       >
         시작
       </button>
+      {blocked && (
+        <p id="start-blocked" className="muted small">
+          {blocked}
+        </p>
+      )}
 
       {/* 팀 시험용: 소리 입력 고르기 · 관객 QR. 오퍼레이터는 열지 않아도 됨 */}
       <details className="start-more">
@@ -240,9 +272,9 @@ export function StartPanel({ connection, code, onCode, error: startError, onStar
             <p className="muted small">소리는 저장하지 않고, 음성인식(Google)에만 보냅니다.</p>
           )}
         </fieldset>
-        <p className="muted small">
+        <div className="muted small">
           관객 휴대폰 자막 QR <AudienceQrButton className="link small" />
-        </p>
+        </div>
       </details>
     </main>
   )

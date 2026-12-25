@@ -40,7 +40,9 @@ function initialCode(): string {
 
 export default function App() {
   const [code, setCode] = useState(initialCode)
-  const { state, send, sendAudio, reset, resumed } = useEngine(engineUrl(code))
+  /** '연결'을 누른 횟수. 같은 코드로 다시 눌러도 새로 연결해 본다 */
+  const [attempt, setAttempt] = useState(0)
+  const { state, send, sendAudio, reset, resumed } = useEngine(engineUrl(code), attempt)
   const [show, setShow] = useState<Show | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
   /** 팀 화면(예전 넓은 보조 화면). 기본은 오퍼레이터 팝업 화면 */
@@ -90,6 +92,7 @@ export default function App() {
       // 저장이 막혀 있어도 이번 접속에는 지장 없음
     }
     setCode(next)
+    if (state.connection !== 'open') setAttempt((n) => n + 1)
   }
 
   // 이 창에 팀 화면을 보여 주는지 (팝업 화면을 따로 띄웠으면 항상)
@@ -132,6 +135,7 @@ export default function App() {
     listeningRef.current = true
     setListening(true)
     setSendMode('manual')
+    setTeamView(false)
     setSubtitles([])
     setAdlibConsumed({ popup: 0, team: 0 })
     const id = ++run.current
@@ -238,6 +242,18 @@ export default function App() {
     resumed(Date.now())
     if (!listeningRef.current) send({ type: 'listen.set', on: false })
   }, [state.opens, send, resumed])
+
+  // 회차 중에 새로 고침 · 창 닫기를 누르면 브라우저가 한 번 물어본다 (나가면 그 회차로 돌아올 수 없음)
+  const inShow = show !== null
+  useEffect(() => {
+    if (!inShow) return
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = true // 예전 브라우저
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [inShow])
 
   // 화면을 닫을 때
   useEffect(() => stopCapture, [])

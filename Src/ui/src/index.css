@@ -88,6 +88,7 @@ button:disabled {
 
 .start p {
   margin: 0;
+  overflow-wrap: anywhere; /* 긴 파일 이름 · 폴더 경로 */
 }
 
 .start label {
@@ -164,6 +165,16 @@ button.link {
   cursor: pointer;
 }
 
+/* '회차 종료'를 한 번 누른 뒤 (EndButton.tsx) */
+button.end-armed,
+.pp .pp-link.end-armed {
+  color: #fff !important;
+  background: #c0392b !important;
+  border-color: #c0392b;
+  padding-inline: 0 !important; /* 폭은 누르기 전 그대로 (EndButton.tsx) */
+  white-space: nowrap;
+}
+
 /* 접속 코드 (인터넷 서버) */
 .start .code-row {
   display: flex;
@@ -173,6 +184,17 @@ button.link {
 
 .start .code-row label {
   flex: 1;
+}
+
+/* '연결'을 누를 때마다 다시 나타남: 같은 코드로 다시 눌러도 확인한 것이 보이게 */
+.code-wrong {
+  animation: code-wrong 0.4s ease-out;
+}
+
+@keyframes code-wrong {
+  from {
+    opacity: 0;
+  }
 }
 
 /* 관객 자막 화면 QR 창 (AudienceQr.tsx): 로비 화면에 띄우거나 이미지로 저장해 인쇄 */
@@ -220,6 +242,12 @@ button.link {
   margin: 12px 0 4px;
   font-size: 15px;
   word-break: break-all;
+}
+
+.qr-local {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--warn);
 }
 
 .qr-note {

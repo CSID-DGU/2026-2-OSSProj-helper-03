@@ -11,6 +11,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import type { AutoHold } from '../assist/SendPanel'
 import { AudienceQrButton } from '../AudienceQr'
 import type { Cue } from '../cues'
+import { EndButton } from '../EndButton'
 import type { InputChoice } from '../inputs'
 import type { DeviationType, SubtitleSource } from '../protocol'
 import { RETURN_HIGHLIGHT_MS, STALE_MS } from '../settings'
@@ -125,24 +126,34 @@ export function PopupScreen(props: Props) {
   const stale = connection === 'open' && lastMessageAt !== null && now - lastMessageAt > STALE_MS
   const shownError = error && error.at !== dismissedErrorAt ? error : null
 
+  const head = (
+    <header className="pp-head">
+      <div className="pp-title">
+        <h1>{showName}</h1>
+        <span className="pp-muted">{formatElapsed(now - startedAt)}</span>
+      </div>
+      <button
+        className={`pp-listen ${listening ? 'on' : 'off'}`}
+        onClick={() => onListen(!listening)}
+        aria-pressed={!listening}
+        title={listening ? '음성인식을 멈춥니다 (요금이 나가지 않음)' : '음성인식을 다시 켭니다'}
+      >
+        <span className="pp-dot" aria-hidden />
+        {listening ? '음성인식 멈추기' : '음성인식 다시 켜기'}
+      </button>
+    </header>
+  )
+
   return (
     <div className="pp">
-      {practice?.coach}
-      <header className="pp-head">
-        <div className="pp-title">
-          <h1>{showName}</h1>
-          <span className="pp-muted">{formatElapsed(now - startedAt)}</span>
+      {practice ? (
+        <div className="pp-practice-top">
+          {practice.coach}
+          {head}
         </div>
-        <button
-          className={`pp-listen ${listening ? 'on' : 'off'}`}
-          onClick={() => onListen(!listening)}
-          aria-pressed={!listening}
-          title={listening ? '음성인식을 멈춥니다 (요금이 나가지 않음)' : '음성인식을 다시 켭니다'}
-        >
-          <span className="pp-dot" aria-hidden />
-          {listening ? '음성인식 멈추기' : '음성인식 다시 켜기'}
-        </button>
-      </header>
+      ) : (
+        head
+      )}
 
       <div className={`pp-mode${autoSend ? ' auto' : ''}`} role="group" aria-label="자막 넘기기">
         <span className="pp-mode-label">자막 넘기기</span>
@@ -257,9 +268,7 @@ export function PopupScreen(props: Props) {
               </button>
             </>
           )}
-          <button className="pp-link danger" onClick={onEnd}>
-            회차 종료
-          </button>
+          <EndButton className="pp-link danger" onEnd={onEnd} />
         </footer>
       )}
     </div>

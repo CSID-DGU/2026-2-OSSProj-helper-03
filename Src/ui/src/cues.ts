@@ -92,7 +92,9 @@ export function parseCueCsv(source: string): Cue[] {
   if (missing.length > 0) {
     throw new Error(`필요한 열이 없습니다: ${missing.join(', ')}`)
   }
+  if (body.length === 0) throw new Error('대본 줄이 없습니다. 제목 줄 아래에 대사를 넣어 주세요')
 
+  const seen = new Set<number>()
   return body
     .map((cells, i) => {
       const line = i + 2
@@ -100,12 +102,32 @@ export function parseCueCsv(source: string): Cue[] {
       const id = Number(get('id'))
       const order = Number(get('order'))
       const type = TYPE_ALIASES[get('type')]
-      if (!Number.isInteger(id)) throw new Error(`${line}번째 줄: id가 숫자가 아닙니다.`)
+      if (get('id') === '' || !Number.isInteger(id)) throw new Error(`${line}번째 줄: id가 숫자가 아닙니다.`)
+      // 번호가 겹치면 송출 · 위치 맞추기가 다른 줄로 갈 수 있음 (자막 JSON 과 같은 규칙)
+      if (seen.has(id)) throw new Error(`${line}번째 줄: 앞에서 이미 나온 id(${id})입니다.`)
+      seen.add(id)
       if (!Number.isInteger(order)) throw new Error(`${line}번째 줄: order가 숫자가 아닙니다.`)
       if (!type) throw new Error(`${line}번째 줄: 알 수 없는 유형 "${get('type')}"`)
       return { id, order, type: trackedType(type, get('text')), speaker: get('speaker'), text: get('text') }
     })
     .sort((a, b) => a.order - b.order)
+}
+
+/**
+ * 대본 파일의 바이트 → 글자. 한국어 엑셀에서 'CSV'로 저장하면 UTF-8 이 아니라 CP949 라서, UTF-8 로 못 읽으면 CP949 로 읽는다.
+ * 그래도 못 읽으면 깨진 글자로 열지 않고 Error 를 던진다 (예전에는 깨진 채 열려서 추적이 안 됐음).
+ */
+export function decodeCueFile(bytes: Uint8Array): string {
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null
+  // 브라우저의 'euc-kr' 은 CP949 와 같다 (옛 완성형에 없는 글자까지)
+  for (const encoding of utf16 ? [utf16] : ['utf-8', 'euc-kr']) {
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(bytes)
+    } catch {
+      // 이 인코딩이 아님
+    }
+  }
+  throw new Error("글자를 읽을 수 없는 파일입니다. 엑셀이면 'CSV UTF-8(쉼표로 분리)'로 저장한 뒤 다시 골라 주세요")
 }
 
 /** 큐 파일 내용 → Cue 목록. "{"로 시작하면 오롯플래닛 자막 파일(JSON), 아니면 CSV. */

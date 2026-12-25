@@ -3,3 +3,7 @@
 export function audienceUrl(loc: Pick<Location, 'origin' | 'pathname'> = window.location): string {
   return `${loc.origin}${loc.pathname}?view=audience`
 }
+
+/** 이 컴퓨터에서만 열리는 주소인지 (휴대폰으로 QR 을 찍어도 안 열림) */
+export const onlyThisComputer = (loc: Pick<Location, 'hostname'> = window.location) =>
+  ['localhost', '127.0.0.1', '[::1]'].includes(loc.hostname)

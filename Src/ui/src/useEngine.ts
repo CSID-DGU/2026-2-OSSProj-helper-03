@@ -36,7 +36,7 @@ const CLOSE_DENIED = 4401
 export interface DeviationLogEntry {
   since: number
   deviationType: DeviationType
-  /** 아직 이탈 중이면 null */
+  /** 아직 이탈 중이거나, 위치를 모르는 채 닫았으면 (resumed) null */
   returnCueId: number | null
   /** 복귀 알림을 받은 시각. 아직 이탈 중이면 null */
   returnedAt: number | null
@@ -113,7 +113,11 @@ function reducer(state: EngineState, action: Action): EngineState {
       // 이어서 연 회차는 끊기기 전 이탈을 모르므로 화면에서 닫는다 (약한 알림으로 닫아 복귀 강조 · 추천 고정은 안 함)
       const open = state.deviation !== null && state.deviation.return_cue_id === null
       if (!open || !state.deviation) return state
-      if (!state.position) return { ...state, deviation: null, deviationAt: null }
+      const { since } = state.deviation
+      if (!state.position) {
+        const deviationLog = state.deviationLog.map((e) => (e.since === since ? { ...e, returnedAt: action.at } : e))
+        return { ...state, deviation: null, deviationAt: null, deviationLog }
+      }
       const closed: DeviationAlert = { ...state.deviation, return_cue_id: state.position.cue_id, soft: true }
       return { ...state, deviation: closed, deviationAt: action.at, deviationLog: logDeviation(state.deviationLog, closed, action.at) }
     }
@@ -167,8 +171,8 @@ function logDeviation(log: DeviationLogEntry[], msg: DeviationAlert, at: number)
   }
   const i = log.findIndex((e) => e.since === msg.since)
   if (i === -1) return [...log, entry]
-  // 이미 복귀한 기록을 늦게 온 시작 알림이 덮어쓰지 않게 한다
-  if (msg.return_cue_id === null) return log
+  // 이미 복귀한 기록을 늦게 온 시작 알림이 덮어쓰지 않게 한다 (아직 이탈 중이면 약한 알림 → 이탈 알림으로 바꿈)
+  if (msg.return_cue_id === null && log[i].returnedAt !== null) return log
   return log.map((e, j) => (j === i ? entry : e))
 }
 
@@ -176,7 +180,8 @@ const RETRY_MIN_MS = 1000
 const RETRY_MAX_MS = 5000
 
 /** 엔진과 WebSocket으로 연결하고, 받은 메시지를 화면용 상태로 모은다. 끊기면 자동으로 다시 연결한다. */
-export function useEngine(url: string = ENGINE_URL) {
+// attempt 가 바뀌면 주소가 같아도 새로 연결한다 (틀린 접속 코드로 '연결'을 다시 누른 때)
+export function useEngine(url: string = ENGINE_URL, attempt = 0) {
   const [state, dispatch] = useReducer(reducer, initialState)
   const socketRef = useRef<WebSocket | null>(null)
 
@@ -220,7 +225,7 @@ export function useEngine(url: string = ENGINE_URL) {
       socketRef.current?.close()
       socketRef.current = null
     }
-  }, [url])
+  }, [url, attempt])
 
   /** 엔진으로 메시지 전송. 연결이 안 돼 있으면 false */
   const send = useCallback((msg: ClientMessage): boolean => {

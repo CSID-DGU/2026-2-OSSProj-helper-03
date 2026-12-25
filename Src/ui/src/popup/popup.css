@@ -104,6 +104,12 @@
   padding: 8px 12px;
   font-size: 14px;
   border-radius: 10px;
+  overflow-wrap: anywhere; /* 오류 안내의 긴 폴더 경로도 줄바꿈 */
+}
+
+/* 안내가 길어도 '처음으로 · 닫기'가 밀리거나 찌그러지지 않게 */
+.pp-banner .pp-link {
+  flex: none;
 }
 
 .pp-banner.warn {
@@ -122,11 +128,21 @@
   background: var(--pp-blue-soft);
 }
 
-/* 1분 연습 안내 (PracticeScreen). 아래로 내려도 보이게 위에 붙여 둔다 */
-.pp-coach {
+/* 1분 연습 안내 (PracticeScreen)와 그 아래 음성인식 버튼. 아래로 내려도 둘 다 보이게 같이 위에 붙여 둔다
+   (안내만 붙였더니 작은 창에서 내렸을 때 '음성인식 멈추기'를 덮었음) */
+.pp-practice-top {
   position: sticky;
-  top: 8px;
+  top: 0;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: -8px;
+  padding: 8px;
+  background: var(--pp-bg);
+}
+
+.pp-coach {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -135,6 +151,7 @@
   background: #24406f;
   border-radius: 14px;
   word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .pp-coach header {
@@ -207,16 +224,19 @@
   background: #eef0f3;
 }
 
+/* 띄어쓰기 없는 긴 줄(외침 등)은 옆으로 넘치지 않게 아무 데서나 줄을 바꾼다 (관객 화면과 같게) */
 .pp-now {
   font-size: 16px;
   font-weight: 600;
   word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .pp-next {
   font-size: 13px;
   color: var(--pp-sub);
   word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* 큐 번호 (송출 프로그램의 자막 번호와 같음) */

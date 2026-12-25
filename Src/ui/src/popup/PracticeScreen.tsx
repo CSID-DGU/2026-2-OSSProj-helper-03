@@ -24,15 +24,21 @@ const HEARD: Partial<Record<Step, string>> = {
 export function PracticeScreen({ onDone }: { onDone: () => void }) {
   const [cues] = useState(() => parseCueFile(sampleCsv))
   const [startedAt] = useState(() => Date.now())
-  /** 지금 단계와 그 단계가 시작된 시각 */
-  const [{ step, at }, setStage] = useState<{ step: Step; at: number }>({ step: 'look', at: startedAt })
+  /** 지금 단계, 그 단계가 시작된 시각, 몇 번째로 시작한 단계인지, 보낼 말을 지워서 다시 띄웠는지 */
+  const [{ step, at, run, again }, setStage] = useState<{ step: Step; at: number; run: number; again: boolean }>({
+    step: 'look',
+    at: startedAt,
+    run: 0,
+    again: false,
+  })
   const [listening, setListening] = useState(true)
   const [auto, setAuto] = useState(false)
   const [sentText, setSentText] = useState('')
 
-  const go = (next: Step) => {
+  // 같은 단계로 가면 그 단계를 처음부터: 애드리브 카드가 새로 시작해서 들린 말이 안내대로 다시 보인다
+  const go = (next: Step, cleared = false) => {
     if (next === 'done') markPracticed()
-    setStage({ step: next, at: Date.now() })
+    setStage({ step: next, at: Date.now(), run: run + 1, again: cleared })
   }
 
   const engine = useMemo<EngineState>(() => {
@@ -48,7 +54,8 @@ export function PracticeScreen({ onDone }: { onDone: () => void }) {
         heard || returned
           ? { type: 'deviation.alert', deviation_type: 'adlib', since: at, return_cue_id: returned ? cueId : null }
           : null,
-      deviationAt: heard || returned ? at : null,
+      // 실제 회차의 '복귀' 강조는 10초 뒤 꺼지지만, 연습은 안내를 읽는 동안 그대로 둔다 (Infinity = 아직 10초가 안 지남)
+      deviationAt: returned ? Infinity : heard ? at : null,
       deviationLog: [],
       recognitionLog: heard ? [{ at: at + 1, heardAt: at + 1, cueId, confidence: 0, transcript: heard }] : [],
       input: null,
@@ -88,7 +95,7 @@ export function PracticeScreen({ onDone }: { onDone: () => void }) {
       )}
       {step === 'send' && !muted && (
         <p>
-          배우가 대본에 없는 말을 했어요. <b>보낼 말을 누르고</b>, 생긴 입력칸을 눌러 [ ] 안에 배우 이름을 쓴 뒤 <b>Enter</b>를
+          {again ? '지웠어요. 이번에는 보내 볼 차례라 다시 띄웠어요.' : '배우가 대본에 없는 말을 했어요.'} <b>보낼 말을 누르고</b>, 생긴 입력칸을 눌러 [ ] 안에 배우 이름을 쓴 뒤 <b>Enter</b>를
           누르세요. 이름은 비워 둬도 돼요.
         </p>
       )}
@@ -138,6 +145,8 @@ export function PracticeScreen({ onDone }: { onDone: () => void }) {
       onListen={(on) => {
         setListening(on)
         if (on && step === 'listen') go('done')
+        // 들린 말이 있는 단계: 고르던 말이나 열어 둔 '직접 쓰기'가 남아 안내와 어긋나지 않게
+        else if (HEARD[step] !== undefined) go(step)
       }}
       onSendSubtitle={(text) => {
         setSentText(text)
@@ -148,14 +157,21 @@ export function PracticeScreen({ onDone }: { onDone: () => void }) {
       onEnd={onDone}
       onTeamView={() => {}}
       autoSend={auto}
-      autoHold={null}
+      autoHold={auto ? { why: '연습에서는 안 나가요' } : null}
       onAuto={setAuto}
       adlibConsumedAt={0}
       poppedOut={false}
       popoutBlocked={false}
       onPopout={() => {}}
       onPopin={() => {}}
-      practice={{ step, coach, onClear: () => step === 'clear' && go('listen') }}
+      practice={{
+        step: `${step}-${run}`,
+        coach,
+        onClear: () => {
+          if (step === 'clear') go('listen')
+          else if (step === 'send') go('send', !muted) // 지우면 보낼 말이 없어서 안내대로 할 수 없었음 (12/23)
+        },
+      }}
     />
   )
 }
